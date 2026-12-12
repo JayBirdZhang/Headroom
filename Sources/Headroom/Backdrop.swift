@@ -1,54 +1,81 @@
 import SwiftUI
 
-/// What the black is made of.
+/// What the app is made of.
 enum Texture: String, CaseIterable, Identifiable {
-    case solid, glass, glow
+    case solid, dither, glass, fade
     var id: String { rawValue }
-    var name: String { rawValue.capitalized }
+    var name: String { self == .fade ? "Glass fade" : rawValue.capitalized }
+
+    /// Liquid Glass came with macOS 26.
+    static let available: [Texture] = if #available(macOS 26, *) { allCases } else { [.solid, .dither] }
+    /// The desktop shows through, so fills have to be see-through too.
+    var isGlass: Bool { self == .glass || self == .fade }
 }
 
-/// The app's black, with light in it. The light is dithered: drawn as a fine grid of dots that are
-/// either on or off, like everything else here. Glass only lights the margin, so nothing to read ever
-/// sits on it. One still picture, drawn once and kept.
-struct Backdrop: View {
+/// What's behind everything, in the shape it's given. Dither and Glass fade are the same idea in two
+/// materials: the notch's black, letting go towards the bottom.
+struct Backdrop<Outline: Shape>: View {
+    var shape: Outline
     /// Points at the top that stay pure black, so the panel and the notch are one piece.
     var quiet: CGFloat = 0
-    /// The corners it has to follow.
-    var radius: CGFloat = 20
+    /// The size to draw the dots for, when the shape is still growing.
+    var full: CGSize?
 
     var body: some View {
-        let preferences = Preferences.shared
-        GeometryReader { geo in
-            Color.black.overlay {
-                if let image = Dither.image(preferences.texture, preferences.palette, size: geo.size, quiet: quiet, radius: radius) {
-                    Image(decorative: image, scale: 1 / Dither.dot).interpolation(.none).resizable()
-                }
+        let texture = Preferences.shared.texture
+        Group {
+            if #available(macOS 26, *), texture.isGlass {
+                // Apple dims clear glass by 35% over bright content. Small grey text needs more.
+                shape.fill(texture == .glass ? AnyShapeStyle(.black.opacity(0.5)) : AnyShapeStyle(fade))
+                    .background { Color.clear.glassEffect(.regular, in: shape) }
+            } else {
+                shape.fill(.black).overlay(alignment: .top) { if texture == .dither { dots } }.clipShape(shape)
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+
+    private var dots: some View {
+        GeometryReader { geo in
+            let size = full ?? geo.size
+            if let image = Dither.image(size, quiet: quiet) {
+                Image(decorative: image, scale: 1 / Dither.dot).interpolation(.none).resizable()
+                    .frame(width: size.width, height: size.height)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            }
+        }
+    }
+
+    /// Eased, so there's no line where the black ends.
+    private var fade: LinearGradient {
+        let top = full.map { quiet / max($0.height, 1) } ?? 0
+        let stops = (0...8).map { i -> Gradient.Stop in
+            let t = Double(i) / 8, eased = t * t * (3 - 2 * t)
+            return .init(color: .black.opacity(1 - 0.62 * eased), location: top + (1 - top) * t)
+        }
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+    }
 }
 
+/// Light drawn as a grid of dots that are either on or off, like everything else here. One still
+/// picture for each size, drawn once and kept.
 @MainActor
 enum Dither {
     /// The size of a dot, in points.
     static let dot: CGFloat = 1
 
-    private struct Key: Hashable {
-        var texture: Texture, palette: Palette, width: Int, height: Int, quiet: Int, radius: Int
-    }
+    private struct Key: Hashable { var width, height, quiet: Int }
     private static var kept: [Key: CGImage] = [:]
 
-    static func image(_ texture: Texture, _ palette: Palette, size: CGSize, quiet: CGFloat, radius: CGFloat) -> CGImage? {
-        guard texture != .solid, size.width > 1, size.height > 1 else { return nil }
-        let key = Key(texture: texture, palette: palette, width: Int(size.width / dot), height: Int(size.height / dot), quiet: Int(quiet / dot), radius: Int(radius / dot))
+    static func image(_ size: CGSize, quiet: CGFloat) -> CGImage? {
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let key = Key(width: Int(size.width / dot), height: Int(size.height / dot), quiet: Int(quiet / dot))
         if let image = kept[key] { return image }
-        let image = draw(key)
-        if kept.count > 6 { kept = [:] }
-        kept[key] = image
-        return image
+        if kept.count > 4 { kept = [:] }
+        kept[key] = draw(key)
+        return kept[key]
     }
 
     /// Bayer's 8 by 8 order, which spreads the dots as evenly as a grid allows.
@@ -60,50 +87,42 @@ enum Dither {
     }
 
     private static func draw(_ key: Key) -> CGImage? {
-        let wide = key.width, high = key.height
-        var pixels = [UInt8](repeating: 0, count: wide * high * 4)
-        let hues = [ModelFamily.opus, .neon, .sonnet].map { family -> SIMD3<Float> in
-            let hex = key.palette.hex(family)
-            return SIMD3(Float(hex >> 16 & 0xFF), Float(hex >> 8 & 0xFF), Float(hex & 0xFF)) / 255
-        }
-        let half = SIMD2(Float(wide), Float(high)) / 2, round = Float(key.radius), isPanel = key.quiet > 0
-        for y in 0..<high {
-            // Under a notch the light comes in slowly, so the top is still the notch's own black.
-            let fade = isPanel ? min(max(Float(y - key.quiet) / (Float(high - key.quiet) * 0.7), 0), 1) : 1
-            guard fade > 0 else { continue }
-            for x in 0..<wide {
-                // How far inside the edge this dot is.
-                let p = SIMD2(Float(x), Float(y)) + 0.5 - half
-                let q = SIMD2(abs(p.x), isPanel ? p.y : abs(p.y)) - half + round
-                let corner = SIMD2(max(q.x, 0), max(q.y, 0)), length = (corner * corner).sum().squareRoot()
-                let depth = key.texture == .glow ? half.y - p.y : round - length - min(max(q.x, q.y), 0)
-                let reach: Float = key.texture == .glow ? (isPanel ? 46 : 64) : isPanel ? 20 : 26
-                guard depth < reach else { continue }
-                let side = p / half, near = 1 - max(depth, 0) / reach
-                let light: Float, color: SIMD3<Float>, alpha: Float
-                switch key.texture {
-                case .solid: return nil
-                case .glass:
-                    // Light enters thick glass at one corner and leaves at the opposite one.
-                    let across = isPanel ? abs(side.x) : abs(side.x * 0.55 + side.y * 0.45)
-                    light = pow(near, 2.2) * (0.12 + 0.88 * across * across)
-                    (color, alpha) = (SIMD3(0.9, 0.93, 1), isPanel ? 0.5 : 0.36)
-                case .glow:
-                    // The palette, shining up from under the bottom edge.
-                    let along = (side.x + 1) / 2
-                    light = pow(near, 1.8) * 0.8
-                    color = along < 0.5 ? hues[0] + (hues[1] - hues[0]) * along * 2 : hues[1] + (hues[2] - hues[1]) * (along * 2 - 1)
-                    alpha = 0.5
-                }
-                guard light * fade > order[(y % 8) * 8 + x % 8] else { continue }
-                let i = (y * wide + x) * 4
-                for c in 0..<3 { pixels[i + c] = UInt8(min(max(color[c], 0), 1) * alpha * 255) }
-                pixels[i + 3] = UInt8(alpha * 255)
+        // Grey and alpha. The dots are white and only their alpha changes.
+        var pixels = [UInt8](repeating: 0, count: key.width * key.height * 2)
+        for y in key.quiet..<max(key.height, key.quiet) {
+            let t = Float(y - key.quiet) / Float(max(key.height - key.quiet, 1)), eased = t * t * (3 - 2 * t)
+            // More dots and brighter ones, so the first few don't look like dust.
+            let light = pow(eased, 1.3) * 0.62, alpha = UInt8((0.07 + 0.09 * eased) * 255)
+            for x in 0..<key.width where light > order[(y % 8) * 8 + x % 8] {
+                let i = (y * key.width + x) * 2
+                pixels[i] = alpha
+                pixels[i + 1] = alpha
             }
         }
         return pixels.withUnsafeMutableBytes { bytes in
-            CGContext(data: bytes.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+            CGContext(data: bytes.baseAddress, width: key.width, height: key.height, bitsPerComponent: 8, bytesPerRow: key.width * 2,
+                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+    }
+}
+
+extension View {
+    /// The background of a whole window.
+    @ViewBuilder func windowBackdrop() -> some View {
+        if #available(macOS 26, *), Preferences.shared.texture.isGlass {
+            // Glass catches light along its edge, so it has to know the window's corners.
+            background { Backdrop(shape: .rect(corners: .concentric, isUniform: true)) }
+        } else {
+            clearOfDots().background { Backdrop(shape: Rectangle()) }
+        }
+    }
+
+    /// Dots keep their distance from text and graphics.
+    @ViewBuilder func clearOfDots() -> some View {
+        if Preferences.shared.texture == .dither {
+            compositingGroup().shadow(color: .black, radius: 2).shadow(color: .black, radius: 3)
+        } else {
+            self
         }
     }
 }

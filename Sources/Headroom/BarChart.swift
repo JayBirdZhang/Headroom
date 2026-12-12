@@ -153,6 +153,7 @@ private struct Bars: View, Animatable {
     }
 
     var body: some View {
+        let unlit = Surface.unlit
         Canvas { context, size in
             let parts = colors.count, bars = ends.values.count / parts
             guard bars > 0, rows > 0 else { return }
@@ -164,7 +165,7 @@ private struct Bars: View, Animatable {
                 let x = slot * (CGFloat(bar) + 0.5) - width / 2
                 func segments(_ range: Range<Int>) -> Path {
                     Path { path in
-                        for i in range { path.addRect(CGRect(x: x, y: size.height - CGFloat(i + 1) * step + 0.75, width: width, height: step - 1.5)) }
+                        for i in range { path.addTile(CGRect(x: x, y: size.height - CGFloat(i + 1) * step + 0.75, width: width, height: step - 1.5)) }
                     }
                 }
                 var from = 0
@@ -173,7 +174,7 @@ private struct Bars: View, Animatable {
                     if to > from { context.fill(segments(from..<to), with: .color(color)) }
                     from = max(from, to)
                 }
-                if bar == pointed, from < Int(rows) { context.fill(segments(from..<Int(rows)), with: .color(Surface.unlit)) }
+                if bar == pointed, from < Int(rows) { context.fill(segments(from..<Int(rows)), with: .color(unlit)) }
             }
         }
     }

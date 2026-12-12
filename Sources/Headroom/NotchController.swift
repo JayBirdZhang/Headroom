@@ -167,16 +167,15 @@ struct GlanceShell: View {
     var body: some View {
         let open = CGSize(width: state.content.width, height: state.content.height + state.notch.height)
         let size = state.isOpen ? open : state.notch
+        let shape = NotchShape(flare: Self.flare, radius: state.isOpen ? 30 : 10)
         GlanceView(
             gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
             isOpen: state.isOpen, hover: state.hover, pointed: state.pointed)
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
-            .background(alignment: .top) {
-                Backdrop(quiet: state.notch.height, radius: 30).frame(width: open.width, height: open.height)
-            }
-            .background(.black)
-            .clipShape(NotchShape(flare: Self.flare, radius: state.isOpen ? 30 : 10))
+            .clearOfDots()
+            .clipShape(shape)
+            .background { Backdrop(shape: shape, quiet: state.notch.height, full: CGSize(width: open.width + 2 * Self.flare, height: open.height)) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(reduceMotion ? .easeOut(duration: 0.1) : .timingCurve(0.2, 0.9, 0.25, 1, duration: state.isOpen ? 0.2 : 0.15), value: state.isOpen)
             .ignoresSafeArea()

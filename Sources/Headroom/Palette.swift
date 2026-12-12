@@ -60,17 +60,21 @@ enum Palette: String, CaseIterable, Identifiable {
 }
 
 /// The colours that aren't about a model. Dark, to match the notch.
+@MainActor
 enum Surface {
-    static let page = Color.black
+    private static var isGlass: Bool { Preferences.shared.texture.isGlass }
+    /// Behind something that has to stand out from the background.
+    static var page: Color { .black.opacity(isGlass ? 0.6 : 1) }
     /// Buttons, switches and whatever is pointed at.
-    static let raised = Color(hex: 0x1F1F22)
+    static var raised: Color { isGlass ? .white.opacity(0.1) : Color(hex: 0x1F1F22) }
     /// The chosen part of a switch, one step above `raised`.
-    static let chosen = Color(hex: 0x3D3D41)
+    static var chosen: Color { isGlass ? .white.opacity(0.22) : Color(hex: 0x3D3D41) }
     static let hairline = Color.white.opacity(0.11)
     /// A segment that isn't lit.
-    static let unlit = Color(hex: 0x262628)
+    static var unlit: Color { isGlass ? .white.opacity(0.14) : Color(hex: 0x262628) }
     static let primary = Color.white
-    static let secondary = Color.white.opacity(0.65)
+    /// Stronger where something other than black shows behind it.
+    static var secondary: Color { .white.opacity(Preferences.shared.texture == .solid ? 0.65 : 0.78) }
     /// This runs out early.
     static let warning = Color(hex: 0xFF6B5E)
 }
@@ -78,6 +82,27 @@ enum Surface {
 extension Color {
     init(hex: UInt32) {
         self.init(.sRGB, red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+/// Everything measured is built from tiles, with the corners of a square in GitHub's contribution
+/// graph: about a fifth of the short side, and never more than two points.
+struct Tile: InsettableShape {
+    nonisolated static let most: CGFloat = 2
+    var inset: CGFloat = 0
+    func path(in rect: CGRect) -> Path { Path(tile: rect.insetBy(dx: inset, dy: inset)) }
+    func inset(by amount: CGFloat) -> Tile { Tile(inset: inset + amount) }
+}
+
+extension Path {
+    init(tile rect: CGRect) {
+        self.init()
+        addTile(rect)
+    }
+
+    mutating func addTile(_ rect: CGRect) {
+        let radius = min(min(rect.width, rect.height) * 0.2, Tile.most)
+        addRoundedRect(in: rect, cornerSize: CGSize(width: radius, height: radius))
     }
 }
 

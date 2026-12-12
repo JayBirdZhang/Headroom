@@ -66,7 +66,7 @@ struct DashboardView: View {
         .foregroundStyle(Surface.primary)
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 28, trailing: 32))
         .frame(width: Self.width)
-        .background { Backdrop() }
+        .windowBackdrop()
         .movesWindow()
         .animation(motion, value: data?.range)
         .animation(motion, value: only)
@@ -292,11 +292,12 @@ struct SegmentBar: View, Animatable {
     }
 
     var body: some View {
+        let unlit = Surface.unlit
         Canvas { context, size in
             let step = (size.width + 1.5) / CGFloat(Self.count)
             let lit = share > 0 ? max(Int((share * Double(Self.count)).rounded()), 1) : 0
             for i in 0..<Self.count {
-                context.fill(Path(CGRect(x: CGFloat(i) * step, y: 0, width: step - 1.5, height: size.height)), with: .color(i < lit ? color : Surface.unlit))
+                context.fill(Path(tile: CGRect(x: CGFloat(i) * step, y: 0, width: step - 1.5, height: size.height)), with: .color(i < lit ? color : unlit))
             }
         }
     }
@@ -335,7 +336,7 @@ struct ModelList: View {
         let color = Preferences.shared.palette.color(family)
         return VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Rectangle().fill(color).frame(width: 9, height: 9)
+                Tile().fill(color).frame(width: 9, height: 9)
                 Text(family.name)
                 Spacer()
                 RollingText(text).monospacedDigit().foregroundStyle(Surface.secondary)
