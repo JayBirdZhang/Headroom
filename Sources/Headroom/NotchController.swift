@@ -23,7 +23,7 @@ final class NotchController {
         panel.sensor.onEnter = { [weak self] in self?.pointerEntered() }
         panel.sensor.onExit = { [weak self] in self?.pointerLeft() }
         panel.sensor.onMove = { [weak self] point in
-            guard let self, isShown else { return }
+            guard let self, isShown, !state.isGreeting else { return }
             let hover = target(at: point)
             if state.hover != hover { state.hover = hover }
             let gauge = gauge(at: point)
@@ -31,8 +31,9 @@ final class NotchController {
         }
         panel.sensor.onClick = { [weak self] point in
             guard let self, isShown else { return }
+            let isGear = !state.isGreeting && target(at: point) == .settings
             close()
-            target(at: point) == .settings ? openSettings() : openDashboard()
+            isGear ? openSettings() : openDashboard()
         }
         panel.sensor.makeMenu = menu
         NotificationCenter.default.addObserver(
@@ -57,7 +58,7 @@ final class NotchController {
 
     private func pointerEntered() {
         pending?.cancel()
-        guard !state.isOpen else { return }
+        guard !state.isOpen || state.isGreeting else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.dwell)
             guard !Task.isCancelled else { return }
@@ -78,20 +79,37 @@ final class NotchController {
     private func open() {
         guard let screen = Self.screen else { return }
         let notch = screen.notchSize
-        if !isShown {
-            isShown = true
-            state.notch = notch
-            state.content = GlanceView.size
-            let size = CGSize(width: state.content.width + 2 * GlanceShell.flare, height: state.content.height + notch.height)
-            panel.sensor.isHidden = false
-            panel.setFrame(screen.topCentre(size), display: false)
-            panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
+        // Arriving during the greeting grows it into the glance.
+        if !isShown || state.isGreeting {
+            state.isGreeting = false
+            show(GlanceView.size, notch: notch, on: screen)
         }
         model.refreshLimits()
         model.collectHistoryIfStale()
         // One turn of the run loop, so the first frame is the closed shape and the opening animates.
         DispatchQueue.main.async { self.state.isOpen = true }
         if Preferences.shared.movesPointer, screen.hasNotch { revealPointer(on: screen) }
+    }
+
+    private func show(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
+        state.notch = notch
+        state.content = content
+        panel.setFrame(screen.topCentre(CGSize(width: content.width + 2 * GlanceShell.flare, height: content.height + notch.height)), display: false)
+        if !isShown { panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state))) }
+        isShown = true
+    }
+
+    /// Drops out of the notch for a moment, so it's clear that the app is running and where it lives.
+    func greet() {
+        guard !isShown, let screen = Self.screen else { return }
+        state.isGreeting = true
+        show(Greeting.size, notch: screen.notchSize, on: screen)
+        DispatchQueue.main.async { self.state.isOpen = true }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2200))
+            guard !Task.isCancelled else { return }
+            self?.close()
+        }
     }
 
     /// The pointer is invisible behind the notch, so it slides down just far enough to be seen.
@@ -124,6 +142,7 @@ final class NotchController {
             try? await Task.sleep(for: Self.closing)
             guard !Task.isCancelled, let self else { return }
             isShown = false
+            state.isGreeting = false
             panel.sensor.show(nil)
             placeClosed()
         }
@@ -144,8 +163,10 @@ final class NotchController {
 final class GlanceState {
     var isOpen = false
     var notch = CGSize.zero
-    /// The glance's own size, fixed while it's open.
+    /// The size of what's inside, below the notch.
     var content = CGSize.zero
+    /// Saying hello after launch instead of showing the glance.
+    var isGreeting = false
     var hover = GlanceHover.none
     var pointed: Gauge.ID?
 }
@@ -167,10 +188,16 @@ struct GlanceShell: View {
     var body: some View {
         let open = CGSize(width: state.content.width, height: state.content.height + state.notch.height)
         let size = state.isOpen ? open : state.notch
-        let shape = NotchShape(flare: Self.flare, radius: state.isOpen ? 30 : 10)
-        GlanceView(
-            gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-            isOpen: state.isOpen, hover: state.hover, pointed: state.pointed)
+        let shape = NotchShape(flare: Self.flare, radius: !state.isOpen ? 10 : state.isGreeting ? 22 : 30)
+        Group {
+            if state.isGreeting {
+                Greeting(gauges: model.visibleGauges, notchHeight: state.notch.height, isOpen: state.isOpen)
+            } else {
+                GlanceView(
+                    gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
+                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed)
+            }
+        }
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
             .clearOfDots()
@@ -178,6 +205,7 @@ struct GlanceShell: View {
             .background { Backdrop(shape: shape, quiet: state.notch.height, full: CGSize(width: open.width + 2 * Self.flare, height: open.height)) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(reduceMotion ? .easeOut(duration: 0.1) : .timingCurve(0.2, 0.9, 0.25, 1, duration: state.isOpen ? 0.2 : 0.15), value: state.isOpen)
+            .animation(reduceMotion ? nil : .timingCurve(0.2, 0.9, 0.25, 1, duration: 0.2), value: state.isGreeting)
             .ignoresSafeArea()
     }
 }

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openDashboard: { [weak self] in self?.openDashboard() },
             openSettings: { [weak self] in self?.openSettings() },
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
+        notch?.greet()
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
     }
@@ -82,9 +83,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
+        let background = NSMenu()
+        for texture in Texture.available {
+            let item = background.addItem(withTitle: texture.name, action: #selector(chooseBackground), keyEquivalent: "")
+            item.target = self
+            item.representedObject = texture.rawValue
+            item.state = texture == Preferences.shared.texture ? .on : .off
+        }
+        menu.addItem(withTitle: "Background", action: nil, keyEquivalent: "").submenu = background
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Headroom", action: #selector(NSApplication.terminate), keyEquivalent: "")
         return menu
+    }
+
+    @objc private func chooseBackground(_ item: NSMenuItem) {
+        if let texture = (item.representedObject as? String).flatMap(Texture.init) { Preferences.shared.texture = texture }
     }
 
     /// Never on show, as the app has no menu bar, but it's what makes the usual shortcuts work in its windows.
