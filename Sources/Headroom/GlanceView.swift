@@ -80,7 +80,7 @@ struct GlanceView: View {
                 case .rings: Rectangle().fill(.white).frame(width: 2, height: 10)
                 case .meters: PaceMark().fill(.white).frame(width: 5, height: 7)
                 }
-                Text("Steady use")
+                Text("Pace")
             }
             Spacer(minLength: 0)
             Text("Dashboard")
