@@ -1,43 +1,76 @@
 import Foundation
 
-/// The Gemini app's own limits. They are separate from Antigravity's.
-public struct GeminiAppProvider: Sendable {
-    private let session: URLSession
-
-    public init(session: URLSession = .usageChecker) { self.session = session }
-
-    struct Reading: Sendable {
+/// The Gemini app's own limits, read with the browser's login for gemini.google.com (ADR 0005).
+/// They are separate from Antigravity's.
+public struct GeminiAppProvider: UsageProvider {
+    /// Which browser profile and signed-in account the limits come from.
+    public struct Account: Codable, Sendable, Hashable {
         var profile: String
-        var account: Int
-        var windows: [LimitWindow]
+        var index: Int
     }
 
-    /// One reading per browser profile that can show Gemini limits.
-    func readings() async throws -> [Reading] {
-        let sessions = BrowserCookies.sessions(domains: ["google.com", "gemini.google.com"], required: "__Secure-1PSID")
-        guard !sessions.isEmpty else { throw ProviderError.notConfigured }
-        var found: [Reading] = []
-        for login in sessions {
-            let header = login.cookies.filter { HTTP.isHeaderSafe($0.value) }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
-            for account in 0..<3 {
-                let request = GeminiAppAPI.request(cookieHeader: header, account: account)
-                let data: Data
-                do { data = try await HTTP.send(request, session: session, providerName: "Gemini") }
-                catch ProviderError.loginExpired { break }
-                if let windows = try GeminiAppAPI.windows(from: data) {
-                    found.append(Reading(profile: login.profile, account: account, windows: windows))
+    typealias Login = (profile: String, cookies: [String: String])
+
+    public let id = ProviderID.gemini
+    /// The account found last time, so a refresh is one request and not one per account.
+    private let known: Account?
+    private let found: @Sendable (Account) -> Void
+    private let session: URLSession
+    private let logins: @Sendable () -> [Login]
+
+    public init(known: Account? = nil, found: @escaping @Sendable (Account) -> Void = { _ in }) {
+        self.init(known: known, session: .usageChecker, logins: {
+            BrowserCookies.sessions(domains: ["google.com", "gemini.google.com"], required: "__Secure-1PSID")
+        }, found: found)
+    }
+
+    init(
+        known: Account?, session: URLSession, logins: @escaping @Sendable () -> [Login],
+        found: @escaping @Sendable (Account) -> Void
+    ) {
+        self.known = known
+        self.session = session
+        self.logins = logins
+        self.found = found
+    }
+
+    public func isConfigured() -> Bool { true }
+
+    public func fetch() async throws -> ProviderSnapshot {
+        let logins = logins()
+        guard !logins.isEmpty else { throw ProviderError.notConfigured }
+        if let known, let login = logins.first(where: { $0.profile == known.profile }),
+           let windows = try await windows(login, account: known.index) {
+            return snapshot(windows)
+        }
+        // Several profiles may be signed in to Google. The one that has used the most is the one in use.
+        var best: (account: Account, windows: [LimitWindow])?
+        for login in logins {
+            for index in 0..<3 {
+                guard let windows = try await windows(login, account: index) else { break }
+                if best.map({ Self.weight(windows) > Self.weight($0.windows) }) ?? true {
+                    best = (Account(profile: login.profile, index: index), windows)
                 }
             }
         }
-        return found
+        guard let best else { throw ProviderError.loginExpired }
+        found(best.account)
+        return snapshot(best.windows)
     }
 
-    /// Developer check: percentages and resets only.
-    public func describe() async throws -> [String] {
-        try await readings().enumerated().map { i, r in
-            "profile \(i + 1) account \(r.account): " + r.windows.map {
-                "\($0.title) \(String(format: "%.3f", $0.usedPercent))% resets \($0.resetsAt.map { ISO8601DateFormatter().string(from: $0) } ?? "-")"
-            }.joined(separator: ", ")
-        }
+    private static func weight(_ windows: [LimitWindow]) -> Double { windows.map(\.usedPercent).reduce(0, +) }
+
+    private func snapshot(_ windows: [LimitWindow]) -> ProviderSnapshot {
+        ProviderSnapshot(provider: .gemini, plan: nil, windows: windows, source: .browser)
+    }
+
+    /// nil when this account is signed out or has no limits.
+    private func windows(_ login: Login, account: Int) async throws -> [LimitWindow]? {
+        let header = login.cookies.filter { HTTP.isHeaderSafe($0.value) }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+        do {
+            let data = try await HTTP.send(
+                GeminiAppAPI.request(cookieHeader: header, account: account), session: session, providerName: "Gemini")
+            return try GeminiAppAPI.windows(from: data)
+        } catch ProviderError.loginExpired { return nil }
     }
 }

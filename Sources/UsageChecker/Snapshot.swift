@@ -64,7 +64,7 @@ enum Snapshot {
             let busy = [3, 4, 9, 10, 11, 15, 16, 22, 26, 27, 28].contains(i)
             let scale = busy ? Double.random(in: 25...95, using: &random) : Double.random(in: 0...5, using: &random)
             var cost: [ModelFamily: Double] = i % 7 == 6 ? [:] : [
-                .opus: scale * 0.62, .sonnet: scale * 0.14, .otherClaude: scale * 0.12]
+                .opus: scale * 0.62, .sonnet: scale * 0.14, .fable: scale * 0.12]
             if i > 12, i % 7 != 6 { cost[.neon] = scale * 0.2; cost[.otherGemini] = scale * 0.06 }
             return .init(date: Calendar.current.date(byAdding: .day, value: i - 29, to: start)!, cost: cost)
         }

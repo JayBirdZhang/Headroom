@@ -11,10 +11,6 @@ import UsageCore
 
 let args = CommandLine.arguments.dropFirst()
 let command = args.first ?? "limits"
-if command == "gemini" {
-    do { for line in try await GeminiAppProvider().describe() { print(line) } } catch { print("gemini: \(error.localizedDescription)") }
-    exit(0)
-}
 let dbURL = args.dropFirst().first(where: { !$0.hasPrefix("--") }).map { URL(fileURLWithPath: $0) }
     ?? Paths.appSupport.appendingPathComponent("usage.sqlite")
 
