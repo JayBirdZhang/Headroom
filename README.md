@@ -1,15 +1,191 @@
-# Headroom
+<p align="center">
+  <img src="docs/images/icon.png" width="128" alt="Headroom app icon">
+</p>
 
-A tiny macOS notch app that shows how much of your Claude, Gemini and Antigravity limits you've
-used, and whether you're on pace. Hover the notch for a quick glance, or click for a dashboard of
-cost and activity by model; see `docs/PLAN.md`.
+<h1 align="center">Headroom</h1>
 
-Build with `./Scripts/build-app.sh`. Needs macOS 14 and Swift 6.
+<p align="center">
+  <b>Your AI limits, in the notch.</b><br>
+  See how much of your Claude, Gemini and Antigravity limits you've used, and whether they'll last.
+</p>
 
-Built on [Tinybar](https://github.com/ThiloReintjes/tinybar) (MIT).
+<p align="center">
+  <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
+  <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
+  <img src="docs/images/badge-size.svg" height="28" alt="App size: 1.7 MB">
+  <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
+</p>
 
-How it should look, and why, is in `docs/DESIGN.md`.
+<p align="center">
+  <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a meter each for Claude, Gemini and Antigravity">
+</p>
 
-Colors come from [Catppuccin](https://catppuccin.com) (MIT) and
-[Tokyo Night](https://github.com/folke/tokyonight.nvim) (Apache 2.0). Apple uses the system's own colors.
-Lagoon, Orchid and Makers are our own; the first two also keep every pair of models apart for color-blind eyes.
+Rest the pointer on the notch and Headroom opens under it. Each meter is a five-hour limit, colored by the
+models that used it. The small white mark is where steady use would be by now: below it, you have room to spare.
+Move away and it's gone.
+
+## Features
+
+- **Every limit at a glance.** Five-hour limits first. Point at one to see its week.
+- **Pace, not just percent.** The mark shows whether you're ahead of steady use or behind it.
+- **Speaks up only when it matters.** A sentence appears when a limit is used up or will run out early.
+- **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
+- **What got done.** Agent time, tool calls and lines changed.
+- **Optional alerts.** One notification when a weekly limit is going to run out early, at most once a week for each.
+- **Yours to look at.** Meters or rings, bars or lines, and six palettes.
+- **Tiny.** 1.7 MB, no dependencies, and no CPU use while it waits.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/glance-week.png" alt="Antigravity's meter showing its weekly limit"></td>
+    <td width="33%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Claude is paused and when it's back"></td>
+    <td width="33%"><img src="docs/images/glance-rings.png" alt="The same limits drawn as rings"></td>
+  </tr>
+  <tr>
+    <td align="center">Point at a limit for its week</td>
+    <td align="center">A warning when you need one</td>
+    <td align="center">Rings instead of meters</td>
+  </tr>
+</table>
+
+## Dashboard
+
+Click the glance to see the last 7, 30 or 90 days. Point at a day for its numbers, click it for its hours, or
+pick a model to see it alone.
+
+<p align="center">
+  <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days stacked by model, use by weekday and hour, agent time, tool calls and lines changed">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/dashboard-day.png" alt="One day, hour by hour"></td>
+    <td width="50%"><img src="docs/images/dashboard-line.png" alt="The same 30 days as a line for each maker"></td>
+  </tr>
+  <tr>
+    <td align="center">One day, hour by hour</td>
+    <td align="center">A line for each maker</td>
+  </tr>
+</table>
+
+## Palettes
+
+<p align="center">
+  <img src="docs/images/palettes.png" width="884" alt="The same chart in the Makers, Catppuccin, Tokyo Night, Lagoon, Orchid and Apple palettes">
+</p>
+
+Lagoon and Orchid keep every pair of models apart for color-blind eyes.
+
+<details>
+<summary><b>See the Settings window</b></summary>
+<br>
+<p align="center">
+  <img src="docs/images/settings.png" width="480" alt="Settings: look, palette, chart, which limits to show, alerts and opening at login">
+</p>
+</details>
+
+<sub>Every picture here is drawn from the app's own views with made-up data.</sub>
+
+## Install
+
+There's no download yet, so you build it yourself. You need macOS 14 (Sonoma) or later and Swift 6, which
+comes with Xcode 16 and its command line tools.
+
+```bash
+git clone https://github.com/JayBirdZhang/Headroom.git
+cd Headroom
+./Scripts/build-app.sh
+cp -R build/Headroom.app /Applications/
+open /Applications/Headroom.app
+```
+
+Headroom has no Dock or menu bar icon. It says hello from the notch when it starts, then waits there. On a Mac
+without a notch, rest the pointer at the middle of the screen's top edge.
+
+| To | Do this |
+|---|---|
+| See your limits | Rest the pointer on the notch |
+| See a weekly limit | Point at its gauge |
+| Open the dashboard | Click the glance, or open Headroom again from Spotlight |
+| Open Settings or quit | Use the buttons in the glance, or right-click the notch |
+
+## What it reads
+
+| | Limits | Tokens and cost |
+|---|---|---|
+| **Claude** | Claude Code's login on this Mac | Claude Code's history |
+| **Gemini app** | A Google sign-in window in Headroom | Not available |
+| **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
+
+Sign in to Claude Code or Antigravity as usual and Headroom finds them. Gemini is off until you turn it on in
+Settings.
+
+## Privacy
+
+- **No account, no server, no tracking.** Headroom talks only to Anthropic, Google and
+  [models.dev](https://models.dev), which lists API prices.
+- **Your history stays on your Mac.** It's read here, and Headroom keeps token counts and totals, never your prompts or
+  the replies.
+- **Your logins are only read.** Headroom never renews, changes or prints Claude Code's or Antigravity's login.
+- **The Gemini sign-in is the exception.** Google has no official way to read those limits, so Headroom keeps a
+  session of its own, in a file only your user account can read. It isn't encrypted. Turning Gemini off deletes it.
+
+The reasoning is in [read-only logins](docs/adr/0001-read-only-credentials.md) and
+[the Google sign-in](docs/adr/0005-browser-cookie-consent.md).
+
+## FAQ
+
+**Is the cost what I pay?**
+No. It's what the same tokens would cost through the API. On a subscription, you pay your plan's price.
+
+**How does it know which models used a limit?**
+It estimates. The limits themselves don't say, so Headroom splits them by the work done on this Mac.
+
+**Why did a limit stop updating?**
+Its login has probably expired. Open Claude Code or sign in to Antigravity again, and Headroom picks it up.
+
+**How light is it?**
+About 14 MB of memory while waiting, on an M4. There's no polling: limits refresh when you open the
+glance, and Claude's about every 20 minutes if alerts are on. See the [measurements](docs/EFFICIENCY.md).
+
+## Development
+
+```bash
+swift build                   # build
+swift test                    # run the tests, which use only made-up data
+./Scripts/readme-images.sh    # redraw the pictures above
+```
+
+| | |
+|---|---|
+| [`Sources/UsageCore`](Sources/UsageCore) | Limits, history and prices. No UI. |
+| [`Sources/Headroom`](Sources/Headroom) | The app: the notch, the dashboard and Settings |
+| [`docs/PLAN.md`](docs/PLAN.md) | What it shows and where the numbers come from |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | How it looks, and why |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | What's next |
+| [`docs/adr`](docs/adr) | Decisions worth remembering |
+
+## Credits
+
+Headroom started from [Tinybar](https://github.com/ThiloReintjes/tinybar) by Thilo Reintjes and contributors.
+Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). Two palettes come from
+[Catppuccin](https://catppuccin.com) and [Tokyo Night](https://github.com/folke/tokyonight.nvim).
+
+Headroom is an independent project. It isn't made or endorsed by Anthropic or Google, and their product names are
+their trademarks.
+
+## License
+
+Copyright (C) 2026 JayBirdZhang.
+
+Headroom is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+In short: you may use, change and share it, even for money, but anything you distribute that is based on it must
+also be released under the GPL with its full source code.
+
+The parts that come from other projects keep their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The name "Headroom" and the app icon are not covered by the license.

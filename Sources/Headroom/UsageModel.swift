@@ -72,8 +72,9 @@ final class UsageModel {
     }
 
     /// For snapshots.
-    init(showing gauges: [Gauge]) {
+    init(showing gauges: [Gauge], gemini: GeminiState = .off) {
         isDemo = true
+        self.gemini = gemini
         limits = LimitCache()
         saveLimits = { _ in }
         makeProviders = { _, _ in [] }

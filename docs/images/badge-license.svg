@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="28" viewBox="0 0 144 28">
+  <title>License: GPL-3.0</title>
+  <clipPath id="r"><rect width="144" height="28" rx="4"/></clipPath>
+  <g clip-path="url(#r)">
+    <rect width="70" height="28" fill="#1C1C1E"/>
+    <rect x="70" width="74" height="28" fill="#6C97F0"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13">
+    <text x="11" y="18.5" font-weight="500" fill="#fff" fill-opacity="0.82" textLength="48" lengthAdjust="spacingAndGlyphs">License</text>
+    <text x="81" y="18.5" font-weight="600" fill="#141416" textLength="52" lengthAdjust="spacingAndGlyphs">GPL-3.0</text>
+  </g>
+</svg>
