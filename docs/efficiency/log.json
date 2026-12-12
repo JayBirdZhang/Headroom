@@ -380,5 +380,199 @@
       "10x_query_stats_90d": 1.87,
       "1x_dashboard_load_7d": 1.98
     }
+  },
+  {
+    "id": "step-07-round2-loader-skip-cookies-sync-main",
+    "timestamp": "2026-12-12T08:06:16-08:00",
+    "commit": "d63a3e8",
+    "status": "kept",
+    "model": "gemini-4-neon",
+    "provider": "google",
+    "reviewed_by": "claude-sonnet-5-5",
+    "title": "Single-pass DashboardLoader.build + ASCII ModelFamily, iterative JSONScanner.skipValue + @inline(never), zero-alloc SafeStorage/BrowserCookies, drop Antigravity Report Decodable, sync main.swift + malloc_zone_pressure_relief",
+    "notes": "Cross-company reviewed by Claude Sonnet 5.5; caught and fixed synchronous BenchApp dispatch bug for glance/dashboard/memory plus plaintext cookie guard and exact maxDepth 511/512 boundary test. Slashed launch peak memory further (16.3 -> 14.0 MB) and idle memory to 12.76-13.09 MB, recovered browser_cookies past baseline (0.136 -> 0.129 ms), and sped up DashboardLoader.build by ~5x.",
+    "metrics": {
+      "size": {
+        "binary_bytes": 1480000,
+        "section__text_bytes": 967836,
+        "zip_bytes": 675500
+      },
+      "launch": {
+        "cpu_ms": 61.3,
+        "peak_phys_footprint_bytes": 13980000,
+        "phys_footprint_bytes": 12930000
+      },
+      "idle": {
+        "idle_phys_footprint_bytes": 12760000,
+        "idle_interrupt_wakeups_count": 5
+      },
+      "limits": {
+        "browser_cookies_ms": 0.129,
+        "price_table_parse_ms": 1.164,
+        "parts_1x_ms": 0.334
+      }
+    },
+    "speedups_vs_baseline": {
+      "launch_peak_memory": 5.83,
+      "launch_cpu": 2.16,
+      "price_table_parse": 8.46,
+      "browser_cookies": 1.05
+    }
+  },
+  {
+    "id": "experiment-appkit-glance",
+    "timestamp": "2026-12-12T08:10:27-08:00",
+    "commit": "5fe2c73",
+    "branch": "night/appkit-glance",
+    "status": "experiment_unmerged",
+    "model": "gemini-4-neon",
+    "provider": "google",
+    "title": "Standalone pure AppKit + CoreAnimation GlancePanelView experiment (kept on night/appkit-glance, NOT merged)",
+    "notes": "Proved pure AppKit Glance cuts peak memory 4.7-6.4x (88.6-131.8 MB -> 18.8-20.7 MB), settled post-hover idle memory 1.8x (26.8 -> 14.9 MB), open main-thread CPU 4.0-6.0x, and animation frame work 61-64x at 0.31-0.42/255 MAE. Left unmerged because it adds +1,731 lines of imperative CoreAnimation/CoreText code (+68.6 KB binary) duplicating GlanceView.swift while SwiftUI must remain for macOS 26 .glass/.fade.",
+    "metrics": {
+      "memory": {
+        "glance_meters_open_peak_bytes": 18780000,
+        "glance_rings_open_peak_bytes": 20690000,
+        "glance_rings_closed_bytes": 14940000
+      },
+      "glance": {
+        "meters_offscreen_draw_ms": 0.901,
+        "rings_offscreen_draw_ms": 1.371,
+        "meters_warm_frame_work_total_ms": 0.386,
+        "rings_warm_frame_work_total_ms": 1.124
+      }
+    },
+    "speedups_vs_swiftui_glance": {
+      "glance_meters_peak_memory": 4.72,
+      "glance_rings_peak_memory": 6.35,
+      "glance_rings_frame_work": 63.7,
+      "glance_meters_offscreen_solid": 3.52
+    }
+  },
+  {
+    "id": "step-08-history-schema-v2",
+    "timestamp": "2026-12-12T08:17:59-08:00",
+    "commit": "79263b1",
+    "status": "kept",
+    "model": "claude-opus-5-5",
+    "provider": "anthropic",
+    "reviewed_by": "gemini-4-neon",
+    "title": "History Engine Part 3: Schema v2 compact DB storage (integer days/dicts, CompactID base62/UUID packing, binary MessageData/Session, sorted batch inserts, 1 MB Bloom filter, incremental auto_vacuum, lossless v1->v2 migration)",
+    "notes": "Cross-company reviewed by Gemini 4 Neon (approved with 2 minor validation fixes applied in 79263b1). Final 8-department A/B run confirmed 18/18 history/dashboard/limits digests 100% identical and 60/60 --snapshot PNGs bit-for-bit pixel identical (0 max diff). 157/157 unit tests pass with 0 warnings.",
+    "metrics": {
+      "size": {
+        "binary_bytes": 1580240,
+        "bundle_bytes": 1614278,
+        "icon_bytes": 30792,
+        "zip_bytes": 726097,
+        "section__text_bytes": 1060848,
+        "segment__LINKEDIT_bytes": 171216
+      },
+      "launch": {
+        "window_visible_ms": 123.5,
+        "inside_panel_ordered_front_ms": 94.7,
+        "cpu_ms": 58.9,
+        "instructions": 556441808,
+        "peak_phys_footprint_bytes": 14074792,
+        "phys_footprint_bytes": 13075368
+      },
+      "idle": {
+        "idle_cpu_ms": 1.214,
+        "idle_interrupt_wakeups_count": 5,
+        "idle_logical_writes_bytes": 0,
+        "idle_phys_footprint_bytes": 13091728
+      },
+      "glance": {
+        "meters_offscreen_draw_ms": 3.098,
+        "meters_offscreen_draw_dither_peak_delta_bytes": 294912,
+        "rings_offscreen_draw_ms": 3.141,
+        "rings_offscreen_draw_dither_peak_delta_bytes": 245760
+      },
+      "dashboard": {
+        "offscreen_draw_ms": 8.745,
+        "offscreen_draw_dither_ms": 10.1,
+        "offscreen_draw_dither_peak_delta_bytes": 1130000,
+        "offscreen_heat_hover_ms": 1.389,
+        "offscreen_heat_hover_peak_delta_bytes": 458800,
+        "offscreen_bar_hover_ms": 1.046
+      },
+      "history": {
+        "1x_full_import_ms": 125.9,
+        "1x_full_import_cpu_ms": 105.1,
+        "1x_full_import_energy_mj": 690.9,
+        "1x_full_import_logical_writes_bytes": 4116504,
+        "1x_db_size_bytes": 778240,
+        "1x_incremental_noop_ms": 2.614,
+        "1x_incremental_small_ms": 4.092,
+        "1x_query_daily_90d_ms": 0.063,
+        "1x_query_stats_90d_ms": 0.263,
+        "1x_dashboard_load_7d_ms": 0.176,
+        "1x_dashboard_load_30d_ms": 0.363,
+        "1x_dashboard_load_90d_ms": 0.768,
+        "1x_parts_estimate_ms": 0.198,
+        "10x_full_import_ms": 1275.6,
+        "10x_full_import_cpu_ms": 1072.2,
+        "10x_full_import_energy_mj": 6200.7,
+        "10x_full_import_logical_writes_bytes": 92294584,
+        "10x_db_size_bytes": 6512640,
+        "10x_peak_phys_footprint_bytes": 18334320,
+        "10x_incremental_noop_ms": 26.706,
+        "10x_incremental_small_ms": 35.086,
+        "10x_query_daily_90d_ms": 0.191,
+        "10x_query_stats_90d_ms": 1.008,
+        "10x_dashboard_load_7d_ms": 0.300,
+        "10x_dashboard_load_30d_ms": 0.904,
+        "10x_dashboard_load_90d_ms": 2.326,
+        "10x_parts_estimate_ms": 0.295
+      },
+      "limits": {
+        "claude_usage_ms": 0.010,
+        "claude_usage_peak_delta_bytes": 32768,
+        "antigravity_report_ms": 0.008,
+        "gemini_request_windows_ms": 0.007,
+        "price_table_parse_ms": 1.157,
+        "price_table_parse_peak_delta_bytes": 65536,
+        "limit_cache_round_trip_ms": 0.064,
+        "browser_cookies_ms": 0.129,
+        "parts_1x_ms": 0.364
+      },
+      "code": {
+        "shipped_lines": 13256,
+        "tests_lines": 5300,
+        "build_clean_ms": 23468.3,
+        "build_incremental_app_ms": 7521.6,
+        "build_incremental_core_ms": 17066.2
+      }
+    },
+    "speedups_vs_baseline": {
+      "binary_size": 2.26,
+      "linkedit_size": 12.38,
+      "icon_size_vs_post_design": 1.39,
+      "icon_size_vs_f06e00f": 2.96,
+      "launch_peak_memory": 5.79,
+      "launch_cpu": 2.43,
+      "idle_memory": 2.16,
+      "dashboard_offscreen_heat_hover": 5.81,
+      "dashboard_offscreen_draw": 1.81,
+      "1x_dashboard_load_90d": 5.07,
+      "10x_dashboard_load_90d": 5.61,
+      "1x_full_import": 3.63,
+      "1x_full_import_cpu": 4.13,
+      "10x_full_import": 3.94,
+      "10x_full_import_cpu": 4.45,
+      "10x_logical_writes": 2.78,
+      "1x_db_size": 2.58,
+      "10x_db_size": 2.78,
+      "1x_query_stats_90d": 2.69,
+      "10x_query_stats_90d": 2.57,
+      "1x_parts_estimate": 5.81,
+      "10x_parts_estimate": 5.41,
+      "claude_usage": 64.80,
+      "price_table_parse": 8.50,
+      "price_table_parse_peak_memory": 54.25,
+      "gemini_request_windows": 3.25,
+      "antigravity_report": 2.10,
+      "browser_cookies": 1.05
+    }
   }
 ]
