@@ -43,7 +43,7 @@ final class Preferences {
         self.store = store
         palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .catppuccin
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
-        texture = store.string(forKey: "texture").flatMap(Texture.init) ?? .glass
+        texture = store.string(forKey: "texture").flatMap(Texture.init).flatMap { Texture.available.contains($0) ? $0 : nil } ?? .solid
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true

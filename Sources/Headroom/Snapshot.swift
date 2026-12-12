@@ -44,21 +44,33 @@ enum Snapshot {
         preferences.palette = .catppuccin
         preferences.layout = .rings
         writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings")
-        for texture in Texture.allCases {
+        for texture in Texture.available {
             preferences.texture = texture
             for layout in GlanceLayout.allCases {
                 preferences.layout = layout
-                write(glance(sampleGauges(now), layout: layout), to: folder, "texture-\(texture)-\(layout)")
-                for gauge in texture == .glass ? sampleGauges(now) : [] {
+                if !texture.isGlass { write(glance(sampleGauges(now), layout: layout), to: folder, "texture-\(texture)-\(layout)") }
+                for gauge in texture == .solid ? sampleGauges(now) : [] {
                     write(glance(sampleGauges(now), layout: layout, pointed: gauge.id), to: folder, "week-\(gauge.id)-\(layout)")
                 }
             }
-            write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month)), to: folder, "texture-\(texture)-dashboard")
+            let dashboard = DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month))
+            if !texture.isGlass { write(dashboard, to: folder, "texture-\(texture)-dashboard"); continue }
+            #if DEBUG
+            for (name, desktop) in GlassShot.desktops.sorted(by: { $0.key < $1.key }) {
+                for layout in GlanceLayout.allCases {
+                    preferences.layout = layout
+                    GlassShot.write(glance(sampleGauges(now), layout: layout, backdrop: .clear).frame(width: 640, height: 360, alignment: .top), over: desktop,
+                                    size: CGSize(width: 640, height: 360), to: folder.appendingPathComponent("\(texture)-\(layout)-\(name).png"))
+                }
+                GlassShot.write(dashboard.clipShape(.rect(cornerRadius: 16)), over: desktop, size: CGSize(width: 920, height: 680),
+                                to: folder.appendingPathComponent("\(texture)-dashboard-\(name).png"))
+            }
+            #endif
         }
         exit(0)
     }
 
-    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil) -> some View {
+    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, backdrop: Color = Color(hex: 0x8FA3AD)) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
         state.content = GlanceView.size
@@ -67,7 +79,7 @@ enum Snapshot {
         state.pointed = pointed
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
             .frame(width: 540, height: 330)
-            .background(Color(hex: 0x8FA3AD))
+            .background(backdrop)
     }
 
     private static func write(_ view: some View, to folder: URL, _ name: String, scale: CGFloat = 2) {

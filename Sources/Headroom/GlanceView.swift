@@ -55,7 +55,7 @@ struct GlanceView: View {
         return HStack(spacing: 9) {
             ForEach(families) { family in
                 HStack(spacing: 4) {
-                    Rectangle().fill(Preferences.shared.palette.color(family)).frame(width: 8, height: 8)
+                    Tile().fill(Preferences.shared.palette.color(family)).frame(width: 8, height: 8)
                     Text(family.name)
                 }
             }
@@ -248,6 +248,7 @@ private struct RingTicks: View, Animatable {
     }
 
     var body: some View {
+        let unlit = Surface.unlit
         Canvas { context, size in
             let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 2
             func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
@@ -258,7 +259,7 @@ private struct RingTicks: View, Animatable {
                 }
             }
             for i in 0..<Self.count {
-                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / max(Double(lit), level, 1)) : Surface.unlit
+                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / max(Double(lit), level, 1)) : unlit
                 context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 12, to: outer), with: .color(color),
                                lineWidth: 3)
             }
@@ -302,18 +303,19 @@ private struct MeterBlocks: View, Animatable {
     }
 
     var body: some View {
+        let unlit = Surface.unlit
         Canvas { context, size in
             let left = Self.margin, wide = size.width - left
             for i in 0..<Self.count {
                 let row = Self.row(i, in: size), y = row.minY, height = row.height
                 guard level >= Double(i) + 0.5 else {
-                    context.fill(Path(CGRect(x: left, y: y, width: wide, height: height)), with: .color(Surface.unlit))
+                    context.fill(Path(tile: CGRect(x: left, y: y, width: wide, height: height)), with: .color(unlit))
                     continue
                 }
                 var x: CGFloat = 0
                 for (color, share) in colors {
                     let width = wide * share, isLast = x + width > wide - 0.5
-                    context.fill(Path(CGRect(x: left + x, y: y, width: max(width - (isLast ? 0 : 1), 0.5), height: height)), with: .color(color))
+                    context.fill(Path(tile: CGRect(x: left + x, y: y, width: max(width - (isLast ? 0 : 1), 0.5), height: height)), with: .color(color))
                     x += width
                 }
             }

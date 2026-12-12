@@ -29,7 +29,7 @@ struct SettingsView: View {
                 HStack {
                     Text("Background")
                     Spacer()
-                    Segments(options: Texture.allCases, chosen: $preferences.texture, name: \.name)
+                    Segments(options: Texture.available, chosen: $preferences.texture, name: \.name)
                 }
                 Text("Each color is a model. Your limits don't say which models used them, so the split is estimated from the work done on this Mac.")
                     .font(.system(size: 11)).foregroundStyle(Surface.secondary)
@@ -55,7 +55,7 @@ struct SettingsView: View {
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 24, trailing: 32))
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
-        .background { Backdrop() }
+        .windowBackdrop()
         .movesWindow()
         .onChange(of: preferences.sendsAlerts) { _, on in
             guard on else { alerts?.turnOff(); return }
@@ -103,7 +103,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 188)
-        .background(.black, in: .rect(cornerRadius: 16))
+        .background(Surface.page, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Surface.hairline) }
     }
 
@@ -163,7 +163,7 @@ private struct PaletteCard: View {
         Button { chosen = palette } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 1.5) {
-                    ForEach(ModelFamily.allCases.filter { $0 != .other }) { Rectangle().fill(palette.color($0)) }
+                    ForEach(ModelFamily.allCases.filter { $0 != .other }) { Tile().fill(palette.color($0)) }
                 }
                 .frame(height: 16)
                 Text(palette.name).font(.system(size: 12, weight: .medium)).foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
