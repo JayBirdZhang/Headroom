@@ -102,6 +102,8 @@ final class NotchController {
     var isShowingAppKitGreeting: Bool { greetingView != nil }
     var isHostingSwiftUI: Bool { hasSwiftUIHost }
     var isOpen: Bool { state.isOpen }
+    /// The panel and what's drawn in it, which have to agree.
+    var heights: (panel: CGFloat, content: CGFloat) { (panel.frame.height, state.content.height + state.notch.height) }
 
     func open() {
         guard let screen = Self.screen else { return }

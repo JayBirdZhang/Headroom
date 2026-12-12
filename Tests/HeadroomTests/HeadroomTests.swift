@@ -1058,3 +1058,29 @@ private struct StubUsageProvider: UsageProvider {
     chosen.turnOffGemini()
     #expect(chosen.gemini == .off && !chosen.gauges.contains { $0.id == "gemini" } && forgotten == 2)
 }
+
+@MainActor @Test func theGlanceGrowsForItsFirstWarningAndNeverShrinksWhileOpen() async throws {
+    guard let notch = (NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first)?.notchSize.height else { return }
+    let calm = Snapshot.sampleGauges(Date())
+    var pressing = calm
+    pressing[0].fiveHour.used = 1
+    let model = UsageModel(showing: calm)
+    let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
+    func expect(_ height: CGFloat) { #expect(controller.heights.panel == height + notch && controller.heights.content == height + notch) }
+
+    controller.open()
+    try await Task.sleep(for: .milliseconds(40))
+    expect(GlanceView.plainHeight)
+    model.setGauges(pressing)
+    try await Task.sleep(for: .milliseconds(40))
+    expect(GlanceView.sentenceHeight)
+    model.setGauges(calm)
+    try await Task.sleep(for: .milliseconds(40))
+    expect(GlanceView.sentenceHeight)
+    controller.close()
+    try await Task.sleep(for: .milliseconds(250))
+    // The next time, it fits again.
+    controller.open()
+    expect(GlanceView.plainHeight)
+    controller.close()
+}
