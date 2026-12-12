@@ -51,12 +51,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "").target = self
+        let gemini = model.usesGemini ? "Disconnect Gemini" : "Connect Gemini…"
+        menu.addItem(withTitle: gemini, action: #selector(toggleGemini), keyEquivalent: "").target = self
         let login = menu.addItem(withTitle: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Usage Checker", action: #selector(NSApplication.terminate), keyEquivalent: "")
         return menu
+    }
+
+    @objc private func toggleGemini() {
+        if model.usesGemini { return model.usesGemini = false }
+        let alert = NSAlert()
+        alert.messageText = "Read Gemini limits with your browser's login?"
+        alert.informativeText = """
+            Google has no other way to see them. Usage Checker reads the Google cookies your browser saved and \
+            sends them only to gemini.google.com, to ask for your limits. It never saves them.
+
+            macOS will ask for your browser's "Safe Storage" key next. Choose Always Allow, or Deny to leave Gemini off.
+            """
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { model.usesGemini = true }
     }
 
     @objc private func toggleLogin() {
