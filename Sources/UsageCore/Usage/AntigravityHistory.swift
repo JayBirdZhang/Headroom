@@ -5,9 +5,7 @@ import SQLite3
 public enum AntigravityHistory {
     /// Existing Antigravity conversation folders.
     public static func conversationsRoots(home: URL = Paths.home) -> [URL] {
-        let dir = home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
-        return [dir.resolvingSymlinksInPath()]
+        Paths.antigravityConversationRoots(home: home)
     }
 
     /// The conversation database a changed path belongs to: `<id>.db` itself or its WAL.
