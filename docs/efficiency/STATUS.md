@@ -1,26 +1,27 @@
 # Headroom Overnight Efficiency Status
 
-Updated: 2026-12-12 03:13 PST
+Updated: 2026-12-12 08:22 PST
+Status: **COMPLETE — Ready for review and merge**
 
-## Done
-- Merged design round from `main` (`7119c37`: `Greeting.swift`, 4 backgrounds, updated `AppIcon.icns`, `GlassShot.swift`).
-- Built and verified platform floor control apps (`Scripts/bench_controls/empty-appkit`, `Scripts/bench_controls/empty-swiftui`, `Scripts/bench-floors`) and saved `docs/efficiency/floors.json`.
-- Built and calibrated full 9-department Seatbelt-sandboxed benchmark suite (`Scripts/bench`, `Sources/Headroom/BenchDriver.swift` under `#if HEADROOM_BENCH`, 1x/10x/100x synthetic fixtures).
-- Recorded and archived full baseline (`docs/efficiency/baseline.json` + `.build/bench/artifacts/baseline`).
-- Completed & reviewed (ready to integrate with review fixes & A/B benchmark):
-  - History Engine Part 1 (`27a7c295`): SWAR UTF-8 `JSONScanner`, `ClaudeLogParser`, `parseISODate`, `DayKey`/`StatKey`/`ModelName`, `JSONLReader` buffer reuse, `AntigravityHistory` Proto.
-  - Pure AppKit/CoreAnimation launch `Greeting` (`027d1ed`): eliminates eager SwiftUI launch load (~81.6 MB -> ~13.5 MB peak, 0.08/255 MAE).
-  - Dashboard/Backdrop UI (`5bb5d1e9`): 8px tiled `Dither` strip, single-Canvas `HeatGrid`, `ViewData` scalar totals & cached formatters, `BarChart`/`RollingText` (0.000/255 MAE).
+## Branch State
+- Branch: `night/efficiency` (up to date with `main` `7119c37`, not merged, not pushed)
+- Final code commit: `79263b1` (followed by docs/report commit)
+- Standalone experiment branch (not merged): `night/appkit-glance` (`5fe2c73`)
+- Unit tests (`swift test`): **157 passed, 0 failed, 0 compiler warnings** (131 `UsageCoreTests` + 26 `HeadroomTests`)
+- Result digest parity: **18 / 18** history, dashboard, and limits digests 100% identical to baseline (`fd841b6`)
+- Visual pixel parity: **60 / 60** `--snapshot` PNGs bit-for-bit identical (`0` max channel diff) vs baseline; AppKit launch Greeting `0.080/255` MAE (solid) / `0.115/255` MAE (dither); lossless `AppIcon.icns` `0` max RGBA diff
 
-## In Progress
-- Integrating History Engine Part 1 (`27a7c295`) + fixing all 4 blocking review findings and running A/B benchmark.
-- **Gemini 4 Carbon**: Binary size / build flags / `SafeStorage` 62 KB fix / `CryptoKit` removal / `BrowserCookies` single-open / lossless `AppIcon.icns` + `DashboardLoader`/`UsageModel` optimizations.
-- **Claude Sonnet 5.5**: Cross-company review of AppKit Greeting (`027d1ed`) and Dashboard/Backdrop (`5bb5d1e9`).
+## Summary of Kept Steps (All Cross-Company Reviewed)
+1. `e920b78`: SWAR UTF-8 `JSONScanner`, zero-copy `ClaudeLogParser`, zero-alloc `parseISODate`, cached `DayKey`/`ModelName`/`StatKey`, reused `JSONLReader.Buffer`, buffered `AntigravityHistory` Proto
+2. `96048c6`: Pure AppKit + CoreAnimation 2.2s launch `Greeting` (eliminating eager SwiftUI launch load)
+3. `068e0c4`: 8px horizontally-tiled Bayer `Dither` strip, single-`Canvas` `HeatGrid` + `Equatable` isolation, zero-alloc `ViewData` totals & cached `When` formatters, allocation-light `BarChart`/`RollingText`
+4. `848b197`: Release `-Osize -internalize-at-link -dead_strip -exported_symbols_list /dev/null` + `strip`, flattened `SafeStorage` (69 KB → 756 B), replaced `CryptoKit` with `CommonCrypto`, single-open `BrowserCookies`, lossless `AppIcon.icns`
+5. `7dca5ec`: Shared `PricingService`, optimized `DashboardLoader.parts`, `UsageModel` coalescing & demo guard, off-MainActor `HistoryImport`, precomputed `GeminiAppAPI` query
+6. `c30d161`: Zero-boxing SQLite + read-only open, `getattrlistbulk(2)` directory walker, `TokenBatch`/`StatBatch` + `INSERT OR IGNORE`, streaming `PriceTable`/`Claude`/`Antigravity`/`Gemini` parsers, SQL prefix filter in `parts`
+7. `d63a3e8`: Single-pass `DashboardLoader.build` + zero-alloc ASCII `ModelFamily`, iterative `JSONScanner.skipValue`, zero-alloc `SafeStorage.decryptUTF8`, removed dead `AntigravityCLI.Report: Decodable`, synchronous `main.swift` + `malloc_zone_pressure_relief`
+8. `79263b1`: History Schema v2 (`CompactCoding`, `HistorySchema`, `StringTable`, sorted batch inserts, 1 MB Bloom filter, `auto_vacuum = INCREMENTAL`, lossless v1→v2 migration)
 
-## Next
-- History Engine Part 2: SQLite batching (`daily_usage`, `daily_long_context`, `daily_stat` aggregated in memory per batch), direct zero-boxing SQLite statements, `getattrlistbulk` directory walk + single-query bulk cursor load, fast binary/manual `MessageStats` & `Session` codec -> target 10x–50x full import speedup & 2x–5x incremental speedup!
-- History Engine Part 3 (DB Size): Schema v2 compact storage (integer day/model IDs, compact binary `claude_message.stats` & `file_cursor.state`, binary UUIDs in `claude_event`, `auto_vacuum = INCREMENTAL`, seamless v1 -> v2 migration with full tests) -> target 5x–10x smaller `usage.sqlite`!
-- Limits Engine: streaming `JSONScanner` for 1.54 MB `PriceTable.parse` (target 20x–50x faster, 20x less peak memory!), fast `ClaudeUsageAPI` & `AntigravityCLI` & `GeminiAppAPI` parsing!
-- Integrate & A/B-benchmark AppKit Greeting (`027d1ed`), Dashboard/Backdrop (`5bb5d1e9`), Size/Icon/Build Script, and `DashboardLoader`/`UsageModel`.
-- Optional `night/appkit-glance` experiment branch if warranted to measure pure-AppKit Glance vs SwiftUI Glance memory/latency trade-off.
-- Final full A/B verification (1x, 10x, 100x history + all 9 departments + snapshot pixel diff), `docs/EFFICIENCY.md`, `docs/efficiency/report.html` (`html_preview` + `html_render`), and send summary to coordinator thread.
+## Deliverables Produced
+- `docs/EFFICIENCY.md`
+- `docs/efficiency/report.html` (self-contained, light & dark, previewed with `html_preview` and rendered inline with `html_render`)
+- `docs/efficiency/final-ab.json`, `docs/efficiency/baseline.json`, `docs/efficiency/floors.json`, `docs/efficiency/log.json`, `docs/efficiency/models.json`
