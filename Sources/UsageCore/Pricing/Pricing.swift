@@ -68,8 +68,10 @@ public struct PriceTable: Sendable {
     public static let empty = PriceTable(prices: [:], fetchedAt: nil)
 
     public func price(provider: ProviderID, model: String) -> ModelPrice? {
-        guard let table = prices[provider] else { return nil }
         let key = ModelName.normalize(model)
+        // Claude models used through Antigravity are priced from Anthropic's table.
+        let lookupProvider: ProviderID = (provider == .antigravity && key.hasPrefix("claude")) ? .claude : provider
+        guard let table = prices[lookupProvider] else { return nil }
         if let exact = table[key] { return exact }
         // Dated snapshots use their base id; providers spell dates as YYYYMMDD or YYYY-MM-DD.
         if case let base = ModelName.undated(key), base != key {
