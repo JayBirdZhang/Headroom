@@ -49,18 +49,22 @@ enum Snapshot {
             for layout in GlanceLayout.allCases {
                 preferences.layout = layout
                 write(glance(sampleGauges(now), layout: layout), to: folder, "texture-\(texture)-\(layout)")
+                for gauge in texture == .glass ? sampleGauges(now) : [] {
+                    write(glance(sampleGauges(now), layout: layout, pointed: gauge.id), to: folder, "week-\(gauge.id)-\(layout)")
+                }
             }
             write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month)), to: folder, "texture-\(texture)-dashboard")
         }
         exit(0)
     }
 
-    private static func glance(_ gauges: [Gauge], layout: GlanceLayout) -> some View {
+    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
         state.content = GlanceView.size
         state.isOpen = true
         state.hover = .dashboard
+        state.pointed = pointed
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
             .frame(width: 540, height: 330)
             .background(Color(hex: 0x8FA3AD))
@@ -101,12 +105,13 @@ enum Snapshot {
         }
         return [
             Gauge(id: "claude", name: "Claude", fiveHour: limit("c5", "Claude", .fiveHour, 0.62, pace: 0.7), week: limit("cw", "Claude", .week, 0.31, pace: 0.42),
-                  parts: [.init(family: .opus, share: 0.68), .init(family: .sonnet, share: 0.2), .init(family: .fable, share: 0.12)]),
+                  parts: [.init(family: .opus, share: 0.68), .init(family: .sonnet, share: 0.2), .init(family: .fable, share: 0.12)],
+                  weekParts: [.init(family: .opus, share: 0.8), .init(family: .sonnet, share: 0.2)]),
             Gauge(id: "gemini", name: "Gemini", fiveHour: limit("g5", "Gemini", .fiveHour, 0.08, pace: 0.3), week: limit("gw", "Gemini", .week, 0.04, pace: 0.1)),
             Gauge(id: "antigravity", name: "Antigravity", fiveHour: limit("a5", "Antigravity", .fiveHour, 0.25, pace: 0.5),
                   week: limit("aw", "Antigravity", .week, 0.1, pace: 0.48),
                   others: [limit("acw", "Claude in Antigravity", .week, 0.5, pace: 0.29, out: 0.29)],
-                  parts: [.init(family: .neon, share: 0.75), .init(family: .carbon, share: 0.25)]),
+                  parts: [.init(family: .neon, share: 0.75), .init(family: .carbon, share: 0.25)], weekParts: [.init(family: .neon, share: 1)]),
         ]
     }
 

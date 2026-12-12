@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var asksAboutGemini = false
     @State private var problem: String?
+    @State private var pointed: Gauge.ID?
 
     private static let width: CGFloat = 560
 
@@ -97,11 +98,11 @@ struct SettingsView: View {
             if model.visibleGauges.isEmpty {
                 Text("Nothing chosen to show").foregroundStyle(.white.opacity(0.65))
             } else {
-                GaugeRow(gauges: model.visibleGauges, layout: preferences.layout, isFilled: true)
+                GaugeRow(gauges: model.visibleGauges, layout: preferences.layout, isFilled: true, pointed: pointed) { pointed = $0 }
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 192)
+        .frame(height: 188)
         .background(.black, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Surface.hairline) }
     }

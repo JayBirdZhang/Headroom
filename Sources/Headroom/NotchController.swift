@@ -26,6 +26,8 @@ final class NotchController {
             guard let self, isShown else { return }
             let hover = target(at: point)
             if state.hover != hover { state.hover = hover }
+            let gauge = gauge(at: point)
+            if state.pointed != gauge { state.pointed = gauge }
         }
         panel.sensor.onClick = { [weak self] point in
             guard let self, isShown else { return }
@@ -46,6 +48,12 @@ final class NotchController {
         var gear = GlanceView.gear
         gear.origin.x = panel.frame.width - GlanceShell.flare - gear.maxX
         return gear.insetBy(dx: -4, dy: -6).contains(point) ? .settings : .dashboard
+    }
+
+    private func gauge(at point: CGPoint) -> Gauge.ID? {
+        let gauges = model.visibleGauges
+        let below = CGPoint(x: point.x - GlanceShell.flare, y: panel.frame.height - state.notch.height - point.y)
+        return GlanceView.gauge(at: below, count: gauges.count).map { gauges[$0].id }
     }
 
     private func pointerEntered() {
@@ -112,6 +120,7 @@ final class NotchController {
         pending?.cancel()
         state.isOpen = false
         state.hover = .none
+        state.pointed = nil
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.closing)
             guard !Task.isCancelled, let self else { return }
@@ -139,6 +148,7 @@ final class GlanceState {
     /// The glance's own size, fixed while it's open.
     var content = CGSize.zero
     var hover = GlanceHover.none
+    var pointed: Gauge.ID?
 }
 
 /// The black shape that grows out of the notch, with the glance inside.
@@ -154,7 +164,7 @@ struct GlanceShell: View {
         let size = state.isOpen ? open : state.notch
         GlanceView(
             gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-            isOpen: state.isOpen, hover: state.hover)
+            isOpen: state.isOpen, hover: state.hover, pointed: state.pointed)
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
             .background(alignment: .top) {

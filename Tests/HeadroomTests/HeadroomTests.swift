@@ -388,6 +388,18 @@ private func makeGauge(
     #expect((shorter - ends).values.count == ends.values.count)
 }
 
+@Test func pointingFindsTheGaugeUnderThePointer() {
+    let middle = GlanceView.size.height / 2, wide = GlanceView.size.width
+    #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 3) == 0)
+    #expect(GlanceView.gauge(at: CGPoint(x: wide / 2, y: middle), count: 3) == 1)
+    #expect(GlanceView.gauge(at: CGPoint(x: wide - GlanceView.padding - 1, y: middle), count: 3) == 2)
+    // Not over the sentence, the buttons, the margins or an empty panel.
+    for point in [CGPoint(x: 80, y: 30), CGPoint(x: 80, y: GlanceView.size.height - 20), CGPoint(x: 5, y: middle), CGPoint(x: wide - 5, y: middle)] {
+        #expect(GlanceView.gauge(at: point, count: 3) == nil)
+    }
+    #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 0) == nil)
+}
+
 @Test func chartScaleUsesRoundAmountsAndWholeSegments() {
     #expect(Scale(peak: 0).lines.isEmpty)
     #expect(Scale(peak: 107).lines == [30, 60, 90, 120])
@@ -450,7 +462,7 @@ private func cache(
 
     // Ended windows: five-hour resets to 0 used with no reset time (and clears parts); week shows nothing.
     var expired = cache(weekUsed: 80, weekElapsed: 0.9, sessionUsed: 75, sessionElapsed: 0.8, at: now)
-    expired.parts = ["claude": [Gauge.Part(family: .opus, share: 1)]]
+    expired.parts = ["claude.session": [Gauge.Part(family: .opus, share: 1)]]
     let afterFiveHours = expired.gauges(now: now + 3600)[0]
     #expect(afterFiveHours.fiveHour.used == 0 && afterFiveHours.fiveHour.resetsAt == nil && afterFiveHours.fiveHour.pace == nil)
     #expect(afterFiveHours.parts.isEmpty)
