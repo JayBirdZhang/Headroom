@@ -17,7 +17,7 @@ struct HeatGrid: View {
     private static let gap: CGFloat = 4
     private static let label: CGFloat = 32
     /// How strong each step of the colour is. Four and an empty one, like GitHub.
-    private static let steps = [0.3, 0.5, 0.75, 1]
+    private static let steps = [0.38, 0.56, 0.78, 1]
 
     var body: some View {
         let heat = heat
