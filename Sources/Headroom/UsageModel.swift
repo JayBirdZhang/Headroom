@@ -102,7 +102,8 @@ final class UsageModel {
 
     /// Gemini has no login of its own to read, only the browser's, so the user turns it on (ADR 0005).
     var usesGemini: Bool {
-        get { limits.usesGemini }
+        // Through the gauges, which the views can observe, so the switch goes back off if macOS's question is declined.
+        get { gauges.contains { $0.id == "gemini-weekly" } }
         set {
             limits.usesGemini = newValue
             limits.snapshots[.gemini] = nil

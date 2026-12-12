@@ -93,6 +93,8 @@ final class NotchController {
         let notch = screen.topCentre(screen.notchSize)
         guard let top = NSScreen.screens.first?.frame.maxY else { return }
         Task { [weak self] in
+            // Let the glance start opening first.
+            try? await Task.sleep(for: .milliseconds(40))
             for _ in 0..<40 {
                 let at = NSEvent.mouseLocation
                 let left = at.y - (notch.minY - 4)
