@@ -17,7 +17,7 @@ Read `docs/PLAN.md` before you start.
 - `Sources/UsageCore` has no UI. `Sources/Headroom` is the app.
 - Read-only logins: never refresh, write or print a token or cookie.
 - 0% CPU when idle: no repeating timer under 5 minutes, no polling, no global mouse monitor.
-- Prefer deleting code to adding options.
+- Keep Settings small: an option must change something you can see and be worth a row.
 - Every parsing or pricing change comes with a test. `swift test` must pass.
 
 The data code started as a copy of Tinybar (MIT). Keep `LICENSE` as it is.
