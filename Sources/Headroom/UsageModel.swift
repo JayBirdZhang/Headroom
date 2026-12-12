@@ -35,6 +35,8 @@ final class UsageModel {
             dashboard = Snapshot.sampleDashboard(Date(), range: range)
         } else {
             gauges = limits.gauges()
+            // Ready before the first glance.
+            Task { await estimateParts() }
         }
     }
 
