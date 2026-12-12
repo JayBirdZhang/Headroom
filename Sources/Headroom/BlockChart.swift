@@ -48,7 +48,7 @@ struct BlockChart: View {
                             .animation(reduceMotion ? nil : .linear(duration: 0.28), value: values)
                             .animation(.linear(duration: 0.7), value: progress)
                     }
-                    if let mark = marked ?? totals.firstIndex(of: peak), totals[mark] > 0 {
+                    if let mark = marked ?? totals.firstIndex(of: peak), totals.indices.contains(mark), totals[mark] > 0 {
                         let height = CGFloat(max((totals[mark] / size).rounded(), 1) / blocks) * plot
                         Text(unit == .money ? money(totals[mark]) : tokens(totals[mark]))
                             .font(.system(size: 11, weight: .medium)).monospacedDigit()
@@ -66,7 +66,7 @@ struct BlockChart: View {
                         point2bar(Int(point.x / slot))
                     } else { pointed = nil; local = nil }
                 }
-                .onTapGesture { if let marked { open(marked) } }
+                .onTapGesture { if let marked, values.indices.contains(marked) { open(marked) } }
                 .overlay(alignment: .bottomLeading) {
                     ForEach(labels.sorted { $0.key < $1.key }, id: \.key) { i, text in
                         Text(text).fixedSize()
