@@ -115,7 +115,7 @@ enum DashboardLoader {
         for item in active {
             let since = DayKey.string(for: item.first, calendar: calendar)
             guard let rows = try? await store.daily(since: since, provider: item.source.provider),
-                  let stats = try? await store.stats(since: since).filter({ $0.provider == item.source.provider }),
+                  let stats = try? await store.stats(since: since, provider: item.source.provider, keyPrefix: StatKey.hourTokensPrefix),
                   !rows.isEmpty, !stats.isEmpty
             else { continue }
             let hourTokens = buildHourTokens(withEveryHour(stats, usage: rows))

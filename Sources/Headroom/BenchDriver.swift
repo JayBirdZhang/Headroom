@@ -1200,7 +1200,7 @@ enum BenchLimits {
         report.set("models_dev_json_bytes", models.count)
 
         await report.timeEach("claude_usage", count: count) {
-            let usage = try JSONDecoder().decode(ClaudeUsageAPI.UsageResponse.self, from: claude)
+            let usage = try ClaudeUsageAPI.decodeUsage(claude)
             results["claude"] = describe(ClaudeUsageAPI.snapshot(from: usage, plan: nil, now: now).windows, now: now)
         }
         await report.timeEach("antigravity_report", count: count) {

@@ -294,6 +294,7 @@ enum ClaudeUsageAPI {
         var response = UsageResponse()
         let parsedOK: Bool = data.withUnsafeBytes { buf in
             guard var scanner = JSONScanner(buf) else { return false }
+            scanner.skipUTF8BOM()
             let ok = scanner.scanObject(depth: 0) { key, s in
                 if s.equals(key, ascii: "five_hour") {
                     let (wOk, w) = scanWindow(&s, depth: 1)
