@@ -1,4 +1,4 @@
-# Usage Checker: rules for anyone working in this repo
+# Headroom: rules for anyone working in this repo
 
 A tiny macOS app. Hover the notch to see how much of your Claude, Gemini and Antigravity
 limits you've used, and whether you're on pace. Click for a small dashboard.
@@ -14,7 +14,7 @@ Read `docs/PLAN.md` before you start.
 
 ## Engineering
 - Swift 6, macOS 14+, SwiftPM, no dependencies.
-- `Sources/UsageCore` has no UI. `Sources/UsageChecker` is the app.
+- `Sources/UsageCore` has no UI. `Sources/Headroom` is the app.
 - Read-only logins: never refresh, write or print a token or cookie.
 - 0% CPU when idle: no repeating timer under 5 minutes, no polling, no global mouse monitor.
 - Prefer deleting code to adding options.

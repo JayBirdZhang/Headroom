@@ -2,7 +2,7 @@ import Foundation
 
 extension URLSession {
     /// Ephemeral: no cookie jar, no URL cache on disk.
-    public static let usageChecker: URLSession = {
+    public static let headroom: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCache = nil

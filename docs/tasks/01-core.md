@@ -21,7 +21,7 @@ order and commit locally after each, with a plain imperative message.
 - Keep `Sources/UsageCore/Cookies` with its Chromium reading code and `CredentialDatabase`. The
   Gemini provider will use them. Drop `BrowserFallback`.
 - The app has never shipped, so `UsageStore` needs one fresh schema, with no migrations or backfill
-  jobs. Keep `HistoryImport` in `Sources/UsageChecker` for the one job left: the first full import
+  jobs. Keep `HistoryImport` in `Sources/Headroom` for the one job left: the first full import
   in a child process. Keep `usage-cli` with `limits`, `ingest [db]`, `usage [db]` and `stats [db]`.
 - Delete the `docs/adr` files that no longer apply and correct the ones that stay.
 

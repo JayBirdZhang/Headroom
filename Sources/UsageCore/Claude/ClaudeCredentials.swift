@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// The OAuth login Claude Code stores. Read-only: Usage Checker never refreshes or rewrites it (ADR 0001).
+/// The OAuth login Claude Code stores. Read-only: Headroom never refreshes or rewrites it (ADR 0001).
 ///
 /// Sources, in order:
 /// 1. The login in `<config dir>/.credentials.json`, while it's unexpired.

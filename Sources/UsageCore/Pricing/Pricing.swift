@@ -167,7 +167,7 @@ public actor PricingService {
     private var table: PriceTable?
     private var lastAttempt: Date?
 
-    public init(cacheURL: URL = Paths.appSupport.appendingPathComponent("prices.json"), session: URLSession = .usageChecker) {
+    public init(cacheURL: URL = Paths.appSupport.appendingPathComponent("prices.json"), session: URLSession = .headroom) {
         self.cacheURL = cacheURL
         self.session = session
     }
@@ -190,7 +190,7 @@ public actor PricingService {
         saveCache(cached)
         do {
             var request = URLRequest(url: Self.sourceURL, timeoutInterval: 30)
-            request.setValue("UsageChecker", forHTTPHeaderField: "User-Agent")
+            request.setValue("mac-app", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return cached }
             let fresh = try PriceTable.parse(data, fetchedAt: Date())

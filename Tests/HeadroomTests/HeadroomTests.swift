@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import UsageCore
-@testable import UsageChecker
+@testable import Headroom
 
 private func gmt(_ zone: String = "GMT") -> Calendar {
     var calendar = Calendar(identifier: .gregorian)

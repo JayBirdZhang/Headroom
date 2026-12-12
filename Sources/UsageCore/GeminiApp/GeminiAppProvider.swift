@@ -19,7 +19,7 @@ public struct GeminiAppProvider: UsageProvider {
     private let logins: @Sendable () -> [Login]
 
     public init(known: Account? = nil, found: @escaping @Sendable (Account) -> Void = { _ in }) {
-        self.init(known: known, session: .usageChecker, logins: {
+        self.init(known: known, session: .headroom, logins: {
             BrowserCookies.sessions(domains: ["google.com", "gemini.google.com"], required: "__Secure-1PSID")
         }, found: found)
     }
