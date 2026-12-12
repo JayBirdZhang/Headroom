@@ -129,7 +129,7 @@ struct SettingsView: View {
     }
 }
 
-/// A small switch. White when it's on, because colour only ever means a model.
+/// A small switch, white when it's on so it doesn't look like a model's colour.
 private struct Switch: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

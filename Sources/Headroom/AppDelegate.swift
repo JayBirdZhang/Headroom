@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-        // Always dark, like the notch it belongs to.
+        // Dark, like the notch it belongs to.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         _ = alerts
         notch = NotchController(

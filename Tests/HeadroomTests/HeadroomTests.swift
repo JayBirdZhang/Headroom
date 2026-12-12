@@ -388,6 +388,30 @@ private func makeGauge(
     #expect((shorter - ends).values.count == ends.values.count)
 }
 
+@Test func modelsWithoutHoursFollowTheirProvidersDay() {
+    // Fable was only an advisor: tokens, but no hours. Opus worked at 10 and 20.
+    let rows = [usage("2026-12-11", "claude-opus-5-5"), usage("2026-12-11", "claude-fable-5-2")]
+    let stats = [
+        stat("2026-12-11", StatKey.hourTokens(10), 300, model: "claude-opus-5-5"),
+        stat("2026-12-11", StatKey.hourTokens(20), 100, model: "claude-opus-5-5"),
+    ]
+    let fable = DashboardLoader.withEveryHour(stats, usage: rows).filter { $0.model == "claude-fable-5-2" }
+    let tokens = Double(rows[1].tokens.total)
+    #expect(fable.count == 2 && fable.map { Double($0.value) }.reduce(0, +) == tokens)
+    #expect(fable.first { $0.key == StatKey.hourTokens(10) }.map { Double($0.value) } == tokens * 0.75)
+
+    // A week: days before the window started don't count, the day it started counts in part.
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+    let week = LimitWindow(id: "weekly", title: "", usedPercent: 10, resetsAt: parseISODate("2026-12-18T15:00:00Z")!, durationSeconds: 7 * 86400)
+    let before = usage("2026-12-10", "claude-sonnet-5-5")
+    let parts = DashboardLoader.parts(
+        rows + [before], stats: stats + [stat("2026-12-10", StatKey.hourTokens(12), 900, model: "claude-sonnet-5-5")],
+        prices: PriceTable(prices: [.claude: ["claude-opus-5-5": ModelPrice(input: 5, output: 25), "claude-fable-5-2": ModelPrice(input: 5, output: 25)]]),
+        window: week, now: now, calendar: gmt())
+    #expect(parts.map(\.family) == [.opus, .fable])
+    #expect(abs(parts[1].share - 0.5) < 1e-6)
+}
+
 @Test func pointingFindsTheGaugeUnderThePointer() {
     let middle = GlanceView.size.height / 2, wide = GlanceView.size.width
     #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 3) == 0)
@@ -398,6 +422,14 @@ private func makeGauge(
         #expect(GlanceView.gauge(at: point, count: 3) == nil)
     }
     #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 0) == nil)
+
+    // The panel measures from its bottom left, and has the notch on top and a curve at each side.
+    let notch: CGFloat = 32
+    func inPanel(_ x: CGFloat, fromTop y: CGFloat) -> Int? {
+        GlanceShell.gauge(atPanel: CGPoint(x: x + GlanceShell.flare, y: GlanceView.size.height + notch - y), count: 3)
+    }
+    #expect(inPanel(80, fromTop: notch + middle) == 0 && inPanel(wide - 30, fromTop: notch + middle) == 2)
+    #expect(inPanel(80, fromTop: notch + 10) == nil && inPanel(80, fromTop: notch / 2) == nil)
 }
 
 @Test func chartScaleUsesRoundAmountsAndWholeSegments() {

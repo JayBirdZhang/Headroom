@@ -59,8 +59,7 @@ enum Palette: String, CaseIterable, Identifiable {
     func hex(_ family: ModelFamily) -> UInt32 { family == .other ? 0x8E8E94 : hues[family.rawValue] }
 }
 
-/// The colours that aren't about a model. There's no light version: the app is a piece of the notch,
-/// and the notch is black.
+/// The colours that aren't about a model. Dark, to match the notch.
 enum Surface {
     static let page = Color.black
     /// Buttons, switches and whatever is pointed at.
@@ -72,7 +71,7 @@ enum Surface {
     static let unlit = Color(hex: 0x262628)
     static let primary = Color.white
     static let secondary = Color.white.opacity(0.65)
-    /// Only ever means "this runs out early".
+    /// This runs out early.
     static let warning = Color(hex: 0xFF6B5E)
 }
 
