@@ -28,10 +28,3 @@ import Testing
     guard case let .message(message) = events.last else { Issue.record("expected response"); return }
     #expect(message.stepStart == parseISODate("2026-09-25T10:00:00Z"))
 }
-
-@Test func logWatcherWatchesExistingParentForMissingRoot() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
-    defer { try? FileManager.default.removeItem(at: root) }
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    #expect(LogWatcher.watchPaths(roots: [root.appendingPathComponent("not-installed/projects")]) == [root.path])
-}

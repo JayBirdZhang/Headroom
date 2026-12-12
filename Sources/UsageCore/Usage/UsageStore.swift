@@ -152,8 +152,7 @@ public actor UsageStore {
     public static var antigravityRoots: [URL] { AntigravityHistory.conversationsRoots() }
     public static var logRoots: [URL] { claudeRoots + antigravityRoots }
 
-    /// Ingests every source. With `only`, just those log paths are checked (from `LogWatcher`)
-    /// instead of walking every root.
+    /// Ingests every source. With `only`, just those log paths are checked instead of walking every root.
     @discardableResult
     public func ingestAll(
         only: Set<String>? = nil,
@@ -438,7 +437,7 @@ public actor UsageStore {
 
     // MARK: Activity stats
 
-    private func write(_ batch: StatBatch) throws {
+    func write(_ batch: StatBatch) throws {
         for (slot, value) in batch.sums where value != 0 {
             try db.run("""
             INSERT INTO daily_stat (day, provider, model, key, value) VALUES (?, ?, ?, ?, ?)
@@ -576,24 +575,6 @@ public actor UsageStore {
         }
     }
 
-    /// Every day with any tokens, oldest first: streaks span the whole history.
-    public func activeDays(model: String? = nil) throws -> [String] {
-        if let model {
-            return try db.run("""
-            SELECT DISTINCT day FROM daily_usage WHERE model = ? OR provider || ':' || model = ? ORDER BY day
-            """, [.text(model), .text(model)]).compactMap { $0.first?.text }
-        }
-        return try db.run("SELECT DISTINCT day FROM daily_usage ORDER BY day").compactMap { $0.first?.text }
-    }
-
-    public func hasCompletedInitialImport() throws -> Bool {
-        try db.run("SELECT value FROM meta WHERE key = 'initial_import'").first?.first?.text == "done"
-    }
-
-    public func markInitialImportDone() throws {
-        try db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('initial_import', 'done')")
-    }
-
     // MARK: Internals
 
     struct FileStamp: Equatable {
@@ -670,11 +651,6 @@ public enum DayKey {
         string(for: calendar.date(byAdding: .day, value: -n, to: calendar.startOfDay(for: now))!, calendar: calendar)
     }
 
-    /// Today is provisional; yesterday is too until 01:00 (logs are written late).
-    public static func isProvisional(_ day: String, now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        if day >= string(for: now, calendar: calendar) { return true }
-        return day == daysAgo(1, from: now, calendar: calendar) && calendar.component(.hour, from: now) < 1
-    }
 }
 
 public enum ModelName {
@@ -683,6 +659,14 @@ public enum ModelName {
         var s = raw.trimmingCharacters(in: .whitespaces).lowercased()
         if let slash = s.lastIndex(of: "/") { s = String(s[s.index(after: slash)...]) }
         return s.isEmpty ? "unknown" : s
+    }
+
+    /// Without a trailing date stamp, which providers spell as YYYYMMDD or YYYY-MM-DD:
+    /// "claude-sonnet-5-5-20260101" → "claude-sonnet-5-5".
+    public static func undated(_ name: String) -> String {
+        guard let date = name.range(of: #"-(?:[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$"#, options: .regularExpression)
+        else { return name }
+        return String(name[..<date.lowerBound])
     }
 }
 

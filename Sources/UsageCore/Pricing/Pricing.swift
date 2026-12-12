@@ -77,6 +77,10 @@ public struct PriceTable: Sendable {
         if case let base = ModelName.undated(key), base != key {
             return table[base]
         }
+        // Antigravity adds the reasoning effort to some names; it doesn't change the price.
+        for effort in ["-low", "-medium", "-high", "-xhigh", "-max"] where key.hasSuffix(effort) {
+            return table[String(key.dropLast(effort.count))]
+        }
         return nil
     }
 
