@@ -109,8 +109,11 @@ extension Limit {
 extension Gauge {
     /// The moment that matters: when a limit runs out, or when it starts over.
     func status(week isWeek: Bool) -> String {
-        let limit = isWeek ? week : fiveHour
         if let problem { return problem }
+        return status(isWeek ? week : fiveHour, week: isWeek)
+    }
+
+    private func status(_ limit: Limit, week isWeek: Bool) -> String {
         guard limit.used != nil else { return "Reading" }
         func moment(_ date: Date) -> String { isWeek ? When.day(date) : "at \(When.time(date))" }
         if limit.isUsedUp { return limit.resetsAt.map { "Back \(moment($0))" } ?? "Used up" }
@@ -118,8 +121,19 @@ extension Gauge {
         return limit.resetsAt.map { "Resets \(moment($0))" } ?? "Not started"
     }
 
-    /// Claude inside Antigravity has a weekly limit of its own, but not a graphic.
+    /// Claude inside Antigravity has a weekly limit of its own. It shows as one lit segment in
+    /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
+
+    /// What to say about the week: Claude's limit instead of Antigravity's, but only if it's the one that's pressing.
+    var weekStatus: (text: String, isWarning: Bool) {
+        if problem == nil, let claude = claudeWeek, claude.needsAttention,
+           !week.needsAttention || (claude.runsOutAt ?? .distantPast) < (week.runsOutAt ?? .distantPast) {
+            let text = status(claude, week: true)
+            return ("Claude " + text.prefix(1).lowercased() + text.dropFirst(), true)
+        }
+        return (status(week: true), week.needsAttention)
+    }
 
     @MainActor func colors(week isWeek: Bool) -> [(Color, Double)] {
         let parts = isWeek ? weekParts : parts
@@ -177,7 +191,8 @@ struct GaugeColumn: View {
             .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                status.font(.system(size: 11)).foregroundStyle(limit.needsAttention ? Surface.warning : Surface.secondary)
+                let status = isWeek ? gauge.weekStatus : (gauge.status(week: false), limit.needsAttention)
+                Text(status.0).font(.system(size: 11)).foregroundStyle(status.1 ? Surface.warning : Surface.secondary)
             }
             .padding(.top, 8)
         }
@@ -188,9 +203,9 @@ struct GaugeColumn: View {
             + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? ""))
     }
 
-    private var status: Text {
-        guard isWeek, let claude = gauge.claudeWeek else { return Text(gauge.status(week: isWeek)) }
-        return Text(gauge.status(week: true) + ", ") + Text("Claude \(claude.percent)").foregroundStyle(claude.needsAttention ? Surface.warning : Surface.secondary)
+    private func peak(of count: Int) -> Peak? {
+        guard isWeek, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
+        return Peak(segment: claude.lit(of: count) - 1, color: Preferences.shared.palette.color(.opus))
     }
 
     private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11)).foregroundStyle(Surface.secondary).switchesAtOnce() }
@@ -198,7 +213,7 @@ struct GaugeColumn: View {
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, colors: gauge.colors(week: isWeek))
+        return RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, colors: gauge.colors(week: isWeek), peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
             .overlay { VStack(spacing: 1) { percent; window } }
@@ -211,11 +226,17 @@ struct GaugeColumn: View {
                 .frame(height: 20)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, colors: gauge.colors(week: isWeek))
+            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, colors: gauge.colors(week: isWeek), peak: peak(of: MeterBlocks.count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
     }
+}
+
+/// One segment lit on its own, at another limit's level.
+private struct Peak: Equatable {
+    var segment: Int
+    var color: Color
 }
 
 /// Every level gets there together, one step after another, in about the time the panel takes to open.
@@ -242,6 +263,7 @@ private struct RingTicks: View, Animatable {
     var lit: Int
     var pace: Double?
     var colors: [(Color, Double)]
+    var peak: Peak?
     nonisolated var animatableData: AnimatablePair<Double, Double> {
         get { .init(level, pace ?? 0) }
         set { level = newValue.first; if pace != nil { pace = newValue.second } }
@@ -259,7 +281,7 @@ private struct RingTicks: View, Animatable {
                 }
             }
             for i in 0..<Self.count {
-                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / max(Double(lit), level, 1)) : unlit
+                let color = i == peak?.segment ? peak!.color : level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / max(Double(lit), level, 1)) : unlit
                 context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 12, to: outer), with: .color(color),
                                lineWidth: 3)
             }
@@ -297,6 +319,7 @@ private struct MeterBlocks: View, Animatable {
     var level: Double
     var pace: Double?
     var colors: [(Color, Double)]
+    var peak: Peak?
     nonisolated var animatableData: AnimatablePair<Double, Double> {
         get { .init(level, pace ?? 0) }
         set { level = newValue.first; if pace != nil { pace = newValue.second } }
@@ -308,8 +331,9 @@ private struct MeterBlocks: View, Animatable {
             let left = Self.margin, wide = size.width - left
             for i in 0..<Self.count {
                 let row = Self.row(i, in: size), y = row.minY, height = row.height
-                guard level >= Double(i) + 0.5 else {
-                    context.fill(Path(tile: CGRect(x: left, y: y, width: wide, height: height)), with: .color(unlit))
+                guard level >= Double(i) + 0.5, i != peak?.segment else {
+                    let color = i == peak?.segment ? peak!.color : unlit
+                    context.fill(Path(tile: CGRect(x: left, y: y, width: wide, height: height)), with: .color(color))
                     continue
                 }
                 var x: CGFloat = 0

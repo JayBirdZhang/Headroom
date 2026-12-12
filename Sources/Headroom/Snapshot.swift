@@ -25,6 +25,8 @@ enum Snapshot {
                 }
             }
         }
+        preferences.palette = .catppuccin
+        write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
         write(AppIcon(), to: folder, "icon", scale: 1)
         for range in DashboardRange.allCases {
             let data = live ? await DashboardLoader.load(range) : sampleDashboard(now, range: range)
@@ -57,6 +59,9 @@ enum Snapshot {
             if !texture.isGlass { write(dashboard, to: folder, "texture-\(texture)-dashboard"); continue }
             #if DEBUG
             for (name, desktop) in GlassShot.desktops.sorted(by: { $0.key < $1.key }) {
+                let greeting = glance(sampleGauges(now), layout: .meters, backdrop: .clear, isGreeting: true)
+                GlassShot.write(greeting.frame(width: 640, height: 360, alignment: .top), over: desktop, size: CGSize(width: 640, height: 360),
+                                to: folder.appendingPathComponent("\(texture)-greeting-\(name).png"))
                 for layout in GlanceLayout.allCases {
                     preferences.layout = layout
                     GlassShot.write(glance(sampleGauges(now), layout: layout, backdrop: .clear).frame(width: 640, height: 360, alignment: .top), over: desktop,
@@ -70,10 +75,11 @@ enum Snapshot {
         exit(0)
     }
 
-    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, backdrop: Color = Color(hex: 0x8FA3AD)) -> some View {
+    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, backdrop: Color = Color(hex: 0x8FA3AD), isGreeting: Bool = false) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
-        state.content = GlanceView.size
+        state.content = isGreeting ? Greeting.size : GlanceView.size
+        state.isGreeting = isGreeting
         state.isOpen = true
         state.hover = .dashboard
         state.pointed = pointed
