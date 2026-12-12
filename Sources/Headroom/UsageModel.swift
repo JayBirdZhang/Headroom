@@ -213,9 +213,10 @@ struct LimitCache: Codable {
         func limit(_ window: String, _ kind: Limit.Window, name: String? = nil) -> Limit {
             Self.limit(snapshots[source.provider], window: window, kind, name: name ?? source.name, id: "\(source.id).\(window)", now: now)
         }
+        let fiveHour = limit("session", .fiveHour)
         var gauge = Gauge(
-            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week),
-            parts: parts?[source.id] ?? [], problem: problems[source.provider])
+            id: source.id, name: source.name, fiveHour: fiveHour, week: limit("weekly", .week),
+            parts: fiveHour.resetsAt != nil ? (parts?[source.id] ?? []) : [], problem: problems[source.provider])
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             gauge.others = [limit("third-party-weekly", .week, name: "Claude in Antigravity"), limit("third-party-session", .fiveHour, name: "Claude in Antigravity")]
