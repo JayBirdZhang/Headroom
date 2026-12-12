@@ -110,13 +110,13 @@ struct Scale: Equatable {
     var block: Double { top / rows }
 
     init(peak: Double) {
-        guard peak > 0 else { (lines, top, rows) = ([], 1, 40); return }
+        guard peak > 0 else { (lines, top, rows) = ([], 1, 30); return }
         let least = peak / 4, power = pow(10, floor(log10(least)))
         let step = ([1, 1.5, 2, 2.5, 3, 4, 5, 10].first { $0 * power >= least * 0.999_999 } ?? 10) * power
         let count = Int((peak / step * 0.999_999).rounded(.up))
         lines = (1...count).map { Double($0) * step }
         top = Double(count) * step
-        rows = Double(count * max(Int((40 / Double(count)).rounded()), 1))
+        rows = Double(count * max(Int((30 / Double(count)).rounded()), 1))
     }
 }
 

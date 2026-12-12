@@ -283,7 +283,7 @@ struct Segments<Option: Hashable & Identifiable>: View {
 
 /// A share of a whole, as lit segments lying down.
 struct SegmentBar: View, Animatable {
-    static let count = 40
+    static let count = 30
     var share: Double
     var color: Color
     nonisolated var animatableData: Double {

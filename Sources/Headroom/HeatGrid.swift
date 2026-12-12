@@ -15,6 +15,7 @@ struct HeatGrid: View {
     private static let initials = ["M", "T", "W", "T", "F", "S", "S"]
     private static let gap: CGFloat = 3
     private static let label: CGFloat = 20
+    private static let radius: CGFloat = 4
 
     var body: some View {
         let heat = heat
@@ -31,12 +32,12 @@ struct HeatGrid: View {
                             .frame(height: step - Self.gap)
                             .offset(y: CGFloat(day) * step)
                         ForEach(0..<24, id: \.self) { hour in
-                            Rectangle()
+                            RoundedRectangle(cornerRadius: Self.radius)
                                 .fill(fill(heat[day][hour], peak: peak))
-                                .background(.black)
+                                .background(.black, in: .rect(cornerRadius: Self.radius))
                                 .overlay {
                                     if pointed == Cell(day: day, hour: hour) {
-                                        Rectangle().strokeBorder(Surface.primary, lineWidth: 1.5).padding(-2.5)
+                                        RoundedRectangle(cornerRadius: Self.radius + 2.5).strokeBorder(Surface.primary, lineWidth: 1.5).padding(-2.5)
                                     }
                                 }
                                 .frame(width: step - Self.gap, height: step - Self.gap)
