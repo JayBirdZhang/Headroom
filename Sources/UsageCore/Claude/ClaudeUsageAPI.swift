@@ -29,6 +29,22 @@ enum ClaudeUsageAPI {
             case limits
         }
 
+        init(
+            fiveHour: Window? = nil,
+            sevenDay: Window? = nil,
+            sevenDayOpus: Window? = nil,
+            sevenDaySonnet: Window? = nil,
+            extraUsage: ExtraUsage? = nil,
+            limits: [LimitEntry]? = nil
+        ) {
+            self.fiveHour = fiveHour
+            self.sevenDay = sevenDay
+            self.sevenDayOpus = sevenDayOpus
+            self.sevenDaySonnet = sevenDaySonnet
+            self.extraUsage = extraUsage
+            self.limits = limits
+        }
+
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             fiveHour = try? c.decodeIfPresent(Window.self, forKey: .fiveHour)
@@ -105,6 +121,231 @@ enum ClaudeUsageAPI {
         }
     }
 
+    // MARK: Streaming decode
+
+    private static func scanWindow(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, value: Window?) {
+        if scanner.peek() == 0x6E { return (scanner.scanNull(), nil) }
+        guard scanner.peek() == 0x7B else { return (scanner.skipValue(depth: depth), nil) }
+        var utilization: Double?
+        var resetsAt: String?
+        var valid = true
+        let ok = scanner.scanObject(depth: depth) { key, s in
+            if s.equals(key, ascii: "utilization") {
+                if s.peek() == 0x6E { utilization = nil; return s.scanNull() }
+                if let p = s.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                    var v: Double = 0
+                    guard s.scanDouble(&v) else { return false }
+                    utilization = v
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            if s.equals(key, ascii: "resets_at") {
+                if s.peek() == 0x6E { resetsAt = nil; return s.scanNull() }
+                if s.peek() == 0x22 {
+                    guard let raw = s.scanString() else { return false }
+                    resetsAt = s.decodeString(raw)
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            return s.skipValue(depth: depth + 1)
+        }
+        return (ok, valid ? Window(utilization: utilization, resetsAt: resetsAt) : nil)
+    }
+
+    private static func scanExtraUsage(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, value: ExtraUsage?) {
+        if scanner.peek() == 0x6E { return (scanner.scanNull(), nil) }
+        guard scanner.peek() == 0x7B else { return (scanner.skipValue(depth: depth), nil) }
+        var isEnabled: Bool?
+        var monthlyLimit: Double?
+        var usedCredits: Double?
+        var currency: String?
+        var valid = true
+        let ok = scanner.scanObject(depth: depth) { key, s in
+            if s.equals(key, ascii: "is_enabled") {
+                if s.peek() == 0x6E { isEnabled = nil; return s.scanNull() }
+                let p = s.peek()
+                if p == 0x74 || p == 0x66 {
+                    var b = false
+                    guard s.scanBool(&b) else { return false }
+                    isEnabled = b
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            if s.equals(key, ascii: "monthly_limit") {
+                if s.peek() == 0x6E { monthlyLimit = nil; return s.scanNull() }
+                if let p = s.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                    var v: Double = 0
+                    guard s.scanDouble(&v) else { return false }
+                    monthlyLimit = v
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            if s.equals(key, ascii: "used_credits") {
+                if s.peek() == 0x6E { usedCredits = nil; return s.scanNull() }
+                if let p = s.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                    var v: Double = 0
+                    guard s.scanDouble(&v) else { return false }
+                    usedCredits = v
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            if s.equals(key, ascii: "currency") {
+                if s.peek() == 0x6E { currency = nil; return s.scanNull() }
+                if s.peek() == 0x22 {
+                    guard let raw = s.scanString() else { return false }
+                    currency = s.decodeString(raw)
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            return s.skipValue(depth: depth + 1)
+        }
+        return (ok, valid ? ExtraUsage(isEnabled: isEnabled, monthlyLimit: monthlyLimit, usedCredits: usedCredits, currency: currency) : nil)
+    }
+
+    private static func scanLimitEntry(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, value: LimitEntry?) {
+        guard scanner.peek() == 0x7B else { return (scanner.skipValue(depth: depth), nil) }
+        var kind: String?
+        var group: String?
+        var percent: Double?
+        var resetsAt: String?
+        var scope: LimitEntry.Scope?
+        var valid = true
+
+        @inline(__always)
+        func readStrictOptionalString(_ s: inout JSONScanner, into out: inout String?, d: Int) -> Bool {
+            if s.peek() == 0x6E { out = nil; return s.scanNull() }
+            if s.peek() == 0x22 {
+                guard let raw = s.scanString() else { return false }
+                out = s.decodeString(raw)
+                return true
+            }
+            valid = false
+            return s.skipValue(depth: d)
+        }
+
+        let ok = scanner.scanObject(depth: depth) { key, s in
+            if s.equals(key, ascii: "kind") {
+                return readStrictOptionalString(&s, into: &kind, d: depth + 1)
+            }
+            if s.equals(key, ascii: "group") {
+                return readStrictOptionalString(&s, into: &group, d: depth + 1)
+            }
+            if s.equals(key, ascii: "resets_at") {
+                return readStrictOptionalString(&s, into: &resetsAt, d: depth + 1)
+            }
+            if s.equals(key, ascii: "percent") {
+                if s.peek() == 0x6E { percent = nil; return s.scanNull() }
+                if let p = s.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                    var v: Double = 0
+                    guard s.scanDouble(&v) else { return false }
+                    percent = v
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth + 1)
+            }
+            if s.equals(key, ascii: "scope") {
+                if s.peek() == 0x6E { scope = nil; return s.scanNull() }
+                guard s.peek() == 0x7B else { valid = false; return s.skipValue(depth: depth + 1) }
+                var model: LimitEntry.Model?
+                let sOk = s.scanObject(depth: depth + 1) { sk, ss in
+                    if ss.equals(sk, ascii: "model") {
+                        if ss.peek() == 0x6E { model = nil; return ss.scanNull() }
+                        guard ss.peek() == 0x7B else { valid = false; return ss.skipValue(depth: depth + 2) }
+                        var id: String?
+                        var displayName: String?
+                        let mOk = ss.scanObject(depth: depth + 2) { mk, ms in
+                            if ms.equals(mk, ascii: "id") {
+                                return readStrictOptionalString(&ms, into: &id, d: depth + 3)
+                            }
+                            if ms.equals(mk, ascii: "display_name") {
+                                return readStrictOptionalString(&ms, into: &displayName, d: depth + 3)
+                            }
+                            return ms.skipValue(depth: depth + 3)
+                        }
+                        guard mOk else { return false }
+                        model = LimitEntry.Model(id: id, displayName: displayName)
+                        return true
+                    }
+                    return ss.skipValue(depth: depth + 2)
+                }
+                guard sOk else { return false }
+                scope = LimitEntry.Scope(model: model)
+                return true
+            }
+            return s.skipValue(depth: depth + 1)
+        }
+        return (ok, valid ? LimitEntry(kind: kind, group: group, percent: percent, resetsAt: resetsAt, scope: scope) : nil)
+    }
+
+    static func decodeUsage(_ data: Data) throws -> UsageResponse {
+        var response = UsageResponse()
+        let parsedOK: Bool = data.withUnsafeBytes { buf in
+            guard var scanner = JSONScanner(buf) else { return false }
+            let ok = scanner.scanObject(depth: 0) { key, s in
+                if s.equals(key, ascii: "five_hour") {
+                    let (wOk, w) = scanWindow(&s, depth: 1)
+                    response.fiveHour = w
+                    return wOk
+                }
+                if s.equals(key, ascii: "seven_day") {
+                    let (wOk, w) = scanWindow(&s, depth: 1)
+                    response.sevenDay = w
+                    return wOk
+                }
+                if s.equals(key, ascii: "seven_day_opus") {
+                    let (wOk, w) = scanWindow(&s, depth: 1)
+                    response.sevenDayOpus = w
+                    return wOk
+                }
+                if s.equals(key, ascii: "seven_day_sonnet") {
+                    let (wOk, w) = scanWindow(&s, depth: 1)
+                    response.sevenDaySonnet = w
+                    return wOk
+                }
+                if s.equals(key, ascii: "extra_usage") {
+                    let (eOk, e) = scanExtraUsage(&s, depth: 1)
+                    response.extraUsage = e
+                    return eOk
+                }
+                if s.equals(key, ascii: "limits") {
+                    if s.peek() == 0x6E { response.limits = nil; return s.scanNull() }
+                    guard s.peek() == 0x5B else {
+                        response.limits = nil
+                        return s.skipValue(depth: 1)
+                    }
+                    var entries: [LimitEntry] = []
+                    let aOk = s.scanArray(depth: 1) { _, elem in
+                        let (lOk, entry) = scanLimitEntry(&elem, depth: 2)
+                        if let entry { entries.append(entry) }
+                        return lOk
+                    }
+                    guard aOk else { return false }
+                    response.limits = entries
+                    return true
+                }
+                return s.skipValue(depth: 1)
+            }
+            return ok && scanner.isAtEndAfterWhitespace()
+        }
+        guard parsedOK else {
+            throw ProviderError.unexpected("Unexpected Claude usage response")
+        }
+        return response
+    }
+
     // MARK: Requests
 
     static func fetchUsage(accessToken: String, session: URLSession) async throws -> UsageResponse {
@@ -117,11 +358,7 @@ enum ClaudeUsageAPI {
         request.setValue(betaHeader, forHTTPHeaderField: "anthropic-beta")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let data = try await HTTP.send(request, session: session, providerName: "Claude")
-        do {
-            return try JSONDecoder().decode(UsageResponse.self, from: data)
-        } catch {
-            throw ProviderError.unexpected("Unexpected Claude usage response")
-        }
+        return try decodeUsage(data)
     }
 
     /// Matches the official CLI's User-Agent, using the installed Claude Code version when known.

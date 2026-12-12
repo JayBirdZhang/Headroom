@@ -503,8 +503,189 @@ struct JSONScanner {
         return true
     }
 
+    private static let pow10Table: (
+        Double, Double, Double, Double, Double, Double, Double, Double,
+        Double, Double, Double, Double, Double, Double, Double, Double,
+        Double, Double, Double, Double, Double, Double, Double
+    ) = (
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+        1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+        1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+    )
+
+    @inline(__always)
+    private static func pow10(_ n: Int) -> Double {
+        withUnsafeBytes(of: pow10Table) { raw in
+            raw.bindMemory(to: Double.self)[n]
+        }
+    }
+
     private func parseDouble(start: Int, end: Int) -> Double? {
-        Double(String(decoding: UnsafeBufferPointer(start: base + start, count: end - start), as: UTF8.self))
+        let len = end - start
+        if len > 0 && len < 128 {
+            return withUnsafeTemporaryAllocation(of: CChar.self, capacity: len + 1) { buf in
+                memcpy(buf.baseAddress!, base + start, len)
+                buf[len] = 0
+                var endPtr: UnsafeMutablePointer<CChar>?
+                let val = strtod(buf.baseAddress!, &endPtr)
+                guard endPtr == buf.baseAddress! + len else { return nil }
+                return val
+            }
+        }
+        return Double(String(decoding: UnsafeBufferPointer(start: base + start, count: len), as: UTF8.self))
+    }
+
+    /// Scans a JSON number as a finite `Double`, validating RFC 8259 syntax. Rejects booleans and non-numbers.
+    mutating func scanDouble(_ out: inout Double) -> Bool {
+        let start = pos
+        guard pos < count else { return false }
+        let negative = base[pos] == 0x2D // '-'
+        if negative { pos += 1 }
+        guard pos < count else { return false }
+
+        var mantissa: UInt64 = 0
+        var sigDigits = 0
+        var overflow = false
+        let first = base[pos]
+        if first == 0x30 { // '0'
+            pos += 1
+            if pos < count, base[pos] >= 0x30 && base[pos] <= 0x39 {
+                return false
+            }
+        } else if first >= 0x31 && first <= 0x39 {
+            while pos < count {
+                let b = base[pos]
+                guard b >= 0x30 && b <= 0x39 else { break }
+                if !overflow {
+                    if sigDigits < 15 {
+                        mantissa = mantissa &* 10 &+ UInt64(b - 0x30)
+                        sigDigits += 1
+                    } else {
+                        overflow = true
+                    }
+                }
+                pos += 1
+            }
+        } else {
+            return false
+        }
+
+        var fracDigits = 0
+        if pos < count, base[pos] == 0x2E { // '.'
+            pos += 1
+            let fracStart = pos
+            while pos < count {
+                let b = base[pos]
+                guard b >= 0x30 && b <= 0x39 else { break }
+                fracDigits += 1
+                if !overflow {
+                    if mantissa == 0 && b == 0x30 {
+                        // Leading fractional zeros don't consume mantissa precision.
+                    } else if sigDigits < 15 {
+                        mantissa = mantissa &* 10 &+ UInt64(b - 0x30)
+                        sigDigits += 1
+                    } else {
+                        overflow = true
+                    }
+                }
+                pos += 1
+            }
+            guard pos > fracStart else { return false }
+        }
+
+        var hasExp = false
+        if pos < count, base[pos] == 0x65 || base[pos] == 0x45 { // 'e' / 'E'
+            hasExp = true
+            pos += 1
+            if pos < count, base[pos] == 0x2B || base[pos] == 0x2D { pos += 1 }
+            let expStart = pos
+            while pos < count, base[pos] >= 0x30 && base[pos] <= 0x39 { pos += 1 }
+            guard pos > expStart else { return false }
+        }
+
+        // Clinger fast path: mantissa < 2^53 (<= 15 digits) and 10^fracDigits <= 10^22 are both exact in binary64.
+        if !hasExp && !overflow && fracDigits <= 22 {
+            let v = fracDigits == 0 ? Double(mantissa) : Double(mantissa) / Self.pow10(fracDigits)
+            out = negative ? -v : v
+            return true
+        }
+
+        guard let d = parseDouble(start: start, end: pos), d.isFinite else { return false }
+        out = d
+        return true
+    }
+
+    enum ExactIntResult {
+        case exact(Int64)
+        case notExact
+        case syntaxError
+    }
+
+    /// Scans a JSON number (validating RFC 8259 syntax) and reports whether it represents an exact `Int64`.
+    /// Always advances past a syntactically valid number (even when `.notExact`).
+    mutating func scanExactInt64() -> ExactIntResult {
+        let start = pos
+        guard pos < count else { return .syntaxError }
+        let negative = base[pos] == 0x2D
+        if negative { pos += 1 }
+        guard pos < count else { return .syntaxError }
+
+        var uval: UInt64 = 0
+        var overflow = false
+        let first = base[pos]
+        if first == 0x30 {
+            pos += 1
+            if pos < count, base[pos] >= 0x30 && base[pos] <= 0x39 {
+                return .syntaxError
+            }
+        } else if first >= 0x31 && first <= 0x39 {
+            while pos < count {
+                let b = base[pos]
+                guard b >= 0x30 && b <= 0x39 else { break }
+                if !overflow {
+                    let (m, o1) = uval.multipliedReportingOverflow(by: 10)
+                    let (a, o2) = m.addingReportingOverflow(UInt64(b - 0x30))
+                    if o1 || o2 { overflow = true } else { uval = a }
+                }
+                pos += 1
+            }
+        } else {
+            return .syntaxError
+        }
+
+        var isFloat = false
+        if pos < count, base[pos] == 0x2E {
+            isFloat = true
+            pos += 1
+            let fracStart = pos
+            while pos < count, base[pos] >= 0x30 && base[pos] <= 0x39 { pos += 1 }
+            guard pos > fracStart else { return .syntaxError }
+        }
+        if pos < count, base[pos] == 0x65 || base[pos] == 0x45 {
+            isFloat = true
+            pos += 1
+            if pos < count, base[pos] == 0x2B || base[pos] == 0x2D { pos += 1 }
+            let expStart = pos
+            while pos < count, base[pos] >= 0x30 && base[pos] <= 0x39 { pos += 1 }
+            guard pos > expStart else { return .syntaxError }
+        }
+
+        if !isFloat {
+            if overflow { return .notExact }
+            if !negative {
+                return uval <= UInt64(Int64.max) ? .exact(Int64(uval)) : .notExact
+            } else if uval <= UInt64(Int64.max) {
+                return .exact(-Int64(uval))
+            } else if uval == UInt64(Int64.max) + 1 {
+                return .exact(Int64.min)
+            } else {
+                return .notExact
+            }
+        }
+
+        guard let d = parseDouble(start: start, end: pos), d.isFinite else { return .notExact }
+        guard let exact = Int64(exactly: d) else { return .notExact }
+        return .exact(exact)
     }
 
     /// Validates and skips a JSON number without converting it.
@@ -703,6 +884,18 @@ struct JSONScanner {
         if let p = peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
             var v: Int64 = 0
             guard scanNumberAsInt64(&v) else { return false }
+            out = v
+            return true
+        }
+        out = nil
+        return skipValue(depth: depth)
+    }
+
+    /// Scans a JSON number as `Double` if present (strictly rejecting booleans), else skips the value and sets `out = nil`.
+    mutating func readOptionalDouble(_ out: inout Double?, depth: Int) -> Bool {
+        if let p = peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+            var v: Double = 0
+            guard scanDouble(&v) else { return false }
             out = v
             return true
         }

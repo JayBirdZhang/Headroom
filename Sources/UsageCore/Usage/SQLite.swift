@@ -13,7 +13,15 @@ final class SQLiteDB {
         }
         // The app, its history import child and the CLI share the file; wait out each other's writes.
         sqlite3_busy_timeout(db, 5000)
-        try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-2000;")
+        // Connection-local pragmas take no disk write lock. Only switch journal_mode when not already WAL
+        // so read-only opens don't acquire an unnecessary write lock.
+        try exec("PRAGMA synchronous=NORMAL; PRAGMA cache_size=-2000;")
+        let mode = try queryOne("PRAGMA journal_mode") { stmt in
+            SQLiteDB.columnText(stmt, 0)
+        }
+        if mode?.lowercased() != "wal" {
+            try exec("PRAGMA journal_mode=WAL;")
+        }
     }
 
     deinit {
@@ -118,7 +126,140 @@ final class SQLiteDB {
         }
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
+    /// Runs a cached statement with direct binding, expecting no result rows.
+    func execute(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }) throws {
+        let stmt = try prepare(sql)
+        defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
+        bind(stmt)
+        let rc = sqlite3_step(stmt)
+        guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
+            throw ProviderError.unexpected("SQLite: \(String(cString: sqlite3_errmsg(db)))")
+        }
+    }
+
+    /// Streams rows from a cached statement without boxing columns into `[Value]`.
+    func query(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }, row: (OpaquePointer) throws -> Void) throws {
+        let stmt = try prepare(sql)
+        defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
+        bind(stmt)
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_DONE { return }
+            guard rc == SQLITE_ROW else {
+                throw ProviderError.unexpected("SQLite: \(String(cString: sqlite3_errmsg(db)))")
+            }
+            try row(stmt)
+        }
+    }
+
+    /// Runs a cached statement and decodes the first row, or returns nil if no rows matched.
+    func queryOne<T>(_ sql: String, bind: (OpaquePointer) -> Void = { _ in }, decode: (OpaquePointer) throws -> T) throws -> T? {
+        let stmt = try prepare(sql)
+        defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
+        bind(stmt)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_DONE { return nil }
+        guard rc == SQLITE_ROW else {
+            throw ProviderError.unexpected("SQLite: \(String(cString: sqlite3_errmsg(db)))")
+        }
+        return try decode(stmt)
+    }
+
+    /// Borrows a cached statement for repeated stepping in a tight loop without per-row dictionary lookups.
+    func withPrepared<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
+        let stmt = try prepare(sql)
+        defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
+        return try body(stmt)
+    }
+
+    /// Steps a prepared statement once and resets it for reuse.
+    func stepPrepared(_ stmt: OpaquePointer) throws {
+        let rc = sqlite3_step(stmt)
+        let ok = rc == SQLITE_DONE || rc == SQLITE_ROW
+        sqlite3_reset(stmt)
+        if !ok {
+            throw ProviderError.unexpected("SQLite: \(String(cString: sqlite3_errmsg(db)))")
+        }
+    }
+
+    @inline(__always)
+    static func bindInt(_ stmt: OpaquePointer, _ idx: Int32, _ value: Int64) {
+        sqlite3_bind_int64(stmt, idx, value)
+    }
+
+    @inline(__always)
+    static func bindText(_ stmt: OpaquePointer, _ idx: Int32, _ value: String) {
+        var s = value
+        _ = s.withUTF8 { buf in
+            if let base = buf.baseAddress {
+                sqlite3_bind_text(stmt, idx, UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self), Int32(buf.count), SQLITE_TRANSIENT)
+            } else {
+                sqlite3_bind_text(stmt, idx, "", 0, SQLITE_TRANSIENT)
+            }
+        }
+    }
+
+    @inline(__always)
+    static func bindBytesAsText(_ stmt: OpaquePointer, _ idx: Int32, _ bytes: UnsafeBufferPointer<UInt8>) {
+        if let base = bytes.baseAddress {
+            sqlite3_bind_text(stmt, idx, UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self), Int32(bytes.count), SQLITE_TRANSIENT)
+        } else {
+            sqlite3_bind_text(stmt, idx, "", 0, SQLITE_TRANSIENT)
+        }
+    }
+
+    @inline(__always)
+    static func bindNull(_ stmt: OpaquePointer, _ idx: Int32) {
+        sqlite3_bind_null(stmt, idx)
+    }
+
+    @inline(__always)
+    static func columnInt(_ stmt: OpaquePointer, _ col: Int32) -> Int64 {
+        sqlite3_column_int64(stmt, col)
+    }
+
+    @inline(__always)
+    static func columnText(_ stmt: OpaquePointer, _ col: Int32) -> String {
+        guard let ptr = sqlite3_column_text(stmt, col) else { return "" }
+        let len = Int(sqlite3_column_bytes(stmt, col))
+        return String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+    }
+
+    @inline(__always)
+    static func columnOptionalText(_ stmt: OpaquePointer, _ col: Int32) -> String? {
+        guard sqlite3_column_type(stmt, col) != SQLITE_NULL,
+              let ptr = sqlite3_column_text(stmt, col)
+        else { return nil }
+        let len = Int(sqlite3_column_bytes(stmt, col))
+        return String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+    }
+
+    @inline(__always)
+    static func columnRawBytes<T>(_ stmt: OpaquePointer, _ col: Int32, _ body: (UnsafeRawBufferPointer) throws -> T) rethrows -> T? {
+        guard sqlite3_column_type(stmt, col) != SQLITE_NULL else { return nil }
+        let ptr = sqlite3_column_blob(stmt, col)
+        let len = Int(sqlite3_column_bytes(stmt, col))
+        guard len > 0, let ptr else {
+            return try body(UnsafeRawBufferPointer(start: nil, count: 0))
+        }
+        return try body(UnsafeRawBufferPointer(start: ptr, count: len))
+    }
+
+    @inline(__always)
+    static func columnProvider(_ stmt: OpaquePointer, _ col: Int32) -> ProviderID? {
+        guard let ptr = sqlite3_column_text(stmt, col) else { return nil }
+        let len = Int(sqlite3_column_bytes(stmt, col))
+        switch len {
+        case 6:
+            return memcmp(ptr, "claude", 6) == 0 ? .claude : (memcmp(ptr, "gemini", 6) == 0 ? .gemini : nil)
+        case 11:
+            return memcmp(ptr, "antigravity", 11) == 0 ? .antigravity : nil
+        default:
+            return nil
+        }
+    }
+
+    func prepare(_ sql: String) throws -> OpaquePointer {
         if let cached = statements[sql] { return cached }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {

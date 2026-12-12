@@ -66,10 +66,146 @@ enum AntigravityCLI {
         }
     }
 
+    private static func decodeReport(_ data: Data) -> Report? {
+        data.withUnsafeBytes { buf in
+            guard var scanner = JSONScanner(buf) else { return nil }
+            var status: String?
+            var response: String?
+            var command: Report.Command?
+            var valid = true
+
+            @inline(__always)
+            func readStrictOptionalString(_ s: inout JSONScanner, into out: inout String?, depth: Int) -> Bool {
+                if s.peek() == 0x6E { out = nil; return s.scanNull() }
+                if s.peek() == 0x22 {
+                    guard let raw = s.scanString() else { return false }
+                    out = s.decodeString(raw)
+                    return true
+                }
+                valid = false
+                return s.skipValue(depth: depth)
+            }
+
+            let ok = scanner.scanObject(depth: 0) { key, s in
+                if s.equals(key, ascii: "status") {
+                    return readStrictOptionalString(&s, into: &status, depth: 1)
+                }
+                if s.equals(key, ascii: "response") {
+                    return readStrictOptionalString(&s, into: &response, depth: 1)
+                }
+                if s.equals(key, ascii: "command") {
+                    if s.peek() == 0x6E { command = nil; return s.scanNull() }
+                    guard s.peek() == 0x7B else { valid = false; return s.skipValue(depth: 1) }
+                    var cmdName: String?
+                    var cmdData: Report.DataBlock?
+                    let cOk = s.scanObject(depth: 1) { ck, cs in
+                        if cs.equals(ck, ascii: "name") {
+                            return readStrictOptionalString(&cs, into: &cmdName, depth: 2)
+                        }
+                        if cs.equals(ck, ascii: "data") {
+                            if cs.peek() == 0x6E { cmdData = nil; return cs.scanNull() }
+                            guard cs.peek() == 0x7B else { valid = false; return cs.skipValue(depth: 2) }
+                            var groups: [Report.Group]?
+                            let dOk = cs.scanObject(depth: 2) { dk, ds in
+                                if ds.equals(dk, ascii: "groups") {
+                                    if ds.peek() == 0x6E { groups = nil; return ds.scanNull() }
+                                    guard ds.peek() == 0x5B else { valid = false; return ds.skipValue(depth: 3) }
+                                    var parsedGroups: [Report.Group] = []
+                                    let gArrOk = ds.scanArray(depth: 3) { _, gs in
+                                        guard gs.peek() == 0x7B else { valid = false; return gs.skipValue(depth: 4) }
+                                        var groupName: String?
+                                        var buckets: [Report.Bucket]?
+                                        let gOk = gs.scanObject(depth: 4) { gk, gsc in
+                                            if gsc.equals(gk, ascii: "name") {
+                                                if gsc.peek() == 0x22 {
+                                                    guard let raw = gsc.scanString() else { return false }
+                                                    groupName = gsc.decodeString(raw)
+                                                    return true
+                                                }
+                                                valid = false
+                                                return gsc.skipValue(depth: 5)
+                                            }
+                                            if gsc.equals(gk, ascii: "buckets") {
+                                                if gsc.peek() == 0x6E { buckets = nil; return gsc.scanNull() }
+                                                guard gsc.peek() == 0x5B else { valid = false; return gsc.skipValue(depth: 5) }
+                                                var parsedBuckets: [Report.Bucket] = []
+                                                let bArrOk = gsc.scanArray(depth: 5) { _, bs in
+                                                    guard bs.peek() == 0x7B else { valid = false; return bs.skipValue(depth: 6) }
+                                                    var id: String?
+                                                    var name: String?
+                                                    var window: String?
+                                                    var remainingFraction: Double?
+                                                    var resetTime: String?
+                                                    let bOk = bs.scanObject(depth: 6) { bk, bsc in
+                                                        if bsc.equals(bk, ascii: "id") {
+                                                            return readStrictOptionalString(&bsc, into: &id, depth: 7)
+                                                        }
+                                                        if bsc.equals(bk, ascii: "name") {
+                                                            return readStrictOptionalString(&bsc, into: &name, depth: 7)
+                                                        }
+                                                        if bsc.equals(bk, ascii: "window") {
+                                                            return readStrictOptionalString(&bsc, into: &window, depth: 7)
+                                                        }
+                                                        if bsc.equals(bk, ascii: "remaining_fraction") {
+                                                            if bsc.peek() == 0x6E { remainingFraction = nil; return bsc.scanNull() }
+                                                            if let p = bsc.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                                                                var v: Double = 0
+                                                                guard bsc.scanDouble(&v) else { return false }
+                                                                remainingFraction = v
+                                                                return true
+                                                            }
+                                                            valid = false
+                                                            return bsc.skipValue(depth: 7)
+                                                        }
+                                                        if bsc.equals(bk, ascii: "reset_time") {
+                                                            return readStrictOptionalString(&bsc, into: &resetTime, depth: 7)
+                                                        }
+                                                        return bsc.skipValue(depth: 7)
+                                                    }
+                                                    guard bOk else { return false }
+                                                    parsedBuckets.append(Report.Bucket(
+                                                        id: id, name: name, window: window,
+                                                        remainingFraction: remainingFraction, resetTime: resetTime))
+                                                    return true
+                                                }
+                                                guard bArrOk else { return false }
+                                                buckets = parsedBuckets
+                                                return true
+                                            }
+                                            return gsc.skipValue(depth: 5)
+                                        }
+                                        guard gOk else { return false }
+                                        guard let groupName else { valid = false; return true }
+                                        parsedGroups.append(Report.Group(name: groupName, buckets: buckets))
+                                        return true
+                                    }
+                                    guard gArrOk else { return false }
+                                    groups = parsedGroups
+                                    return true
+                                }
+                                return ds.skipValue(depth: 3)
+                            }
+                            guard dOk else { return false }
+                            cmdData = Report.DataBlock(groups: groups)
+                            return true
+                        }
+                        return cs.skipValue(depth: 2)
+                    }
+                    guard cOk else { return false }
+                    command = Report.Command(name: cmdName, data: cmdData)
+                    return true
+                }
+                return s.skipValue(depth: 1)
+            }
+            guard ok, valid, scanner.isAtEndAfterWhitespace() else { return nil }
+            return Report(status: status, response: response, command: command)
+        }
+    }
+
     /// Groups as Antigravity reports them: "Gemini Models" is the Gemini quota; "Claude and GPT
     /// models" is Antigravity's separate allowance for third-party models, shown as model-specific.
     static func snapshot(fromUsageReport data: Data, now: Date = Date()) throws -> ProviderSnapshot {
-        guard let report = try? JSONDecoder().decode(Report.self, from: data) else {
+        guard let report = decodeReport(data) else {
             throw ProviderError.unexpected("agy returned no usage report (update Antigravity CLI)")
         }
         guard report.status == "SUCCESS", report.command?.name == "usage",

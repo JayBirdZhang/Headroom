@@ -95,62 +95,291 @@ public struct PriceTable: Sendable {
     /// models.dev provider ids for each Provider.
     static let sourceProviders: [ProviderID: String] = [.claude: "anthropic", .antigravity: "google"]
 
-    private static func rates(_ cost: [String: Any]) throws -> ModelPrice? {
-        func number(_ key: String) throws -> Double? {
-            guard let raw = cost[key], !(raw is NSNull) else { return nil }
-            guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                  n.doubleValue.isFinite, n.doubleValue >= 0 else {
-                throw ProviderError.unexpected("models.dev: invalid price")
+    private enum RateField {
+        case absent
+        case valid(Double)
+        case invalid
+    }
+
+    private struct RateFields {
+        var input: RateField = .absent
+        var output: RateField = .absent
+        var cacheRead: RateField = .absent
+        var cacheWrite: RateField = .absent
+
+        @inline(__always)
+        private static func readRate(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, field: RateField) {
+            guard let p = scanner.peek() else { return (false, .invalid) }
+            if p == 0x6E { // null
+                return (scanner.scanNull(), .absent)
             }
-            return n.doubleValue
+            if p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                var v: Double = 0
+                guard scanner.scanDouble(&v) else { return (false, .invalid) }
+                return (true, (v.isFinite && v >= 0) ? .valid(v) : .invalid)
+            }
+            return (scanner.skipValue(depth: depth), .invalid)
         }
-        guard let input = try number("input"), let output = try number("output") else { return nil }
-        return try ModelPrice(input: input, output: output, cacheRead: number("cache_read"), cacheWrite: number("cache_write"))
+
+        mutating func readField(key: JSONScanner.RawString, scanner: inout JSONScanner, depth: Int) -> Bool? {
+            if scanner.equals(key, ascii: "input") {
+                let (ok, f) = Self.readRate(&scanner, depth: depth)
+                input = f
+                return ok
+            }
+            if scanner.equals(key, ascii: "output") {
+                let (ok, f) = Self.readRate(&scanner, depth: depth)
+                output = f
+                return ok
+            }
+            if scanner.equals(key, ascii: "cache_read") {
+                let (ok, f) = Self.readRate(&scanner, depth: depth)
+                cacheRead = f
+                return ok
+            }
+            if scanner.equals(key, ascii: "cache_write") {
+                let (ok, f) = Self.readRate(&scanner, depth: depth)
+                cacheWrite = f
+                return ok
+            }
+            return nil
+        }
+
+        func build() -> ModelPrice? {
+            guard case let .valid(inp) = input, case let .valid(out) = output else { return nil }
+            let cr: Double?
+            switch cacheRead {
+            case .absent: cr = nil
+            case let .valid(v): cr = v
+            case .invalid: return nil
+            }
+            let cw: Double?
+            switch cacheWrite {
+            case .absent: cw = nil
+            case let .valid(v): cw = v
+            case .invalid: return nil
+            }
+            return ModelPrice(input: inp, output: out, cacheRead: cr, cacheWrite: cw)
+        }
+    }
+
+    private enum TiersState {
+        case absent
+        case valid([ModelPrice.Tier])
+        case invalid
+    }
+
+    private enum Over200kState {
+        case absent
+        case valid(ModelPrice)
+        case invalid
+    }
+
+    private static func scanCost(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, price: ModelPrice?) {
+        guard scanner.peek() == 0x7B else {
+            return (scanner.skipValue(depth: depth), nil)
+        }
+        var baseRates = RateFields()
+        var tiersState: TiersState = .absent
+        var over200kState: Over200kState = .absent
+
+        let ok = scanner.scanObject(depth: depth) { key, s in
+            if let handled = baseRates.readField(key: key, scanner: &s, depth: depth + 1) {
+                return handled
+            }
+            if s.equals(key, ascii: "tiers") {
+                guard s.peek() == 0x5B else {
+                    tiersState = .invalid
+                    return s.skipValue(depth: depth + 1)
+                }
+                var collected: [ModelPrice.Tier] = []
+                var tiersValid = true
+                let aOk = s.scanArray(depth: depth + 1) { _, elem in
+                    guard elem.peek() == 0x7B else {
+                        tiersValid = false
+                        return elem.skipValue(depth: depth + 2)
+                    }
+                    var tierRates = RateFields()
+                    var specIsObject = false
+                    var specType: String?
+                    var specSizeValid = false
+                    var specSize: Int64 = 0
+
+                    let tOk = elem.scanObject(depth: depth + 2) { tk, ts in
+                        if let handled = tierRates.readField(key: tk, scanner: &ts, depth: depth + 3) {
+                            return handled
+                        }
+                        if ts.equals(tk, ascii: "tier") {
+                            specIsObject = false
+                            specType = nil
+                            specSizeValid = false
+                            specSize = 0
+                            guard ts.peek() == 0x7B else {
+                                return ts.skipValue(depth: depth + 3)
+                            }
+                            specIsObject = true
+                            return ts.scanObject(depth: depth + 3) { sk, ss in
+                                if ss.equals(sk, ascii: "type") {
+                                    if ss.peek() == 0x22 {
+                                        guard let raw = ss.scanString() else { return false }
+                                        specType = ss.decodeString(raw)
+                                        return true
+                                    }
+                                    specType = nil
+                                    return ss.skipValue(depth: depth + 4)
+                                }
+                                if ss.equals(sk, ascii: "size") {
+                                    specSizeValid = false
+                                    if let p = ss.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
+                                        switch ss.scanExactInt64() {
+                                        case let .exact(v) where v > 0:
+                                            specSize = v
+                                            specSizeValid = true
+                                            return true
+                                        case .exact, .notExact:
+                                            return true
+                                        case .syntaxError:
+                                            return false
+                                        }
+                                    }
+                                    return ss.skipValue(depth: depth + 4)
+                                }
+                                return ss.skipValue(depth: depth + 4)
+                            }
+                        }
+                        return ts.skipValue(depth: depth + 3)
+                    }
+                    guard tOk else { return false }
+                    guard specIsObject, let type = specType else {
+                        tiersValid = false
+                        return true
+                    }
+                    guard type == "context" else { return true }
+                    guard specSizeValid, let p = tierRates.build() else {
+                        tiersValid = false
+                        return true
+                    }
+                    collected.append(.init(size: specSize, price: p))
+                    return true
+                }
+                guard aOk else { return false }
+                tiersState = tiersValid ? .valid(collected) : .invalid
+                return true
+            }
+            if s.equals(key, ascii: "context_over_200k") {
+                guard s.peek() == 0x7B else {
+                    over200kState = .invalid
+                    return s.skipValue(depth: depth + 1)
+                }
+                var overRates = RateFields()
+                let oOk = s.scanObject(depth: depth + 1) { okKey, os in
+                    if let handled = overRates.readField(key: okKey, scanner: &os, depth: depth + 2) {
+                        return handled
+                    }
+                    return os.skipValue(depth: depth + 2)
+                }
+                guard oOk else { return false }
+                if let p = overRates.build() {
+                    over200kState = .valid(p)
+                } else {
+                    over200kState = .invalid
+                }
+                return true
+            }
+            return s.skipValue(depth: depth + 1)
+        }
+        guard ok else { return (false, nil) }
+        guard var price = baseRates.build() else { return (true, nil) }
+
+        var tiers: [ModelPrice.Tier]
+        switch tiersState {
+        case .absent: tiers = []
+        case let .valid(list): tiers = list
+        case .invalid: return (true, nil)
+        }
+
+        if tiers.isEmpty {
+            switch over200kState {
+            case .absent: break
+            case let .valid(p): tiers.append(.init(size: 200_000, price: p))
+            case .invalid: return (true, nil)
+            }
+        }
+
+        price.tiers = tiers.isEmpty ? nil : tiers.sorted { $0.size < $1.size }
+        return (true, price)
+    }
+
+    private static func scanProviderModels(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, table: [String: ModelPrice]?) {
+        guard scanner.peek() == 0x7B else {
+            return (scanner.skipValue(depth: depth), nil)
+        }
+        var table: [String: ModelPrice]?
+        let ok = scanner.scanObject(depth: depth) { pKey, ps in
+            guard ps.equals(pKey, ascii: "models") else {
+                return ps.skipValue(depth: depth + 1)
+            }
+            guard ps.peek() == 0x7B else {
+                table = nil
+                return ps.skipValue(depth: depth + 1)
+            }
+            var modelsTable: [String: ModelPrice] = [:]
+            let mOk = ps.scanObject(depth: depth + 1) { modelKey, ms in
+                guard ms.peek() == 0x7B else {
+                    return ms.skipValue(depth: depth + 2)
+                }
+                var modelPrice: ModelPrice?
+                let objOk = ms.scanObject(depth: depth + 2) { fKey, fs in
+                    guard fs.equals(fKey, ascii: "cost") else {
+                        return fs.skipValue(depth: depth + 3)
+                    }
+                    let (cOk, parsed) = scanCost(&fs, depth: depth + 3)
+                    modelPrice = parsed
+                    return cOk
+                }
+                guard objOk else { return false }
+                if let modelPrice {
+                    let id = ms.decodeString(modelKey)
+                    modelsTable[ModelName.normalize(id)] = modelPrice
+                }
+                return true
+            }
+            guard mOk else { return false }
+            table = modelsTable
+            return true
+        }
+        return (ok, table)
     }
 
     static func parse(_ data: Data, fetchedAt: Date?) throws -> PriceTable {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ProviderError.unexpected("models.dev: unexpected JSON")
-        }
         var prices: [ProviderID: [String: ModelPrice]] = [:]
-        for (provider, key) in sourceProviders {
-            guard let models = (root[key] as? [String: Any])?["models"] as? [String: Any] else { continue }
-            var table: [String: ModelPrice] = [:]
-            for (id, value) in models {
-                do {
-                    guard let cost = (value as? [String: Any])?["cost"] as? [String: Any], var price = try rates(cost)
-                    else { continue }
-                    // `tiers` lists context tiers; older entries only carry `context_over_200k`.
-                    var tiers: [ModelPrice.Tier] = []
-                    guard let listed = (cost["tiers"] ?? []) as? [[String: Any]] else {
-                        throw ProviderError.unexpected("models.dev: invalid tiers")
-                    }
-                    for tier in listed {
-                        guard let spec = tier["tier"] as? [String: Any], let type = spec["type"] as? String else {
-                            throw ProviderError.unexpected("models.dev: invalid tier")
-                        }
-                        guard type == "context" else { continue }
-                        guard let n = spec["size"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                              n.doubleValue.isFinite,
-                              let size = Int64(n.stringValue) ?? Int64(exactly: n.doubleValue), size > 0 else {
-                            throw ProviderError.unexpected("models.dev: invalid context size")
-                        }
-                        guard let p = try rates(tier) else {
-                            throw ProviderError.unexpected("models.dev: incomplete context price")
-                        }
-                        tiers.append(.init(size: size, price: p))
-                    }
-                    if tiers.isEmpty, let raw = cost["context_over_200k"] {
-                        guard let over = raw as? [String: Any], let p = try rates(over) else {
-                            throw ProviderError.unexpected("models.dev: incomplete context price")
-                        }
-                        tiers.append(.init(size: 200_000, price: p))
-                    }
-                    price.tiers = tiers.isEmpty ? nil : tiers.sorted { $0.size < $1.size }
-                    table[ModelName.normalize(id)] = price
-                } catch { continue }
+        let parsedOK: Bool = data.withUnsafeBytes { buf in
+            guard var scanner = JSONScanner(buf) else { return false }
+            let ok = scanner.scanObject(depth: 0) { key, s in
+                let provider: ProviderID?
+                if s.equals(key, ascii: "anthropic") {
+                    provider = .claude
+                } else if s.equals(key, ascii: "google") {
+                    provider = .antigravity
+                } else {
+                    provider = nil
+                }
+                guard let provider else {
+                    return s.skipValue(depth: 1)
+                }
+                let (pOk, table) = scanProviderModels(&s, depth: 1)
+                guard pOk else { return false }
+                if let table {
+                    prices[provider] = table
+                } else {
+                    prices.removeValue(forKey: provider)
+                }
+                return true
             }
-            prices[provider] = table
+            return ok && scanner.isAtEndAfterWhitespace()
+        }
+        guard parsedOK else {
+            throw ProviderError.unexpected("models.dev: unexpected JSON")
         }
         guard prices.values.contains(where: { !$0.isEmpty }) else {
             throw ProviderError.unexpected("models.dev: no model prices")
