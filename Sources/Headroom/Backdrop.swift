@@ -41,7 +41,7 @@ struct Backdrop<Outline: Shape>: View {
         GeometryReader { geo in
             let size = full ?? geo.size
             if let image = Dither.image(size, quiet: quiet) {
-                Image(decorative: image, scale: 1 / Dither.dot).interpolation(.none).resizable()
+                Image(decorative: image, scale: 1 / Dither.dot).interpolation(.none).resizable(resizingMode: .tile)
                     .frame(width: size.width, height: size.height)
                     .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
             }
@@ -51,29 +51,42 @@ struct Backdrop<Outline: Shape>: View {
     /// Eased, so there's no line where the black ends.
     private var fade: LinearGradient {
         let top = full.map { quiet / max($0.height, 1) } ?? 0
-        let stops = (0...8).map { i -> Gradient.Stop in
-            let t = Double(i) / 8, eased = t * t * (3 - 2 * t)
-            return .init(color: .black.opacity(1 - 0.62 * eased), location: top + (1 - top) * t)
-        }
+        guard top > 0 else { return defaultFade }
+        let stops = fadeCurve.map { Gradient.Stop(color: .black.opacity($0.opacity), location: top + (1 - top) * $0.t) }
         return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 }
 
-/// Light drawn as a grid of dots that are either on or off, like everything else here. One still
-/// picture for each size, drawn once and kept.
+/// Eased fade curve for `Texture.fade`, precomputed once.
+private let fadeCurve: [(t: Double, opacity: Double)] = (0...8).map { i in
+    let t = Double(i) / 8, eased = t * t * (3 - 2 * t)
+    return (t, 1 - 0.62 * eased)
+}
+
+private let defaultFade = LinearGradient(
+    stops: fadeCurve.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.t) },
+    startPoint: .top, endPoint: .bottom)
+
+/// Light drawn as a grid of dots that are either on or off, like everything else here. Because
+/// Bayer's 8×8 order repeats every 8 dots horizontally and brightness depends only on `y`, one
+/// 8-dot-wide strip tiles any width.
 @MainActor
 enum Dither {
     /// The size of a dot, in points.
     static let dot: CGFloat = 1
+    /// Horizontal period of the 8×8 Bayer matrix, in dots.
+    static let period = 8
 
-    private struct Key: Hashable { var width, height, quiet: Int }
+    private struct Key: Hashable { var height, quiet: Int }
     private static var kept: [Key: CGImage] = [:]
 
     static func image(_ size: CGSize, quiet: CGFloat) -> CGImage? {
         guard size.width >= 1, size.height >= 1 else { return nil }
-        let key = Key(width: Int(size.width / dot), height: Int(size.height / dot), quiet: Int(quiet / dot))
+        let height = Int((size.height / dot - 0.001).rounded(.up))
+        guard height >= 1 else { return nil }
+        let key = Key(height: height, quiet: Int(quiet / dot))
         if let image = kept[key] { return image }
-        if kept.count > 4 { kept = [:] }
+        if kept.count >= 8 { kept.removeAll(keepingCapacity: true) }
         kept[key] = draw(key)
         return kept[key]
     }
@@ -88,19 +101,21 @@ enum Dither {
 
     private static func draw(_ key: Key) -> CGImage? {
         // Grey and alpha. The dots are white and only their alpha changes.
-        var pixels = [UInt8](repeating: 0, count: key.width * key.height * 2)
+        let width = period
+        var pixels = [UInt8](repeating: 0, count: width * key.height * 2)
         for y in key.quiet..<max(key.height, key.quiet) {
             let t = Float(y - key.quiet) / Float(max(key.height - key.quiet, 1)), eased = t * t * (3 - 2 * t)
             // More dots and brighter ones, so the first few don't look like dust.
             let light = pow(eased, 1.3) * 0.62, alpha = UInt8((0.07 + 0.09 * eased) * 255)
-            for x in 0..<key.width where light > order[(y % 8) * 8 + x % 8] {
-                let i = (y * key.width + x) * 2
+            let rowOrder = (y % 8) * 8
+            for x in 0..<width where light > order[rowOrder + x] {
+                let i = (y * width + x) * 2
                 pixels[i] = alpha
                 pixels[i + 1] = alpha
             }
         }
         return pixels.withUnsafeMutableBytes { bytes in
-            CGContext(data: bytes.baseAddress, width: key.width, height: key.height, bitsPerComponent: 8, bytesPerRow: key.width * 2,
+            CGContext(data: bytes.baseAddress, width: width, height: key.height, bitsPerComponent: 8, bytesPerRow: width * 2,
                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
         }
     }

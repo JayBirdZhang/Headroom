@@ -820,3 +820,187 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     try await Task.sleep(for: .milliseconds(250))
     #expect(!controller.isShowingPanel && !controller.isHostingSwiftUI)
 }
+
+@MainActor @Test func ditherStripMatchesFullWidthBayerPatternAndCachesByHeightAndQuiet() throws {
+    #expect(Dither.image(CGSize(width: 0, height: 100), quiet: 0) == nil)
+    #expect(Dither.image(CGSize(width: 100, height: 0), quiet: 0) == nil)
+
+    let height = 64
+    let quiet = 12
+    let strip = try #require(Dither.image(CGSize(width: 840, height: CGFloat(height)), quiet: CGFloat(quiet)))
+    #expect(strip.width == Dither.period)
+    #expect(strip.height == height)
+
+    // Any width with the same (height, quiet) reuses the exact same cached 8px strip.
+    let same = try #require(Dither.image(CGSize(width: 213, height: CGFloat(height)), quiet: CGFloat(quiet)))
+    #expect(strip === same)
+
+    // Read raw premultiplied gray+alpha bytes out of the strip.
+    var stripBytes = [UInt8](repeating: 0, count: Dither.period * height * 2)
+    let ctx = try #require(CGContext(
+        data: &stripBytes, width: Dither.period, height: height, bitsPerComponent: 8, bytesPerRow: Dither.period * 2,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    ctx.draw(strip, in: CGRect(x: 0, y: 0, width: Dither.period, height: height))
+
+    // Reference 8×8 Bayer matrix and full-width pixel formula.
+    let order: [Float] = (0..<64).map { i in
+        let x = i % 8, y = i / 8
+        var v = 0
+        for bit in 0..<3 { v = v << 2 | ((x >> bit & 1) ^ (y >> bit & 1)) << 1 | (y >> bit & 1) }
+        return (Float(v) + 0.5) / 64
+    }
+
+    let fullWidth = 37
+    for y in 0..<height {
+        let isQuiet = y < quiet
+        let t = isQuiet ? Float(0) : Float(y - quiet) / Float(max(height - quiet, 1))
+        let eased = t * t * (3 - 2 * t)
+        let light = pow(eased, 1.3) * 0.62
+        let expectedAlpha = UInt8((0.07 + 0.09 * eased) * 255)
+        for x in 0..<fullWidth {
+            let expected: UInt8 = !isQuiet && light > order[(y % 8) * 8 + x % 8] ? expectedAlpha : 0
+            let idx = (y * Dither.period + (x % Dither.period)) * 2
+            #expect(stripBytes[idx] == expected)
+            #expect(stripBytes[idx + 1] == expected)
+        }
+    }
+}
+
+@MainActor @Test func heatGridMatrixParityAndHourLabelCaching() throws {
+    let now = parseISODate("2026-12-11T18:00:00Z")!
+    let data = Snapshot.sampleDashboard(now, range: .month)
+
+    for only: ModelFamily? in [nil, .opus, .sonnet, .neon, .other] {
+        let matrix = HeatGrid.Matrix(days: data.days, only: only)
+        let expectedGrid = data.heat(only)
+        var expectedPeak = 1.0
+        for weekday in 0..<7 {
+            let sameDays = data.days.filter { $0.weekday == weekday }
+            #expect(matrix.weekdayCounts[weekday] == sameDays.count)
+            for hour in 0..<24 {
+                let entry = matrix[weekday, hour]
+                #expect(abs(entry.total - expectedGrid[weekday][hour]) < 1e-6)
+                expectedPeak = max(expectedPeak, expectedGrid[weekday][hour])
+
+                let expectedActive = sameDays.filter { $0.total(only).hours[hour] > 0 }.count
+                #expect(entry.activeDays == expectedActive)
+
+                var byFamily: [ModelFamily: Double] = [:]
+                for day in sameDays {
+                    for (family, activity) in day.models where only == nil || only == family {
+                        if activity.hours[hour] > 0 { byFamily[family, default: 0] += activity.hours[hour] }
+                    }
+                }
+                let expectedLeader = ModelFamily.allCases.filter { (byFamily[$0] ?? 0) > 0 }
+                    .max { (byFamily[$0] ?? 0) < (byFamily[$1] ?? 0) }
+                #expect(entry.leader == expectedLeader)
+            }
+        }
+        #expect(abs(matrix.peak - expectedPeak) < 1e-6)
+    }
+
+    // Equatable skips redundant redraws when days & filter are unchanged.
+    #expect(HeatGrid(days: data.days, only: nil) == HeatGrid(days: data.days, only: nil))
+    #expect(HeatGrid(days: data.days, only: nil) != HeatGrid(days: data.days, only: .opus))
+
+    // Canvas renders cleanly both idle and with a pointed edge cell (row 0, col 23).
+    let prefs = Preferences.shared
+    prefs.isTemporary = true
+    prefs.texture = .solid
+    prefs.palette = .catppuccin
+    let idleRenderer = ImageRenderer(content: HeatGrid(days: data.days, only: nil).frame(width: 536).environment(\.colorScheme, .dark))
+    idleRenderer.scale = 2
+    let idleImage = try #require(idleRenderer.cgImage)
+    #expect(idleImage.width == 1072 && idleImage.height > 100)
+
+    let pointedRenderer = ImageRenderer(content: HeatGrid(days: data.days, only: nil, initialPointed: .init(day: 0, hour: 23)).frame(width: 536).environment(\.colorScheme, .dark))
+    pointedRenderer.scale = 2
+    let pointedImage = try #require(pointedRenderer.cgImage)
+    #expect(pointedImage.width == idleImage.width && pointedImage.height == idleImage.height)
+
+    // hourLabel & cached When day formatters match uncached Foundation formatting.
+    let anchor = Calendar.current.startOfDay(for: Date())
+    for h in 0...48 {
+        let expected = When.time(Calendar.current.date(bySettingHour: h % 24, minute: 0, second: 0, of: anchor)!)
+            .replacingOccurrences(of: ":00 ", with: " ")
+        #expect(hourLabel(h) == expected)
+        #expect(hourLabel(h) == expected) // cache hit
+    }
+    for day in data.days.prefix(7) {
+        #expect(When.wideDate(day.date) == day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+        #expect(When.shortWeekday(day.date) == day.date.formatted(.dateTime.weekday(.abbreviated)))
+        #expect(When.shortMonthDay(day.date) == day.date.formatted(.dateTime.month(.abbreviated).day()))
+    }
+}
+
+@MainActor @Test func dashboardFastScalarTotalsMatchFullActivityTotals() {
+    let now = parseISODate("2026-12-11T18:00:00Z")!
+    var data = Snapshot.sampleDashboard(now, range: .month)
+    // Add an unpriced model (cost == 0, tokens > 0) and a tiny-cost model (< total / 1000).
+    data.days[0].models[.other] = Activity(cost: 0, tokens: 50_000)
+    data.days[1].models[.fable] = Activity(cost: 0.0001, tokens: 100)
+
+    for only: ModelFamily? in [nil] + ModelFamily.allCases.map(Optional.some) {
+        let full = data.total(only)
+        #expect(abs(data.totalCost(only) - full.cost) < 1e-9)
+        #expect(abs(data.totalTokens(only) - full.tokens) < 1e-6)
+        #expect(abs(data.value(for: .cost, only: only) - full.cost) < 1e-9)
+        #expect(abs(data.value(for: .tokens, only: only) - full.tokens) < 1e-6)
+
+        for day in data.days {
+            let dayFull = day.total(only)
+            #expect(abs(day.totalCost(only) - dayFull.cost) < 1e-9)
+            #expect(abs(day.totalTokens(only) - dayFull.tokens) < 1e-6)
+            #expect(abs(day.value(for: .cost, only: only) - dayFull.cost) < 1e-9)
+            #expect(abs(day.value(for: .tokens, only: only) - dayFull.tokens) < 1e-6)
+        }
+    }
+
+    let totals = data.familyTotals()
+    #expect(totals.map(\.family) == data.families)
+    for item in totals {
+        let full = data.total(item.family)
+        #expect(abs(item.cost - full.cost) < 1e-9)
+        #expect(abs(item.tokens - full.tokens) < 1e-6)
+    }
+}
+
+@MainActor @Test func stepsStackingMatchesReferenceAndInPlaceVectorArithmetic() {
+    func referenceStacking(_ bars: [[ModelFamily: Double]], block: Double) -> [Double] {
+        bars.flatMap { bar -> [Double] in
+            let total = bar.values.reduce(0, +), count = total > 0 ? max((total / block).rounded(), 1) : 0
+            guard total > 0 else { return ModelFamily.allCases.map { _ in 0 } }
+            let exact = ModelFamily.allCases.map { (bar[$0] ?? 0) / total * count }
+            var segments = exact.map { $0.rounded(.down) }
+            let spare = Int((count - segments.reduce(0, +)).rounded())
+            for i in exact.indices.sorted(by: { exact[$0] - segments[$0] > exact[$1] - segments[$1] }).prefix(spare) { segments[i] += 1 }
+            var sum = 0.0
+            return segments.map { (n: Double) -> Double in sum += n; return sum }
+        }
+    }
+
+    let now = parseISODate("2026-12-11T18:00:00Z")!
+    let sample = Snapshot.sampleDashboard(now, range: .quarter)
+    let sampleBars = sample.days.map { $0.models.mapValues(\.cost) }
+    let edgeBars: [[ModelFamily: Double]] = [
+        [:],
+        [.other: 0.0001],
+        // Exact equal ties across all 6 families to verify stable tie-breaking order.
+        [.opus: 1, .sonnet: 1, .fable: 1, .neon: 1, .carbon: 1, .other: 1],
+        [.opus: 1.5, .sonnet: 1.5, .fable: 1.5, .neon: 1.5, .carbon: 1.5, .other: 1.5],
+        [.opus: 0.3, .sonnet: 0.3, .fable: 0.3, .neon: 10.0],
+    ]
+    let allBars = edgeBars + sampleBars
+    let scale = Scale(peak: allBars.map { $0.values.reduce(0, +) }.max() ?? 1)
+    let actual = Steps(stacking: allBars, block: scale.block)
+    let expected = referenceStacking(allBars, block: scale.block)
+    #expect(actual.values == expected)
+
+    // Verify in-place += / -= match + / - across mismatched lengths.
+    var a = Steps([1, 2])
+    let b = Steps([3, 4, 5])
+    a += b
+    #expect(a == Steps([1, 2]) + b)
+    a -= Steps([1, 1])
+    #expect(a == (Steps([1, 2]) + b) - Steps([1, 1]))
+}

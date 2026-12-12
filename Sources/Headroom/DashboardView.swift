@@ -13,7 +13,6 @@ struct DashboardView: View {
     @State private var pointedDay: Int?
     @State private var openDay: Int?
     @State private var pointedHour: Int?
-    @State private var pointedCell: HeatGrid.Cell?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let width: CGFloat = 840
@@ -42,19 +41,20 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 28) {
             if let data {
                 let day = (openDay ?? pointedDay).flatMap { data.days.indices.contains($0) ? data.days[$0] : nil }
-                header(data, day: day)
+                let total = day?.total(only) ?? data.total(only)
+                header(data, day: day, total: total)
                 HStack(alignment: .top, spacing: 40) {
                     chart(data)
                     ModelList(data: data, day: day, only: $only).frame(width: Self.side)
                 }
                 .frame(height: Self.top, alignment: .top)
                 HStack(alignment: .top, spacing: 40) {
-                    HeatGrid(days: data.days, only: only, pointed: $pointedCell)
-                    stats(day?.total(only) ?? data.total(only)).frame(width: Self.side, alignment: .leading)
+                    HeatGrid(days: data.days, only: only).equatable()
+                    stats(total).frame(width: Self.side, alignment: .leading)
                 }
                 .frame(height: Self.bottom, alignment: .top)
             } else {
-                header(nil, day: nil)
+                header(nil, day: nil, total: Activity())
                 VStack(spacing: 10) {
                     if let progress { ProgressView(value: progress).frame(width: 220) } else { ProgressView() }
                     Text("Reading your history").foregroundStyle(Surface.secondary)
@@ -82,8 +82,7 @@ struct DashboardView: View {
 
     private var measure: Measure { preferences.measure }
 
-    private func header(_ data: DashboardData?, day: DashboardData.Day?) -> some View {
-        let total = day?.total(only) ?? data?.total(only) ?? Activity()
+    private func header(_ data: DashboardData?, day: DashboardData.Day?, total: Activity) -> some View {
         let hour = openDay == nil ? nil : pointedHour
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -108,16 +107,20 @@ struct DashboardView: View {
         guard let day else {
             return "\(what), last \(data.range.label)" + (data.hasUnpriced && measure == .cost ? ", without models that have no price" : "")
         }
-        var parts = [day.date.formatted(.dateTime.weekday(.wide).month(.wide).day())]
+        var parts = [When.wideDate(day.date)]
         if measure == .tokens { parts.insert(what, at: 0) }
         if let hour {
             parts.append("\(hourLabel(hour)) to \(hourLabel(hour + 1))" + (measure == .cost ? ", estimated" : ""))
             return parts.joined(separator: ", ")
         }
-        let active = data.days.map { measure.of($0.total(only)) }.filter { $0 > 0 }
-        let value = measure.of(day.total(only))
-        if value > 0, active.count > 1 {
-            let times = value / (active.reduce(0, +) / Double(active.count))
+        var activeSum = 0.0, activeCount = 0
+        for d in data.days {
+            let v = d.value(for: measure, only: only)
+            if v > 0 { activeSum += v; activeCount += 1 }
+        }
+        let value = day.value(for: measure, only: only)
+        if value > 0, activeCount > 1 {
+            let times = value / (activeSum / Double(activeCount))
             parts.append("\(times.formatted(.number.precision(.fractionLength(times < 10 ? 1 : 0))))× a typical active day")
         }
         return parts.joined(separator: ", ")
@@ -135,7 +138,7 @@ struct DashboardView: View {
                 .buttonStyle(HoverButton())
                 .padding(.leading, -8)
                 BarChart(
-                    values: (0..<24).map { h in shown(day).mapValues { measure.of($0, hour: h) } },
+                    values: hourlyBarValues(for: day),
                     measure: measure, labels: [0: hourLabel(0), 6: hourLabel(6), 12: hourLabel(12), 18: hourLabel(18)],
                     name: hourLabel, pointed: $pointedHour)
             }
@@ -143,26 +146,60 @@ struct DashboardView: View {
             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
         } else {
             BarChart(
-                values: data.days.map { shown($0).mapValues(measure.of) }, measure: measure, labels: dateLabels(data),
-                name: { data.days[$0].date.formatted(data.range == .week ? .dateTime.weekday(.abbreviated) : .dateTime.month(.abbreviated).day()) },
+                values: dailyBarValues(for: data.days), measure: measure, labels: dateLabels(data),
+                name: { data.range == .week ? When.shortWeekday(data.days[$0].date) : When.shortMonthDay(data.days[$0].date) },
                 pointed: $pointedDay,
-                open: { if data.days[$0].total(only).tokens > 0 { pointedDay = nil; openDay = $0 } })
+                open: { if data.days[$0].totalTokens(only) > 0 { pointedDay = nil; openDay = $0 } })
                 .id("range \(data.range.rawValue)")
                 .transition(.opacity)
         }
     }
 
-    private func shown(_ day: DashboardData.Day) -> [ModelFamily: Activity] { day.models.filter { only == nil || $0.key == only } }
+    private func dailyBarValues(for days: [DashboardData.Day]) -> [[ModelFamily: Double]] {
+        let measure = measure
+        let only = only
+        return days.map { day in
+            if let only {
+                guard let activity = day.models[only] else { return [:] }
+                return [only: measure.of(activity)]
+            }
+            var result = [ModelFamily: Double](minimumCapacity: day.models.count)
+            for (family, activity) in day.models {
+                result[family] = measure.of(activity)
+            }
+            return result
+        }
+    }
+
+    private func hourlyBarValues(for day: DashboardData.Day) -> [[ModelFamily: Double]] {
+        let isCost = measure == .cost
+        let entries: [(family: ModelFamily, activity: Activity, hourTotal: Double)] = day.models.compactMap { family, activity in
+            guard only == nil || only == family else { return nil }
+            let sum = isCost ? activity.hours.reduce(0, +) : 0
+            return (family, activity, sum)
+        }
+        return (0..<24).map { hour in
+            var result = [ModelFamily: Double](minimumCapacity: entries.count)
+            for entry in entries {
+                if isCost {
+                    result[entry.family] = entry.hourTotal > 0 ? entry.activity.cost * entry.activity.hours[hour] / entry.hourTotal : 0
+                } else {
+                    result[entry.family] = entry.activity.hours[hour]
+                }
+            }
+            return result
+        }
+    }
 
     private func dateLabels(_ data: DashboardData) -> [Int: String] {
         let last = data.days.count - 1
         switch data.range {
         case .week:
-            return Dictionary(uniqueKeysWithValues: data.days.enumerated().map { ($0, $1.date.formatted(.dateTime.weekday(.abbreviated))) })
+            return Dictionary(uniqueKeysWithValues: data.days.enumerated().map { ($0, When.shortWeekday($1.date)) })
         case .month, .quarter:
             let step = data.range == .month ? 7 : 14
             return Dictionary(uniqueKeysWithValues: stride(from: last, through: 0, by: -step).map {
-                ($0, $0 == last ? "Today" : data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()))
+                ($0, $0 == last ? "Today" : When.shortMonthDay(data.days[$0].date))
             })
         }
     }
@@ -197,9 +234,7 @@ func count(_ value: Double) -> String {
 
 func tokens(_ value: Double) -> String { count(value) + " tokens" }
 
-func hourLabel(_ hour: Int) -> String {
-    When.time(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: Date())!).replacingOccurrences(of: ":00 ", with: " ")
-}
+func hourLabel(_ hour: Int) -> String { When.hourLabel(hour) }
 
 struct Stat: View {
     var value: String
@@ -295,9 +330,10 @@ struct SegmentBar: View, Animatable {
         let unlit = Surface.unlit
         Canvas { context, size in
             let step = (size.width + 1.5) / CGFloat(Self.count)
+            let tileWidth = step - 1.5
             let lit = share > 0 ? max(Int((share * Double(Self.count)).rounded()), 1) : 0
             for i in 0..<Self.count {
-                context.fill(Path(tile: CGRect(x: CGFloat(i) * step, y: 0, width: step - 1.5, height: size.height)), with: .color(i < lit ? color : unlit))
+                context.fill(Path(tile: CGRect(x: CGFloat(i) * step, y: 0, width: tileWidth, height: size.height)), with: .color(i < lit ? color : unlit))
             }
         }
     }
@@ -310,10 +346,23 @@ struct ModelList: View {
     @Binding var only: ModelFamily?
     @State private var pointed: ModelFamily?
 
+    private func rows(measure: Measure) -> (items: [(ModelFamily, Double)], total: Double) {
+        let totals = data.familyTotals()
+        var items: [(ModelFamily, Double)] = []
+        items.reserveCapacity(totals.count)
+        var sum = 0.0
+        for item in totals {
+            let value = day.map { $0.value(for: measure, only: item.family) }
+                ?? (measure == .cost ? item.cost : item.tokens)
+            items.append((item.family, value))
+            sum += value
+        }
+        return (items, max(sum, 0.000_1))
+    }
+
     var body: some View {
         let measure = Preferences.shared.measure
-        let values = data.families.map { f in (f, measure.of(day?.total(f) ?? data.total(f))) }
-        let total = max(values.map(\.1).reduce(0, +), 0.000_1)
+        let (values, total) = rows(measure: measure)
         VStack(alignment: .leading, spacing: 2) {
             ForEach(values, id: \.0) { family, value in
                 Button { only = only == family ? nil : family } label: { row(family, text: measure.text(value), share: value / total) }

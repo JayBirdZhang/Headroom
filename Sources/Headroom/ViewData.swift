@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One reading of one limit.
 struct Limit: Equatable, Identifiable {
@@ -120,6 +121,107 @@ enum When {
         }
         return "\(count) \(unit)\(count == 1 ? "" : "s")"
     }
+
+    private struct CacheKey: Equatable, Sendable {
+        var locale: String
+        var hourCycle: Locale.HourCycle
+        var calendar: Calendar.Identifier
+        var timeZone: String
+    }
+
+    private struct FormattedDay: Sendable {
+        var wide: String?
+        var weekday: String?
+        var monthDay: String?
+    }
+
+    private struct FormatCache: Sendable {
+        var key: CacheKey?
+        var hours: [String] = []
+        var days: [TimeInterval: FormattedDay] = [:]
+    }
+
+    private static let cache = OSAllocatedUnfairLock(initialState: FormatCache())
+
+    private static func currentKey() -> (CacheKey, Calendar) {
+        let locale = Locale.current
+        let calendar = Calendar.current
+        return (CacheKey(locale: locale.identifier, hourCycle: locale.hourCycle, calendar: calendar.identifier, timeZone: calendar.timeZone.identifier), calendar)
+    }
+
+    /// Cached clock label for an hour of the day ("12 AM", "6 AM", "00:00", …).
+    static func hourLabel(_ hour: Int) -> String {
+        let index = ((hour % 24) + 24) % 24
+        let (key, calendar) = currentKey()
+        return cache.withLock { state in
+            if state.key != key {
+                state.key = key
+                state.hours = []
+                state.days.removeAll(keepingCapacity: true)
+            }
+            if state.hours.isEmpty {
+                // Use a fixed non-DST winter date so spring-forward transitions never shift 2 AM to 3 AM.
+                let base = DateComponents(year: 2026, month: 1, day: 15, hour: 0, minute: 0, second: 0)
+                let anchor = calendar.date(from: base) ?? calendar.startOfDay(for: Date())
+                state.hours = (0..<24).map { h in
+                    time(calendar.date(bySettingHour: h, minute: 0, second: 0, of: anchor)!, calendar: calendar)
+                        .replacingOccurrences(of: ":00 ", with: " ")
+                }
+            }
+            return state.hours[index]
+        }
+    }
+
+    static func wideDate(_ date: Date) -> String {
+        let (key, _) = currentKey()
+        let stamp = date.timeIntervalSinceReferenceDate
+        return cache.withLock { state in
+            if state.key != key {
+                state.key = key
+                state.hours = []
+                state.days.removeAll(keepingCapacity: true)
+            }
+            if let hit = state.days[stamp]?.wide { return hit }
+            if state.days.count >= 128 { state.days.removeAll(keepingCapacity: true) }
+            let formatted = date.formatted(.dateTime.weekday(.wide).month(.wide).day())
+            state.days[stamp, default: FormattedDay()].wide = formatted
+            return formatted
+        }
+    }
+
+    static func shortWeekday(_ date: Date) -> String {
+        let (key, _) = currentKey()
+        let stamp = date.timeIntervalSinceReferenceDate
+        return cache.withLock { state in
+            if state.key != key {
+                state.key = key
+                state.hours = []
+                state.days.removeAll(keepingCapacity: true)
+            }
+            if let hit = state.days[stamp]?.weekday { return hit }
+            if state.days.count >= 128 { state.days.removeAll(keepingCapacity: true) }
+            let formatted = date.formatted(.dateTime.weekday(.abbreviated))
+            state.days[stamp, default: FormattedDay()].weekday = formatted
+            return formatted
+        }
+    }
+
+    static func shortMonthDay(_ date: Date) -> String {
+        let (key, _) = currentKey()
+        let stamp = date.timeIntervalSinceReferenceDate
+        return cache.withLock { state in
+            if state.key != key {
+                state.key = key
+                state.hours = []
+                state.days.removeAll(keepingCapacity: true)
+            }
+            if let hit = state.days[stamp]?.monthDay { return hit }
+            if state.days.count >= 128 { state.days.removeAll(keepingCapacity: true) }
+            let formatted = date.formatted(.dateTime.month(.abbreviated).day())
+            state.days[stamp, default: FormattedDay()].monthDay = formatted
+            return formatted
+        }
+    }
 }
 
 /// What one model did in a stretch of time.
@@ -163,7 +265,28 @@ struct DashboardData: Equatable {
         var models: [ModelFamily: Activity] = [:]
 
         func total(_ only: ModelFamily? = nil) -> Activity {
-            models.reduce(into: Activity()) { if only == nil || only == $1.key { $0 += $1.value } }
+            if let only { return models[only] ?? Activity() }
+            var sum = Activity()
+            for activity in models.values { sum += activity }
+            return sum
+        }
+
+        func totalCost(_ only: ModelFamily? = nil) -> Double {
+            if let only { return models[only]?.cost ?? 0 }
+            var sum = 0.0
+            for activity in models.values { sum += activity.cost }
+            return sum
+        }
+
+        func totalTokens(_ only: ModelFamily? = nil) -> Double {
+            if let only { return models[only]?.tokens ?? 0 }
+            var sum = 0.0
+            for activity in models.values { sum += activity.tokens }
+            return sum
+        }
+
+        func value(for measure: Measure, only: ModelFamily? = nil) -> Double {
+            measure == .cost ? totalCost(only) : totalTokens(only)
         }
     }
 
@@ -171,23 +294,78 @@ struct DashboardData: Equatable {
     var days: [Day]
     var hasUnpriced = false
 
-    func total(_ only: ModelFamily? = nil) -> Activity { days.reduce(into: Activity()) { $0 += $1.total(only) } }
-
-    var families: [ModelFamily] {
-        let total = total().cost
-        // A model with a few cents in hundreds of dollars isn't worth a row. One without a price is.
-        return ModelFamily.allCases.filter { family in
-            let sum = self.total(family)
-            return sum.cost > total / 1000 || (sum.cost == 0 && sum.tokens > 0)
+    func total(_ only: ModelFamily? = nil) -> Activity {
+        var sum = Activity()
+        for day in days {
+            if let only {
+                if let activity = day.models[only] { sum += activity }
+            } else {
+                for activity in day.models.values { sum += activity }
+            }
         }
+        return sum
     }
+
+    func totalCost(_ only: ModelFamily? = nil) -> Double {
+        var sum = 0.0
+        for day in days { sum += day.totalCost(only) }
+        return sum
+    }
+
+    func totalTokens(_ only: ModelFamily? = nil) -> Double {
+        var sum = 0.0
+        for day in days { sum += day.totalTokens(only) }
+        return sum
+    }
+
+    func value(for measure: Measure, only: ModelFamily? = nil) -> Double {
+        measure == .cost ? totalCost(only) : totalTokens(only)
+    }
+
+    /// Active families in display order, with each family's range cost and tokens computed in one pass.
+    func familyTotals() -> [(family: ModelFamily, cost: Double, tokens: Double)] {
+        let all = ModelFamily.allCases
+        var costs = [Double](repeating: 0, count: all.count)
+        var tokens = [Double](repeating: 0, count: all.count)
+        var totalCost = 0.0
+        for day in days {
+            for (family, activity) in day.models {
+                let i = family.rawValue
+                costs[i] += activity.cost
+                tokens[i] += activity.tokens
+                totalCost += activity.cost
+            }
+        }
+        let threshold = totalCost / 1000
+        var result: [(family: ModelFamily, cost: Double, tokens: Double)] = []
+        result.reserveCapacity(all.count)
+        // A model with a few cents in hundreds of dollars isn't worth a row. One without a price is.
+        for family in all {
+            let i = family.rawValue
+            if costs[i] > threshold || (costs[i] == 0 && tokens[i] > 0) {
+                result.append((family, costs[i], tokens[i]))
+            }
+        }
+        return result
+    }
+
+    var families: [ModelFamily] { familyTotals().map(\.family) }
 
     /// Tokens by weekday and hour.
     func heat(_ only: ModelFamily? = nil) -> [[Double]] {
-        days.reduce(into: Array(repeating: Array(repeating: 0.0, count: 24), count: 7)) { heat, day in
-            let hours = day.total(only).hours
-            for h in 0..<24 { heat[day.weekday][h] += hours[h] }
+        var grid = Array(repeating: Array(repeating: 0.0, count: 24), count: 7)
+        for day in days {
+            if let only {
+                if let activity = day.models[only] {
+                    for h in 0..<24 { grid[day.weekday][h] += activity.hours[h] }
+                }
+            } else {
+                for activity in day.models.values {
+                    for h in 0..<24 { grid[day.weekday][h] += activity.hours[h] }
+                }
+            }
         }
+        return grid
     }
 }
 
