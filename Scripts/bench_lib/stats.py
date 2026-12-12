@@ -3,8 +3,9 @@
 UNITS = ("ms", "bytes", "count", "instructions", "mj", "lines", "seconds")
 
 # Not better when lower: how much there was to do, what the hardware allows, and fixed numbers.
+# The dashboard's drawing peak isn't judged either: the same build uses 13 MB in most runs and 21 MB in some.
 NEUTRAL = ("records_added", "records_count", "files_scanned", "bytes_read", "floor_", "frames_count", "dwell_ms",
-           "models_dev_json", "idle_seconds", "code.")
+           "models_dev_json", "idle_seconds", "code.", "dashboard.offscreen_draw_peak_delta")
 
 # Two copies of one build still differ by up to about 2% from run to run, and by a few pages of memory.
 # A measured change has to be bigger than that to be called better or worse. File sizes and line counts are exact.
