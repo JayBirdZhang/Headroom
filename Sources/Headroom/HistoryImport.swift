@@ -25,39 +25,48 @@ enum HistoryImport {
         dispatchMain()
     }
 
-    @MainActor
-    static func run(progress: @escaping @MainActor (Double) -> Void) async -> Bool {
-        guard let executable = Bundle.main.executableURL else { return false }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = [flag]
-        process.qualityOfService = .utility
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
+    static func run(
+        executable: URL? = Bundle.main.executableURL,
+        arguments: [String] = [flag],
+        progress: @escaping @MainActor @Sendable (Double) -> Void
+    ) async -> Bool {
+        guard let executable else { return false }
+        return await Task.detached(priority: .utility) {
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = arguments
+            process.qualityOfService = .utility
+            let out = Pipe()
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
 
-        let succeeded: Bool = await withCheckedContinuation { continuation in
-            process.terminationHandler = { p in
-                continuation.resume(returning: p.terminationReason == .exit && p.terminationStatus == 0)
-            }
-            do {
-                try process.run()
-            } catch {
-                process.terminationHandler = nil
-                continuation.resume(returning: false)
-                return
-            }
             out.fileHandleForReading.readabilityHandler = { handle in
                 let data = handle.availableData
-                guard !data.isEmpty,
-                      let last = String(decoding: data, as: UTF8.self).split(separator: "\n").last
-                else { return }
+                guard !data.isEmpty else {
+                    handle.readabilityHandler = nil
+                    return
+                }
+                guard let last = String(decoding: data, as: UTF8.self).split(separator: "\n").last else { return }
                 let parts = last.split(separator: "/").compactMap { Double($0) }
                 guard parts.count == 2, parts[1] > 0 else { return }
-                Task { @MainActor in progress(min(max(parts[0] / parts[1], 0), 1)) }
+                let fraction = min(max(parts[0] / parts[1], 0), 1)
+                Task { @MainActor in progress(fraction) }
             }
-        }
-        out.fileHandleForReading.readabilityHandler = nil
-        return succeeded
+
+            let succeeded: Bool = await withCheckedContinuation { continuation in
+                process.terminationHandler = { p in
+                    continuation.resume(returning: p.terminationReason == .exit && p.terminationStatus == 0)
+                }
+                do {
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    out.fileHandleForReading.readabilityHandler = nil
+                    continuation.resume(returning: false)
+                }
+            }
+            out.fileHandleForReading.readabilityHandler = nil
+            return succeeded
+        }.value
     }
 }

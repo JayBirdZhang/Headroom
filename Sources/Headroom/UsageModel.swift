@@ -23,28 +23,38 @@ final class UsageModel {
     @ObservationIgnored var onReading: ([Gauge]) -> Void = { _ in }
 
     @ObservationIgnored private let isDemo: Bool
-    @ObservationIgnored private var limits = LimitCache()
+    @ObservationIgnored private var limits: LimitCache
     @ObservationIgnored private var fetching: Set<ProviderID> = []
     @ObservationIgnored private var notBefore: [ProviderID: Date] = [:]
     @ObservationIgnored private var importing: Task<Void, Never>?
+    @ObservationIgnored private var partsTask: Task<Void, Never>?
+    @ObservationIgnored private var partsNeedsRerun = false
 
     init(isDemo: Bool) {
         self.isDemo = isDemo
         if isDemo {
-            gauges = Snapshot.sampleGauges(Date())
+            limits = LimitCache()
+            setGauges(Snapshot.sampleGauges(Date()))
             dashboard = Snapshot.sampleDashboard(Date(), range: range)
         } else {
             limits = LimitCache.load()
-            gauges = limits.gauges()
-            // Ready before the first glance.
-            Task { await estimateParts() }
+            setGauges(limits.gauges())
+            // Ready before the first glance, if saved readings exist.
+            if !limits.snapshots.isEmpty {
+                Task { await estimateParts() }
+            }
         }
     }
 
     /// For snapshots.
     init(showing gauges: [Gauge]) {
         isDemo = true
-        self.gauges = gauges
+        limits = LimitCache()
+        setGauges(gauges)
+    }
+
+    func setGauges(_ next: [Gauge]) {
+        if gauges != next { gauges = next }
     }
 
     // MARK: Limits
@@ -53,7 +63,7 @@ final class UsageModel {
     /// Google's CLI, so it waits longest.
     func refreshLimits(only: Set<ProviderID>? = nil) {
         guard !isDemo else { return }
-        gauges = limits.gauges()
+        setGauges(limits.gauges())
         var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
         if limits.usesGemini {
             providers.append((GeminiAppProvider(known: limits.geminiAccount) { account in
@@ -85,20 +95,37 @@ final class UsageModel {
                     notBefore[id] = Date().addingTimeInterval(wait)
                 }
                 limits.save()
-                gauges = limits.gauges()
+                setGauges(limits.gauges())
                 onReading(gauges)
                 await estimateParts()
             }
         }
     }
 
-    private func estimateParts() async {
-        let snapshots = limits.snapshots
-        let parts = await Task.detached(priority: .utility) { await DashboardLoader.parts(of: snapshots) }.value
-        guard parts != limits.parts else { return }
-        limits.parts = parts
-        limits.save()
-        gauges = limits.gauges()
+    func estimateParts() async {
+        if let active = partsTask {
+            partsNeedsRerun = true
+            await active.value
+            return
+        }
+        let task = Task { @MainActor in
+            defer { partsTask = nil }
+            repeat {
+                partsNeedsRerun = false
+                let snapshots = limits.snapshots
+                guard !snapshots.isEmpty else { break }
+                let parts = await Task.detached(priority: .utility) {
+                    await DashboardLoader.parts(of: snapshots)
+                }.value
+                if parts != limits.parts {
+                    limits.parts = parts
+                    limits.save()
+                    setGauges(limits.gauges())
+                }
+            } while partsNeedsRerun
+        }
+        partsTask = task
+        await task.value
     }
 
     /// Gemini has no login of its own to read, only the browser's, so the user turns it on (ADR 0005).
@@ -106,13 +133,14 @@ final class UsageModel {
         // Through the gauges, which the views can observe, so the switch goes back off if macOS's question is declined.
         get { gauges.contains { $0.id == "gemini" } }
         set {
+            guard !isDemo else { return }
             limits.usesGemini = newValue
             limits.snapshots[.gemini] = nil
             limits.problems[.gemini] = nil
             limits.geminiAccount = nil
             notBefore[.gemini] = nil
             limits.save()
-            gauges = limits.gauges()
+            setGauges(limits.gauges())
             if newValue { refreshLimits() }
         }
     }
