@@ -1,0 +1,89 @@
+{
+  "tasks": [
+    {
+      "task": "Overnight coordinator, profiling, baseline integration, A/B measurement, reviews, and final report",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "coordinator",
+      "status": "in_progress"
+    },
+    {
+      "task": "Platform floor control apps (Empty AppKit & Empty SwiftUI) and Scripts/bench-floors",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-sonnet-5-5",
+      "role": "implementation",
+      "commit": "0ff5dfb",
+      "status": "completed"
+    },
+    {
+      "task": "Full 9-department repeatable benchmark suite (Scripts/bench, BenchDriver, Seatbelt sandbox, 1x/10x/100x synthetic fixtures, A/A noise calibration)",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "role": "implementation",
+      "commit": "72608ba",
+      "status": "completed"
+    },
+    {
+      "task": "History Engine Part 1: zero-copy SWAR JSONScanner, ClaudeLogParser, parseISODate, DayKey/StatKey/ModelName, JSONLReader buffer reuse, AntigravityHistory Proto",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "implementation",
+      "commit": "27a7c295",
+      "status": "completed_pending_merge"
+    },
+    {
+      "task": "Adversarial review of History Engine Part 1 (hit Claude usage credit limit)",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-fable-5-2",
+      "role": "review",
+      "status": "failed_quota"
+    },
+    {
+      "task": "Adversarial review of History Engine Part 1 (caught 4 blocking bugs + hardening items)",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "review",
+      "status": "completed"
+    },
+    {
+      "task": "Pure AppKit/CoreAnimation launch Greeting (zero SwiftUI at launch, 6.5x lower peak memory, 0.08/255 MAE)",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "implementation",
+      "commit": "027d1ed",
+      "status": "completed_pending_merge"
+    },
+    {
+      "task": "Dashboard & Backdrop rendering optimization (8px tiled Dither, single-Canvas HeatGrid, ViewData scalar totals, BarChart/RollingText)",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "implementation",
+      "commit": "5bb5d1e9",
+      "status": "completed_pending_merge"
+    },
+    {
+      "task": "Binary size, build script, SafeStorage 62KB fix, CryptoKit removal, BrowserCookies single-open, lossless AppIcon.icns, DashboardLoader & UsageModel",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-carbon",
+      "role": "implementation",
+      "status": "in_progress"
+    },
+    {
+      "task": "Cross-company review of AppKit Greeting (027d1ed) and Dashboard/Backdrop UI optimizations (5bb5d1e9)",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-sonnet-5-5",
+      "role": "review",
+      "status": "in_progress"
+    }
+  ]
+}

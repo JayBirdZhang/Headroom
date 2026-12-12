@@ -1,0 +1,126 @@
+[
+  {
+    "id": "baseline-f06e00f",
+    "timestamp": "2026-12-12T01:20:00-08:00",
+    "commit": "f06e00f",
+    "status": "baseline_pre_design",
+    "model": "claude-opus-5-5",
+    "provider": "anthropic",
+    "title": "Pre-design baseline (f06e00f, before Greeting & 4 backgrounds)",
+    "notes": "Original starting point from prompt before the design round (0896c3f). No launch Greeting; 91,184 B icon; 3,339,440 B binary; 11.8 MB post-launch memory; 101 ms launch; 1x history 459 ms / 2.01 MB DB; 10x 4,987 ms / 18.07 MB DB; 100x 66.1 s / 171.9 MB DB.",
+    "metrics": {
+      "size": {
+        "binary_bytes": 3339440,
+        "icon_bytes": 91184,
+        "bundle_bytes": 3431424,
+        "zip_bytes": 964000
+      },
+      "launch": {
+        "window_visible_ms": 101.0,
+        "cpu_ms": 49.5,
+        "phys_footprint_bytes": 11800000
+      },
+      "idle": {
+        "idle_cpu_ms": 1.2,
+        "idle_interrupt_wakeups_count": 4,
+        "idle_logical_writes_bytes": 0
+      },
+      "history": {
+        "1x_full_import_ms": 459.0,
+        "1x_incremental_noop_ms": 3.5,
+        "1x_db_size_bytes": 2010000,
+        "10x_full_import_ms": 4987.0,
+        "10x_incremental_noop_ms": 37.0,
+        "10x_db_size_bytes": 18070000,
+        "100x_full_import_ms": 66100.0,
+        "100x_incremental_noop_ms": 407.0,
+        "100x_db_size_bytes": 171900000
+      }
+    }
+  },
+  {
+    "id": "baseline-post-design",
+    "timestamp": "2026-12-12T03:07:13-08:00",
+    "commit": "fd841b6",
+    "status": "baseline",
+    "model": "gemini-4-neon",
+    "provider": "google",
+    "title": "Post-design baseline (main 7119c37 + benchmark harness, zero production changes)",
+    "notes": "Includes design round (0896c3f..7119c37): 2.2s SwiftUI launch Greeting (causes 81.56 MB peak and 28.77 MB settled launch memory vs 11.98 MB without Greeting), 4 backgrounds (Solid/Dither/Glass/Fade), updated 42,759 B icon. Saved as A/B comparison baseline in .build/bench/artifacts/baseline. Screen locked overnight so on-screen animation metrics marked invalid; off-screen draw/hover, launch/memory probe, idle, size, history, limits, and build metrics are valid.",
+    "metrics": {
+      "size": {
+        "binary_bytes": 3578512,
+        "icon_bytes": 42759,
+        "bundle_bytes": 3622071,
+        "zip_bytes": 1000000,
+        "section__text_bytes": 1130000,
+        "segment__LINKEDIT_bytes": 2120000
+      },
+      "launch": {
+        "window_visible_ms": 124.0,
+        "inside_panel_ordered_front_ms": 102.9,
+        "cpu_ms": 114.6,
+        "greeting_open_peak_phys_footprint_bytes": 81560000,
+        "phys_footprint_bytes": 28770000,
+        "peak_phys_footprint_bytes": 81560000,
+        "without_greeting_phys_footprint_bytes": 11980000
+      },
+      "idle": {
+        "idle_cpu_ms": 0.638,
+        "idle_pkg_wakeups_count": 0,
+        "idle_interrupt_wakeups_count": 7,
+        "idle_logical_writes_bytes": 0,
+        "idle_phys_footprint_bytes": 28310000
+      },
+      "glance": {
+        "meters_offscreen_draw_ms": 3.345,
+        "meters_offscreen_draw_dither_ms": 3.177,
+        "rings_offscreen_draw_ms": 3.316,
+        "rings_offscreen_draw_dither_ms": 3.194
+      },
+      "dashboard": {
+        "offscreen_draw_ms": 15.857,
+        "offscreen_draw_dither_ms": 16.713,
+        "offscreen_heat_hover_ms": 8.076,
+        "offscreen_bar_hover_ms": 1.059,
+        "dashboard_load_90d_1x_ms": 4.071,
+        "dashboard_load_30d_1x_ms": 1.801,
+        "dashboard_load_7d_1x_ms": 0.721
+      },
+      "history": {
+        "1x_full_import_ms": 485.6,
+        "1x_incremental_noop_ms": 3.671,
+        "1x_incremental_small_ms": 5.361,
+        "1x_db_size_bytes": 2010000,
+        "1x_logical_writes_bytes": 7820000,
+        "1x_peak_phys_footprint_bytes": 8290000,
+        "1x_query_daily_90d_ms": 0.114,
+        "1x_query_stats_90d_ms": 0.734,
+        "10x_full_import_ms": 5307.3,
+        "10x_incremental_noop_ms": 40.4,
+        "10x_incremental_small_ms": 47.0,
+        "10x_db_size_bytes": 18070000,
+        "10x_logical_writes_bytes": 255520000,
+        "10x_peak_phys_footprint_bytes": 23560000,
+        "10x_query_daily_90d_ms": 0.329,
+        "10x_query_stats_90d_ms": 2.641
+      },
+      "limits": {
+        "claude_usage_ms": 0.631,
+        "antigravity_report_ms": 0.017,
+        "gemini_request_windows_ms": 0.024,
+        "price_table_parse_ms": 9.830,
+        "price_table_parse_peak_delta_bytes": 3590000,
+        "limit_cache_round_trip_ms": 0.062,
+        "browser_cookies_ms": 0.137,
+        "parts_1x_ms": 1.418
+      },
+      "code": {
+        "shipped_lines": 6859,
+        "build_clean_ms": 20507.7,
+        "build_incremental_app_ms": 6742.9,
+        "build_incremental_core_ms": 14649.1
+      }
+    }
+  }
+]
