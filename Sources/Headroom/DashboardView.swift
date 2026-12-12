@@ -73,6 +73,7 @@ struct DashboardView: View {
         .animation(motion, value: openDay)
         .animation(motion, value: pointedDay)
         .animation(motion, value: preferences.measure)
+        .animation(motion, value: preferences.chart)
         .onChange(of: data?.range) { openDay = nil; pointedDay = nil }
         .onChange(of: openDay) { pointedHour = nil }
         .onExitCommand { if openDay != nil { openDay = nil } else { only = nil } }
@@ -137,21 +138,33 @@ struct DashboardView: View {
                 }
                 .buttonStyle(HoverButton())
                 .padding(.leading, -8)
-                BarChart(
+                chartView(
                     values: hourlyBarValues(for: day),
-                    measure: measure, labels: [0: hourLabel(0), 6: hourLabel(6), 12: hourLabel(12), 18: hourLabel(18)],
+                    labels: [0: hourLabel(0), 6: hourLabel(6), 12: hourLabel(12), 18: hourLabel(18)],
                     name: hourLabel, pointed: $pointedHour)
             }
             .id("day \(openDay)")
             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
         } else {
-            BarChart(
-                values: dailyBarValues(for: data.days), measure: measure, labels: dateLabels(data),
+            chartView(
+                values: dailyBarValues(for: data.days), labels: dateLabels(data),
                 name: { data.range == .week ? When.shortWeekday(data.days[$0].date) : When.shortMonthDay(data.days[$0].date) },
                 pointed: $pointedDay,
                 open: { if data.days[$0].totalTokens(only) > 0 { pointedDay = nil; openDay = $0 } })
                 .id("range \(data.range.rawValue)")
                 .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private func chartView(
+        values: [[ModelFamily: Double]], labels: [Int: String], name: @escaping (Int) -> String,
+        pointed: Binding<Int?>, open: ((Int) -> Void)? = nil
+    ) -> some View {
+        switch preferences.chart {
+        case .bars:
+            BarChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: open)
+        case .line:
+            LineChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: open)
         }
     }
 
