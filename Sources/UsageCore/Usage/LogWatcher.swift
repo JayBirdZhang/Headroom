@@ -2,11 +2,12 @@ import CoreServices
 import Foundation
 
 /// Collects changed log paths via FSEvents. Ingestion still runs on the refresh schedule;
-/// dropped events and directory changes ask the next drain for a full walk.
+/// dropped events, directory changes, and newly appearing roots ask the next drain for a full walk.
 public final class LogWatcher: @unchecked Sendable {
     private var stream: FSEventStreamRef?
-    private let queue = DispatchQueue(label: "tinybar.logwatcher", qos: .utility)
-    private let state: State
+    private let queue = DispatchQueue(label: "usage-checker.logwatcher", qos: .utility)
+    private let rootsProvider: @Sendable () -> [URL]
+    private var state: State
 
     // Retained by the stream, not the watcher: callbacks remain valid during teardown without
     // creating a watcher → stream → watcher cycle. All mutation runs on `queue`.
@@ -17,9 +18,27 @@ public final class LogWatcher: @unchecked Sendable {
         init(roots: [URL]) { self.roots = roots.map { $0.standardizedFileURL.path } }
     }
 
-    public init(roots: [URL]) {
-        state = State(roots: roots)
-        let paths = Self.watchPaths(roots: roots) as CFArray
+    /// Watches the live log roots, re-checking on each `drain()` so roots appearing after launch
+    /// are picked up and watched automatically.
+    public convenience init() {
+        self.init(roots: { UsageStore.logRoots })
+    }
+
+    public convenience init(roots: [URL]) {
+        self.init(roots: { roots })
+    }
+
+    public init(roots: @escaping @Sendable () -> [URL]) {
+        rootsProvider = roots
+        let initial = roots()
+        let initialState = State(roots: initial)
+        state = initialState
+        stream = Self.startStream(roots: initial, state: initialState, queue: queue)
+    }
+
+    private static func startStream(roots: [URL], state: State, queue: DispatchQueue) -> FSEventStreamRef? {
+        let paths = watchPaths(roots: roots)
+        guard !paths.isEmpty else { return nil }
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(state).toOpaque(),
             retain: { info in
@@ -32,19 +51,26 @@ public final class LogWatcher: @unchecked Sendable {
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagIgnoreSelf
                 | kFSEventStreamCreateFlagWatchRoot)
-        stream = FSEventStreamCreate(nil, Self.callback, &context, paths,
-                                     FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 10, flags)
-        if let stream {
-            FSEventStreamSetDispatchQueue(stream, queue)
-            if !FSEventStreamStart(stream) {
-                FSEventStreamInvalidate(stream)
-                FSEventStreamRelease(stream)
-                self.stream = nil
-            }
+        guard let stream = FSEventStreamCreate(
+            nil, Self.callback, &context, paths as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 10, flags)
+        else { return nil }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return nil
         }
+        return stream
     }
 
-    /// Watch an existing parent too, so a CLI installed after Tinybar starts is discovered.
+    private static func stopStream(_ stream: FSEventStreamRef) {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    /// Watch an existing parent too, so a CLI installed after launch is discovered.
     static func watchPaths(roots: [URL]) -> [String] {
         Array(Set(roots.map { root in
             var path = root.standardizedFileURL.deletingLastPathComponent().path
@@ -56,23 +82,31 @@ public final class LogWatcher: @unchecked Sendable {
     }
 
     deinit {
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-        }
+        if let stream { Self.stopStream(stream) }
     }
 
-    public enum Changes: Sendable {
+    public enum Changes: Sendable, Equatable {
         case all
         case paths(Set<String>)
     }
 
     public func drain() -> Changes {
-        queue.sync {
+        let current = rootsProvider()
+        let currentPaths = current.map { $0.standardizedFileURL.path }
+        let (retired, changes): (FSEventStreamRef?, Changes) = queue.sync {
+            if currentPaths != state.roots {
+                let old = stream
+                let nextState = State(roots: current)
+                nextState.needsFullScan = false
+                state = nextState
+                stream = Self.startStream(roots: current, state: nextState, queue: queue)
+                return (old, .all)
+            }
             defer { state.pending.removeAll(); state.needsFullScan = false }
-            return (state.needsFullScan || stream == nil) ? .all : .paths(state.pending)
+            return (nil, (state.needsFullScan || stream == nil) ? .all : .paths(state.pending))
         }
+        if let retired { Self.stopStream(retired) }
+        return changes
     }
 
     private static let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in

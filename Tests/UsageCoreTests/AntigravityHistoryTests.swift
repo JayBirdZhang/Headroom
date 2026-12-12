@@ -214,11 +214,95 @@ private let completed: Int64 = 1_796_298_626
     #expect(try await f.store.ingestAll(only: [wal, c.url.path], claudeRoots: [], antigravityRoots: [f.root]).filesScanned == 0)
 }
 
-@Test func antigravityPricesComeFromGoogleAndUnknownModelsStayUnpriced() throws {
-    let table = try PriceTable.parse(Data(#"{"google":{"models":{"gemini-4-neon":{"cost":{"input":3,"output":15,"cache_read":0.15}}}}}"#.utf8), fetchedAt: nil)
+@Test func antigravityPricesGoogleAndClaudeModelsFromTheirTables() throws {
+    let json = #"""
+    {
+      "google": {"models": {"gemini-4-neon": {"cost": {"input": 3, "output": 15, "cache_read": 0.15}}}},
+      "anthropic": {"models": {"claude-opus-4-6": {"cost": {"input": 15, "output": 75, "cache_read": 1.5, "cache_write": 18.75}}}}
+    }
+    """#
+    let table = try PriceTable.parse(Data(json.utf8), fetchedAt: nil)
     let tokens = TokenCounts(input: 1_000_000, output: 100_000, cacheRead: 2_000_000)
     #expect(table.cost(provider: .antigravity, model: "gemini-4-neon", tokens: tokens) == 3 + 1.5 + 0.3)
+    #expect(table.cost(provider: .antigravity, model: "claude-opus-4-6", tokens: tokens) == 15 + 7.5 + 3.0)
+    #expect(table.cost(provider: .antigravity, model: "claude-opus-4-6-20260101", tokens: tokens) == 15 + 7.5 + 3.0)
+    #expect(table.cost(provider: .antigravity, model: "anthropic/claude-opus-4-6", tokens: tokens) == 15 + 7.5 + 3.0)
     #expect(table.cost(provider: .antigravity, model: "gemini-3.8-flash-n", tokens: tokens) == nil)
+}
+
+@Test func antigravityDiscoversAllConversationRootsAndDeduplicatesAcrossThem() async throws {
+    let f = try AntigravityFixture()
+    defer { f.remove() }
+    let home = f.dir.appendingPathComponent("home", isDirectory: true)
+    let cli = home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
+    let desktop = home.appendingPathComponent(".gemini/antigravity/conversations", isDirectory: true)
+    let acp = home.appendingPathComponent(".gemini/antigravity-acp/conversations", isDirectory: true)
+    let t3A = home.appendingPathComponent(".t3/userdata/providers/antigravity/prof-a/antigravity-acp/conversations", isDirectory: true)
+    let t3B = home.appendingPathComponent(".t3/userdata/providers/antigravity/prof-b/antigravity-acp/conversations", isDirectory: true)
+    let t3Empty = home.appendingPathComponent(".t3/userdata/providers/antigravity/prof-c", isDirectory: true)
+    for dir in [cli, desktop, acp, t3A, t3B, t3Empty] {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    let roots = Paths.antigravityConversationRoots(home: home)
+    #expect(roots == [cli, desktop, acp, t3A, t3B].map { $0.resolvingSymlinksInPath() })
+
+    // A conversation appearing in two roots (CLI and T3 Code) counts once via its response id.
+    let shared = Usage(input: 100, output: 10, response: "shared-id")
+    let desktopOnly = Usage(input: 200, output: 20, response: "desktop-id")
+    let acpOnly = Usage(input: 300, output: 30, response: "acp-id")
+    let t3Only = Usage(input: 400, output: 40, response: "t3-id")
+
+    let c1 = try Conversation(root: cli, id: "c1")
+    try c1.generation(0, steps: [1], usage: shared)
+    try c1.step(1, created: completed - 5, completed: completed, usage: shared)
+
+    let c2 = try Conversation(root: t3A, id: "c1")
+    try c2.generation(0, steps: [1], usage: shared)
+    try c2.step(1, created: completed - 5, completed: completed, usage: shared)
+    try c2.generation(1, steps: [2], model: "claude-opus-4-6", usage: t3Only)
+    try c2.step(2, created: completed - 4, completed: completed, usage: t3Only)
+
+    let c3 = try Conversation(root: desktop, id: "c3")
+    try c3.generation(0, steps: [1], usage: desktopOnly)
+    try c3.step(1, created: completed - 3, completed: completed, usage: desktopOnly)
+
+    let c4 = try Conversation(root: acp, id: "c4")
+    try c4.generation(0, steps: [1], usage: acpOnly)
+    try c4.step(1, created: completed - 2, completed: completed, usage: acpOnly)
+
+    let result = try await f.store.ingestAntigravity(roots: roots)
+    #expect(result.recordsAdded == 4)
+    #expect(try await f.rows().map(\.tokens.total).reduce(0, +) == 110 + 220 + 330 + 440)
+}
+
+@Test func logWatcherPicksUpRootAppearingAfterLaunch() async throws {
+    let f = try AntigravityFixture()
+    defer { f.remove() }
+    let home = f.dir.appendingPathComponent("home", isDirectory: true)
+    let cli = home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
+    try FileManager.default.createDirectory(at: cli, withIntermediateDirectories: true)
+
+    let watcher = LogWatcher(roots: { Paths.antigravityConversationRoots(home: home) })
+    #expect(watcher.drain() == .all)
+    #expect(watcher.drain() == .paths([]))
+
+    // A new T3 Code root appears after launch.
+    let t3 = home.appendingPathComponent(".t3/userdata/providers/antigravity/new-hash/antigravity-acp/conversations", isDirectory: true)
+    try FileManager.default.createDirectory(at: t3, withIntermediateDirectories: true)
+    let c = try Conversation(root: t3, id: "late")
+    let usage = Usage(input: 500, output: 50, response: "late-1")
+    try c.generation(0, steps: [1], usage: usage)
+    try c.step(1, created: completed - 5, completed: completed, usage: usage)
+
+    // Next refresh detects the new root and triggers a full scan.
+    let changes = watcher.drain()
+    #expect(changes == .all)
+    let only: Set<String>? = if case let .paths(p) = changes { p } else { nil }
+    let r = try await f.store.ingestAntigravity(roots: Paths.antigravityConversationRoots(home: home), only: only)
+    #expect(r.recordsAdded == 1)
+    #expect(try await f.rows().map(\.tokens.total) == [550])
+    #expect(watcher.drain() == .paths([]))
 }
 
 @Test func antigravityCountsAConversationAcrossTwoRootsOnce() async throws {

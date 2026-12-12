@@ -2,18 +2,24 @@ import Foundation
 
 extension TokenCounts {
     /// The context a response read: everything sent in, cached or not.
-    public var context: Int64 { input + cacheWrite + cacheRead }
+    public var context: Int64 { input + cacheWrite + cacheWrite1h + cacheRead }
 
-    /// Keep a whole usage snapshot: streams can reclassify preliminary input as cached.
+    /// Whether a later copy of a Claude message is at least as complete as an earlier one.
     /// More output means a more complete copy; on a tie, the later copy wins.
-    func mergingCopy(_ later: TokenCounts) -> TokenCounts {
-        later.output >= output ? later : self
+    static func shouldReplaceUsage(
+        oldTokens: TokenCounts, oldAdvisors: [ClaudeLogParser.AdvisorUsage],
+        newTokens: TokenCounts, newAdvisors: [ClaudeLogParser.AdvisorUsage]
+    ) -> Bool {
+        let oldKey = (oldTokens.output, oldAdvisors.reduce(Int64(0)) { $0 + $1.tokens.output }, oldAdvisors.count)
+        let newKey = (newTokens.output, newAdvisors.reduce(Int64(0)) { $0 + $1.tokens.output }, newAdvisors.count)
+        return newKey >= oldKey
     }
 }
 
 /// One Claude message as seen across its streamed lines in a single read of a file.
 struct ClaudeMessage {
     var record: UsageRecord
+    var advisors: [ClaudeLogParser.AdvisorUsage]
     var tools: [String: String]
     var start: Date
     var end: Date
@@ -22,6 +28,7 @@ struct ClaudeMessage {
 
     init(_ m: ClaudeLogParser.Message) {
         record = m.entry.record
+        advisors = m.entry.advisors
         tools = Dictionary(m.tools.map { ($0.id, $0.name) }) { a, _ in a }
         start = m.at
         end = m.at
@@ -30,7 +37,13 @@ struct ClaudeMessage {
     }
 
     mutating func merge(_ m: ClaudeLogParser.Message) {
-        record.tokens = record.tokens.mergingCopy(m.entry.record.tokens)
+        if TokenCounts.shouldReplaceUsage(
+            oldTokens: record.tokens, oldAdvisors: advisors,
+            newTokens: m.entry.record.tokens, newAdvisors: m.entry.advisors)
+        {
+            record.tokens = m.entry.record.tokens
+            advisors = m.entry.advisors
+        }
         for t in m.tools where tools[t.id] == nil { tools[t.id] = t.name }
         start = min(start, m.at)
         end = max(end, m.at)

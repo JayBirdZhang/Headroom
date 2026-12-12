@@ -10,9 +10,24 @@ import Foundation
 /// The same `message.id` also recurs across files when a session is resumed or forked (the
 /// history is copied into the new transcript), so de-duplication is global, not per file.
 public enum ClaudeLogParser {
+    /// An advisor call recorded inside `message.usage.iterations` (`type: "advisor_message"`).
+    public struct AdvisorUsage: Sendable, Equatable {
+        /// Position in `message.usage.iterations`, used to build a stable key per message.
+        public var position: Int
+        public var model: String
+        public var tokens: TokenCounts
+
+        public init(position: Int, model: String, tokens: TokenCounts) {
+            self.position = position
+            self.model = model
+            self.tokens = tokens
+        }
+    }
+
     public struct Entry: Sendable, Equatable {
         public var messageID: String
         public var record: UsageRecord
+        public var advisors: [AdvisorUsage] = []
     }
 
     private static let assistantMarker = Data(#""type":"assistant""#.utf8)
@@ -38,15 +53,36 @@ public enum ClaudeLogParser {
         // Placeholder responses Claude Code synthesizes locally (errors, interrupts).
         guard model != "<synthetic>" else { return nil }
 
-        func int(_ key: String) -> Int64 { (usage[key] as? NSNumber)?.int64Value ?? 0 }
-        let tokens = TokenCounts(
-            input: int("input_tokens"),
-            output: int("output_tokens"),
-            cacheWrite: int("cache_creation_input_tokens"),
-            cacheRead: int("cache_read_input_tokens"))
+        let tokens = tokens(from: usage)
+        var advisors: [AdvisorUsage] = []
+        if let iterations = usage["iterations"] as? [[String: Any]] {
+            for (index, item) in iterations.enumerated() where item["type"] as? String == "advisor_message" {
+                let advisorModel = item["model"] as? String ?? "unknown"
+                guard advisorModel != "<synthetic>" else { continue }
+                let advisorTokens = self.tokens(from: item)
+                guard !advisorTokens.isZero else { continue }
+                advisors.append(AdvisorUsage(position: index, model: advisorModel, tokens: advisorTokens))
+            }
+        }
         return Entry(
             messageID: id,
-            record: UsageRecord(timestamp: ts, model: model, tokens: tokens))
+            record: UsageRecord(timestamp: ts, model: model, tokens: tokens),
+            advisors: advisors)
+    }
+
+    private static func tokens(from usage: [String: Any]) -> TokenCounts {
+        func int(_ key: String, in dict: [String: Any]) -> Int64 {
+            max((dict[key] as? NSNumber)?.int64Value ?? 0, 0)
+        }
+        let totalWrite = int("cache_creation_input_tokens", in: usage)
+        let creation = usage["cache_creation"] as? [String: Any]
+        let write1h = min(creation.map { int("ephemeral_1h_input_tokens", in: $0) } ?? 0, totalWrite)
+        return TokenCounts(
+            input: int("input_tokens", in: usage),
+            output: int("output_tokens", in: usage),
+            cacheWrite: totalWrite - write1h,
+            cacheWrite1h: write1h,
+            cacheRead: int("cache_read_input_tokens", in: usage))
     }
 
     /// Finds the first `"name":"value"` in compact JSON and returns the unescaped value.
