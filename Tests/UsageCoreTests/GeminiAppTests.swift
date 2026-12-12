@@ -81,6 +81,12 @@ private func page(weekly: Double, session: Double = 0) -> String {
         #expect(account == .init(profile: "Work", index: 1))
     }
 
+    @Test func looksPastAFirstAccountWithoutLimits() async throws {
+        GeminiServer.pages = ["Home/1": page(weekly: 0.3)]
+        let snapshot = try await provider(["Home"]).fetch()
+        #expect(snapshot.windows.last?.usedPercent == 30)
+    }
+
     @Test func aKnownAccountIsOneRequest() async throws {
         GeminiServer.pages = ["Home/0": page(weekly: 0.5), "Work/1": page(weekly: 0.1)]
         let snapshot = try await provider(["Home", "Work"], known: .init(profile: "Work", index: 1)).fetch()

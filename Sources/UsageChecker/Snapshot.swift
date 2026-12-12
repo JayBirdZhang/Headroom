@@ -29,10 +29,13 @@ enum Snapshot {
         }
         .frame(width: 824, height: 824).padding(100)
         write(icon, to: folder.appendingPathComponent("icon.png"), dark: true, scale: 1)
-        let data = live ? await DashboardLoader.load(.month) : sampleDashboard(now)
-        for dark in [false, true] {
-            let view = DashboardView(data: data, range: .constant(.month))
-            write(view, to: folder.appendingPathComponent("\(live ? "live" : "dashboard")-\(dark ? "dark" : "light").png"), dark: dark)
+        for range in live ? DashboardRange.allCases : [.month] {
+            let data = live ? await DashboardLoader.load(range) : sampleDashboard(now)
+            for dark in [false, true] {
+                let view = DashboardView(data: data, range: .constant(range))
+                let name = (live ? "live-\(range.rawValue)" : "dashboard") + (dark ? "-dark" : "-light")
+                write(view, to: folder.appendingPathComponent("\(name).png"), dark: dark)
+            }
         }
         exit(0)
     }

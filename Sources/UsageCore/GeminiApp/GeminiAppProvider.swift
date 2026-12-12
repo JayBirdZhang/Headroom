@@ -47,7 +47,8 @@ public struct GeminiAppProvider: UsageProvider {
         var best: (account: Account, windows: [LimitWindow])?
         for login in logins {
             for index in 0..<3 {
-                guard let windows = try await windows(login, account: index) else { break }
+                // The first account may have no limits (a school or work one) while the next does.
+                guard let windows = try await windows(login, account: index) else { continue }
                 if best.map({ Self.weight(windows) > Self.weight($0.windows) }) ?? true {
                     best = (Account(profile: login.profile, index: index), windows)
                 }
