@@ -84,60 +84,90 @@ enum HTTP {
 }
 
 func parseISODate(_ raw: String) -> Date? {
-    if let d = parseUTCTimestamp(raw) { return d }
-    // Foundation normalizes invalid dates and ignores suffix garbage; validate before falling back.
-    let syntax = #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])\z"#
-    guard raw.range(of: syntax, options: .regularExpression) != nil,
-          parseUTCTimestamp(String(raw.prefix(19)) + "Z") != nil else { return nil }
-    let withFraction = ISO8601DateFormatter()
-    withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = withFraction.date(from: raw) { return d }
-    let plain = ISO8601DateFormatter()
-    plain.formatOptions = [.withInternetDateTime]
-    return plain.date(from: raw)
+    if let result = raw.utf8.withContiguousStorageIfAvailable({ parseISODateBytes($0, allowOffset: true) }) {
+        return result
+    }
+    return Array(raw.utf8).withUnsafeBufferPointer { parseISODateBytes($0, allowOffset: true) }
 }
 
 /// `2026-10-15T07:52:26.877Z`, the shape Claude logs on every line, without a formatter: the
 /// log parser reads hundreds of thousands of them. nil for anything else (offsets, no `Z`).
 func parseUTCTimestamp(_ raw: String) -> Date? {
-    var utf8 = raw.utf8.makeIterator()
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(24)
-    while let b = utf8.next() {
-        guard bytes.count < 32 else { return nil }
-        bytes.append(b)
+    if let result = raw.utf8.withContiguousStorageIfAvailable({ parseISODateBytes($0, allowOffset: false) }) {
+        return result
     }
-    guard bytes.count >= 20, bytes.last == UInt8(ascii: "Z"), bytes[4] == UInt8(ascii: "-"), bytes[7] == UInt8(ascii: "-"),
-          bytes[10] == UInt8(ascii: "T"), bytes[13] == UInt8(ascii: ":"), bytes[16] == UInt8(ascii: ":")
+    return Array(raw.utf8).withUnsafeBufferPointer { parseISODateBytes($0, allowOffset: false) }
+}
+
+/// Zero-allocation ISO-8601 / RFC-3339 timestamp parser over raw UTF-8 bytes.
+/// Supports `YYYY-MM-DDTHH:MM:SS(.frac)?(Z|[+-]HH:?MM)` with strict calendar and suffix validation.
+func parseISODateBytes(_ bytes: UnsafeBufferPointer<UInt8>, allowOffset: Bool = true) -> Date? {
+    let count = bytes.count
+    guard count >= 20, let base = bytes.baseAddress else { return nil }
+    guard base[4] == 0x2D,  // '-'
+          base[7] == 0x2D,  // '-'
+          base[10] == 0x54, // 'T'
+          base[13] == 0x3A, // ':'
+          base[16] == 0x3A  // ':'
     else { return nil }
-    func num(_ from: Int, _ count: Int) -> Int? {
+
+    @inline(__always)
+    func num(_ from: Int, _ len: Int) -> Int? {
         var n = 0
-        for i in from..<(from + count) {
-            let d = Int(bytes[i]) - 48
-            guard (0...9).contains(d) else { return nil }
+        for i in from..<(from + len) {
+            let d = Int(base[i]) - 48
+            guard d >= 0 && d <= 9 else { return nil }
             n = n * 10 + d
         }
         return n
     }
-    guard let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2), let h = num(11, 2), let mi = num(14, 2),
-          let s = num(17, 2), (1...12).contains(mo), (1...31).contains(d), h < 24, mi < 60, s < 61
+
+    guard let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2),
+          let h = num(11, 2), let mi = num(14, 2), let s = num(17, 2),
+          mo >= 1, mo <= 12, d >= 1, d <= 31, h < 24, mi < 60, s < 61
     else { return nil }
     let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
-    let monthDays = mo == 2 ? (leap ? 29 : 28) : ([4, 6, 9, 11].contains(mo) ? 30 : 31)
+    let monthDays = mo == 2 ? (leap ? 29 : 28) : ((mo == 4 || mo == 6 || mo == 9 || mo == 11) ? 30 : 31)
     guard d <= monthDays else { return nil }
+
+    var i = 19
     var fraction = 0.0
-    if bytes.count > 20 {
-        guard bytes[19] == UInt8(ascii: "."), bytes.count > 21 else { return nil }
+    if base[i] == 0x2E { // '.'
+        i += 1
+        let fracStart = i
         var scale = 0.1
-        for i in 20..<(bytes.count - 1) {
-            let digit = Int(bytes[i]) - 48
-            guard (0...9).contains(digit) else { return nil }
-            fraction += Double(digit) * scale
-            scale /= 10
+        while i < count {
+            let digit = Int(base[i]) - 48
+            guard digit >= 0 && digit <= 9 else { break }
+            if scale > 0 {
+                fraction += Double(digit) * scale
+                scale /= 10
+            }
+            i += 1
         }
-    } else if bytes[19] != UInt8(ascii: "Z") {
+        guard i > fracStart else { return nil }
+    }
+
+    guard i < count else { return nil }
+    let offsetSeconds: Int
+    let tz = base[i]
+    if tz == 0x5A { // 'Z'
+        guard i + 1 == count else { return nil }
+        offsetSeconds = 0
+    } else if allowOffset && (tz == 0x2B || tz == 0x2D) { // '+' or '-'
+        let sign = tz == 0x2B ? 1 : -1
+        i += 1
+        guard i + 4 <= count, let oh = num(i, 2), oh < 24 else { return nil }
+        i += 2
+        if i < count, base[i] == 0x3A { // ':'
+            i += 1
+        }
+        guard i + 2 == count, let om = num(i, 2), om < 60 else { return nil }
+        offsetSeconds = sign * (oh * 3600 + om * 60)
+    } else {
         return nil
     }
+
     // Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's days_from_civil).
     let yy = mo <= 2 ? y - 1 : y
     let era = (yy >= 0 ? yy : yy - 399) / 400
@@ -145,5 +175,5 @@ func parseUTCTimestamp(_ raw: String) -> Date? {
     let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
     let days = era * 146_097 + doe - 719_468
-    return Date(timeIntervalSince1970: Double(days * 86400 + h * 3600 + mi * 60 + s) + fraction)
+    return Date(timeIntervalSince1970: Double(days * 86400 + h * 3600 + mi * 60 + s - offsetSeconds) + fraction)
 }

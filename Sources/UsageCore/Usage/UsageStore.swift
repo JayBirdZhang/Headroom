@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A row of the daily aggregate (ADR 0003).
 public struct DailyUsage: Sendable, Hashable {
@@ -199,23 +200,27 @@ public actor UsageStore {
         changed.sort { $0.1.mtime < $1.1.mtime }
 
         var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
+        guard !changed.isEmpty else { return result }
         let batchSize = 200
-        var index = 0
-        while index < changed.count {
-            let batch = changed[index..<min(index + batchSize, changed.count)]
-            try db.transaction {
-                for (path, stamp) in batch {
-                    let (read, added) = try autoreleasepool {
-                        let cursor = try loadCursor(path: path)
-                        return try ingestClaudeFile(path: path, stamp: stamp, cursor: cursor)
+        do {
+            nonisolated(unsafe) let readBuffer = JSONLReader.Buffer()
+            var index = 0
+            while index < changed.count {
+                let batch = changed[index..<min(index + batchSize, changed.count)]
+                try db.transaction {
+                    for (path, stamp) in batch {
+                        let (read, added) = try autoreleasepool {
+                            let cursor = try loadCursor(path: path)
+                            return try ingestClaudeFile(path: path, stamp: stamp, cursor: cursor, buffer: readBuffer)
+                        }
+                        result.filesScanned += 1
+                        result.bytesRead += read
+                        result.recordsAdded += added
                     }
-                    result.filesScanned += 1
-                    result.bytesRead += read
-                    result.recordsAdded += added
                 }
+                index += batch.count
+                progress?(IngestProgress(filesDone: index, filesTotal: changed.count))
             }
-            index += batch.count
-            progress?(IngestProgress(filesDone: index, filesTotal: changed.count))
         }
         if result.filesScanned > batchSize {
             // A large import leaves the malloc heap full of freed pages; hand them back to the OS
@@ -233,7 +238,9 @@ public actor UsageStore {
         return FileStamp(inode: known[0].int, size: known[1].int, mtime: known[2].int) != stamp
     }
 
-    private func ingestClaudeFile(path: String, stamp: FileStamp, cursor: Cursor?) throws -> (Int64, Int) {
+    private func ingestClaudeFile(
+        path: String, stamp: FileStamp, cursor: Cursor?, buffer: JSONLReader.Buffer
+    ) throws -> (Int64, Int) {
         // Counting is per message id and idempotent, so a replaced or truncated file can simply
         // be re-read from the start.
         var offset: Int64 = 0
@@ -249,7 +256,7 @@ public actor UsageStore {
         var latest: [String: ClaudeMessage] = [:]
         var order: [String] = []
         var events: [(id: String, at: Date, model: String, values: [String: Int64])] = []
-        let endOffset = try JSONLReader.forEachLine(url: URL(fileURLWithPath: path), from: offset) { line in
+        let endOffset = try JSONLReader.forEachLine(url: URL(fileURLWithPath: path), from: offset, buffer: buffer) { line in
             for event in session.consume(line: line) {
                 switch event {
                 case let .message(m):
@@ -642,20 +649,109 @@ public actor UsageStore {
 
 /// Local calendar day keys (ADR 0003).
 public enum DayKey {
+    private struct HourCacheEntry: Sendable {
+        var start: TimeInterval = 0
+        var end: TimeInterval = -1
+        var timeZone: TimeZone?
+        var timeZoneIdentifier: String = ""
+        var calendarIdentifier: Calendar.Identifier = .gregorian
+        var day: String = ""
+        var hour: Int = 0
+    }
+
+    private struct CacheState: Sendable {
+        var slots: [HourCacheEntry] = Array(repeating: HourCacheEntry(), count: 64)
+    }
+
+    private static let cache = OSAllocatedUnfairLock(initialState: CacheState())
+
+    private static func format(year: Int, month: Int, day: Int) -> String {
+        guard (0...9999).contains(year), (0...99).contains(month), (0...99).contains(day) else {
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 10) { buf in
+            buf[0] = UInt8(48 + (year / 1000) % 10)
+            buf[1] = UInt8(48 + (year / 100) % 10)
+            buf[2] = UInt8(48 + (year / 10) % 10)
+            buf[3] = UInt8(48 + year % 10)
+            buf[4] = 0x2D
+            buf[5] = UInt8(48 + month / 10)
+            buf[6] = UInt8(48 + month % 10)
+            buf[7] = 0x2D
+            buf[8] = UInt8(48 + day / 10)
+            buf[9] = UInt8(48 + day % 10)
+            return String(decoding: buf, as: UTF8.self)
+        }
+    }
+
+    static func dayAndHour(for date: Date, calendar: Calendar = .current) -> (day: String, hour: Int) {
+        let t = date.timeIntervalSince1970
+        guard t.isFinite, abs(t) < 1e15 else {
+            let c = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+            return (format(year: c.year!, month: c.month!, day: c.day!), c.hour!)
+        }
+        let bucket = Int(floor(t / 3600.0)) & 63
+        let tz = calendar.timeZone
+        let tzID = tz.identifier
+        let calID = calendar.identifier
+        if let hit = cache.withLock({ state -> (String, Int)? in
+            let e = state.slots[bucket]
+            if t >= e.start && t < e.end && e.calendarIdentifier == calID && e.timeZoneIdentifier == tzID && e.timeZone == tz {
+                return (e.day, e.hour)
+            }
+            return nil
+        }) {
+            return hit
+        }
+
+        let c = calendar.dateComponents([.year, .month, .day, .hour], from: date)
+        let day = format(year: c.year!, month: c.month!, day: c.day!)
+        let hour = c.hour!
+        if let interval = calendar.dateInterval(of: .hour, for: date) {
+            let start = interval.start.timeIntervalSince1970
+            let end = interval.end.timeIntervalSince1970
+            if t >= start && t < end {
+                cache.withLock { state in
+                    state.slots[bucket] = HourCacheEntry(
+                        start: start, end: end, timeZone: tz, timeZoneIdentifier: tzID,
+                        calendarIdentifier: calID, day: day, hour: hour)
+                }
+            }
+        }
+        return (day, hour)
+    }
+
     public static func string(for date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+        dayAndHour(for: date, calendar: calendar).day
+    }
+
+    static func hour(for date: Date, calendar: Calendar = .current) -> Int {
+        dayAndHour(for: date, calendar: calendar).hour
     }
 
     public static func daysAgo(_ n: Int, from now: Date = Date(), calendar: Calendar = .current) -> String {
         string(for: calendar.date(byAdding: .day, value: -n, to: calendar.startOfDay(for: now))!, calendar: calendar)
     }
-
 }
 
 public enum ModelName {
     /// Strips vendor prefixes so log names match pricing keys (e.g. "anthropic/claude-opus-4" → "claude-opus-4").
     public static func normalize(_ raw: String) -> String {
+        // Fast path: already non-empty, trimmed, lowercase ASCII with no vendor slash.
+        let alreadyClean = raw.utf8.withContiguousStorageIfAvailable { buf -> Bool in
+            let n = buf.count
+            guard n > 0 else { return false }
+            let first = buf[0]
+            let last = buf[n - 1]
+            if first == 0x20 || first == 0x09 || last == 0x20 || last == 0x09 { return false }
+            for i in 0..<n {
+                let b = buf[i]
+                if b >= 0x80 || (b >= 0x41 && b <= 0x5A) || b == 0x2F { return false }
+            }
+            return true
+        } ?? false
+        if alreadyClean { return raw }
+
         var s = raw.trimmingCharacters(in: .whitespaces).lowercased()
         if let slash = s.lastIndex(of: "/") { s = String(s[s.index(after: slash)...]) }
         return s.isEmpty ? "unknown" : s
@@ -664,9 +760,33 @@ public enum ModelName {
     /// Without a trailing date stamp, which providers spell as YYYYMMDD or YYYY-MM-DD:
     /// "claude-sonnet-5-5-20260101" → "claude-sonnet-5-5".
     public static func undated(_ name: String) -> String {
-        guard let date = name.range(of: #"-(?:[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$"#, options: .regularExpression)
-        else { return name }
-        return String(name[..<date.lowerBound])
+        @inline(__always)
+        func isDigit(_ b: UInt8) -> Bool { b >= 0x30 && b <= 0x39 }
+
+        func suffixLength(_ buf: UnsafeBufferPointer<UInt8>) -> Int {
+            let n = buf.count
+            // -YYYYMMDD (9 ASCII bytes)
+            if n >= 9, buf[n - 9] == 0x2D,
+               isDigit(buf[n - 8]), isDigit(buf[n - 7]), isDigit(buf[n - 6]), isDigit(buf[n - 5]),
+               isDigit(buf[n - 4]), isDigit(buf[n - 3]), isDigit(buf[n - 2]), isDigit(buf[n - 1])
+            {
+                return 9
+            }
+            // -YYYY-MM-DD (11 ASCII bytes)
+            if n >= 11, buf[n - 11] == 0x2D, buf[n - 6] == 0x2D, buf[n - 3] == 0x2D,
+               isDigit(buf[n - 10]), isDigit(buf[n - 9]), isDigit(buf[n - 8]), isDigit(buf[n - 7]),
+               isDigit(buf[n - 5]), isDigit(buf[n - 4]), isDigit(buf[n - 2]), isDigit(buf[n - 1])
+            {
+                return 11
+            }
+            return 0
+        }
+
+        let dropCount = name.utf8.withContiguousStorageIfAvailable(suffixLength)
+            ?? Array(name.utf8).withUnsafeBufferPointer(suffixLength)
+
+        guard dropCount > 0 else { return name }
+        return String(name.utf8.dropLast(dropCount))!
     }
 }
 
@@ -677,9 +797,26 @@ enum JSONLReader {
     /// Lines longer than this are skipped.
     static let maxLineBytes = 1024 * 1024
 
+    /// Reusable scratch buffer so multi-file ingestion doesn't allocate/free 2 MB per file.
+    final class Buffer {
+        let pointer: UnsafeMutableRawPointer
+        let capacity: Int
+
+        init(capacity: Int = JSONLReader.chunkSize + JSONLReader.maxLineBytes) {
+            precondition(capacity > JSONLReader.maxLineBytes)
+            self.capacity = capacity
+            self.pointer = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 1)
+        }
+
+        deinit {
+            pointer.deallocate()
+        }
+    }
+
     /// Calls `body` with each complete line (no newline) as a raw buffer valid only for the call.
     static func forEachLine(
-        url: URL, from start: Int64, until: Int64? = nil, _ body: (UnsafeRawBufferPointer) throws -> Void) throws -> Int64
+        url: URL, from start: Int64, until: Int64? = nil, buffer: Buffer? = nil,
+        _ body: (UnsafeRawBufferPointer) throws -> Void) throws -> Int64
     {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
@@ -688,64 +825,68 @@ enum JSONLReader {
         // state from the preceding byte, without rereading its already discarded prefix.
         var skipping = false
         if start > 0 {
-            guard lseek(fd, off_t(start - 1), SEEK_SET) == off_t(start - 1) else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
             var previous: UInt8 = 0
-            let n = read(fd, &previous, 1)
+            let n: Int
+            while true {
+                let r = pread(fd, &previous, 1, off_t(start - 1))
+                if r < 0 && errno == EINTR { continue }
+                n = r
+                break
+            }
             guard n >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
             if n == 1 { skipping = previous != 0x0A }
         }
-        guard lseek(fd, off_t(start), SEEK_SET) == off_t(start) else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
 
-        let capacity = chunkSize + maxLineBytes
-        let buf = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 1)
-        defer { buf.deallocate() }
-        var filled = 0
-        var consumedOffset = start
+        let activeBuffer = buffer ?? Buffer()
+        return try withExtendedLifetime(activeBuffer) {
+            let buf = activeBuffer.pointer
+            let capacity = activeBuffer.capacity
+            var filled = 0
+            var fileOffset = start
+            var consumedOffset = start
 
-        var reachedLimit = false
-        while !reachedLimit {
-            let n = read(fd, buf + filled, capacity - filled)
-            if n < 0 {
-                if errno == EINTR { continue }
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            if n == 0 { break }
-            filled += n
-            var lineStart = 0
-            while lineStart < filled,
-                  let nl = memchr(buf + lineStart, 0x0A, filled - lineStart)
-            {
-                let end = buf.distance(to: nl)
-                if let until, consumedOffset + Int64(end + 1) > until {
-                    reachedLimit = true
-                    break
+            var reachedLimit = false
+            while !reachedLimit {
+                let n = pread(fd, buf + filled, capacity - filled, off_t(fileOffset))
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
                 }
-                if skipping {
-                    skipping = false
-                } else if end - lineStart > maxLineBytes {
-                    // Skipped whether or not it happens to fit in the buffer, so a full read and an
-                    // incremental one see the same lines.
-                } else if end > lineStart {
-                    // Parsers build Foundation objects per line; release them per line, not per file.
-                    try autoreleasepool { try body(UnsafeRawBufferPointer(start: buf + lineStart, count: end - lineStart)) }
+                if n == 0 { break }
+                fileOffset += Int64(n)
+                filled += n
+                var lineStart = 0
+                while lineStart < filled,
+                      let nl = memchr(buf + lineStart, 0x0A, filled - lineStart)
+                {
+                    let end = buf.distance(to: nl)
+                    if let until, consumedOffset + Int64(end + 1) > until {
+                        reachedLimit = true
+                        break
+                    }
+                    if skipping {
+                        skipping = false
+                    } else if end - lineStart > maxLineBytes {
+                        // Skipped whether or not it happens to fit in the buffer, so a full read and an
+                        // incremental one see the same lines.
+                    } else if end > lineStart {
+                        try body(UnsafeRawBufferPointer(start: buf + lineStart, count: end - lineStart))
+                    }
+                    lineStart = end + 1
                 }
-                lineStart = end + 1
+                consumedOffset += Int64(lineStart)
+                if reachedLimit { break }
+                let rest = filled - lineStart
+                if rest > maxLineBytes {
+                    consumedOffset += Int64(rest)
+                    filled = 0
+                    skipping = true
+                } else {
+                    if rest > 0, lineStart > 0 { memmove(buf, buf + lineStart, rest) }
+                    filled = rest
+                }
             }
-            consumedOffset += Int64(lineStart)
-            let rest = filled - lineStart
-            if rest > maxLineBytes {
-                consumedOffset += Int64(rest)
-                filled = 0
-                skipping = true
-            } else {
-                if rest > 0, lineStart > 0 { memmove(buf, buf + lineStart, rest) }
-                filled = rest
-            }
+            return consumedOffset
         }
-        return consumedOffset
     }
 }

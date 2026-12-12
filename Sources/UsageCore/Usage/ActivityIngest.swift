@@ -79,7 +79,7 @@ struct MessageStats: Codable, Equatable {
         e = m.end.millis
         r = m.request?.millis
         p = m.stepStart?.millis
-        h = Calendar.current.component(.hour, from: m.start)
+        h = DayKey.hour(for: m.start)
     }
 
     func merged(with old: MessageStats?) -> MessageStats {
@@ -99,7 +99,7 @@ struct MessageStats: Codable, Equatable {
     /// The counters this message adds, keyed by stat key.
     func contributions(tokens: TokenCounts) -> [String: Int64] {
         var c: [String: Int64] = [StatKey.responses: 1]
-        let hour = h ?? Calendar.current.component(.hour, from: Date(timeIntervalSince1970: Double(s) / 1000))
+        let hour = h ?? DayKey.hour(for: Date(timeIntervalSince1970: Double(s) / 1000))
         c[StatKey.hour(hour)] = 1
         c[StatKey.hourTokens(hour)] = tokens.total
         for name in t.values { c[StatKey.tool(name), default: 0] += 1 }
