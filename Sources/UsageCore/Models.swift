@@ -174,28 +174,38 @@ public struct TokenCounts: Sendable, Hashable, Codable {
     /// Uncached input tokens.
     public var input: Int64 = 0
     public var output: Int64 = 0
+    /// 5-minute prompt cache writes.
     public var cacheWrite: Int64 = 0
+    /// 1-hour prompt cache writes.
+    public var cacheWrite1h: Int64 = 0
     public var cacheRead: Int64 = 0
 
-    public init(input: Int64 = 0, output: Int64 = 0, cacheWrite: Int64 = 0, cacheRead: Int64 = 0) {
+    public init(
+        input: Int64 = 0, output: Int64 = 0,
+        cacheWrite: Int64 = 0, cacheWrite1h: Int64 = 0, cacheRead: Int64 = 0)
+    {
         self.input = input
         self.output = output
         self.cacheWrite = cacheWrite
+        self.cacheWrite1h = cacheWrite1h
         self.cacheRead = cacheRead
     }
 
-    public var total: Int64 { input + output + cacheWrite + cacheRead }
+    public var total: Int64 { input + output + cacheWrite + cacheWrite1h + cacheRead }
     public var isZero: Bool { total == 0 }
 
     public static func += (lhs: inout TokenCounts, rhs: TokenCounts) {
         lhs.input += rhs.input
         lhs.output += rhs.output
         lhs.cacheWrite += rhs.cacheWrite
+        lhs.cacheWrite1h += rhs.cacheWrite1h
         lhs.cacheRead += rhs.cacheRead
     }
 
     public static prefix func - (t: TokenCounts) -> TokenCounts {
-        TokenCounts(input: -t.input, output: -t.output, cacheWrite: -t.cacheWrite, cacheRead: -t.cacheRead)
+        TokenCounts(
+            input: -t.input, output: -t.output,
+            cacheWrite: -t.cacheWrite, cacheWrite1h: -t.cacheWrite1h, cacheRead: -t.cacheRead)
     }
 }
 

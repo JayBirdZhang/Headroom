@@ -8,4 +8,5 @@ A bundled table goes stale silently and ships wrong numbers with every release. 
 
 - Past days are re-priced when prices change. Theoretical Cost answers "what would this usage cost today", not "what did it cost then".
 - A Long-context Price applies to a whole request whose context is over a tier's size. Tokens are filed by Context Band when they're read, not by tier, so a tier models.dev adds or moves later applies to the history still on file.
+- Claude's one-hour cache writes are stored separately (`cacheWrite1h`) and priced at twice the model's input price; five-minute writes use `cache_write`.
 - models.dev is contacted without credentials.
