@@ -1,0 +1,23 @@
+# Usage Checker: rules for anyone working in this repo
+
+A tiny macOS app. Hover the notch to see how much of your Claude, Gemini and Antigravity
+limits you've used, and whether you're on pace. Click for a small dashboard.
+Read `docs/PLAN.md` before you start.
+
+## Boundaries
+- Work only inside this checkout. Don't create, edit or delete anything outside it.
+- Don't read personal data: no `~/.claude`, `~/.gemini`, `~/.t3`, `~/Library`, browser profiles or
+  Keychain, and don't run `agy`, `claude` or `ardia`. Tests use fixtures you write.
+- Don't launch the app or `usage-cli`. Both read real logins. `swift build` and `swift test` are fine.
+- Don't install anything, add a package dependency, push, or open a pull request.
+- `.local/` holds personal drafts. Don't read it or commit it.
+
+## Engineering
+- Swift 6, macOS 14+, SwiftPM, no dependencies.
+- `Sources/UsageCore` has no UI. `Sources/UsageChecker` is the app.
+- Read-only logins: never refresh, write or print a token or cookie.
+- 0% CPU when idle: no repeating timer under 5 minutes, no polling, no global mouse monitor.
+- Prefer deleting code to adding options.
+- Every parsing or pricing change comes with a test. `swift test` must pass.
+
+The data code started as a copy of Tinybar (MIT). Keep `LICENSE` as it is.
