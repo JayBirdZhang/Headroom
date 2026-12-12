@@ -134,6 +134,9 @@ private let prices = PriceTable(prices: [
     #expect(Headline.make([], now: now, calendar: cal) == Headline(rest: "No limits chosen in Settings"))
     #expect(Headline.make([Gauge(id: "claude-weekly", name: "Claude")], now: now, calendar: cal) == Headline(rest: "Reading your limits"))
     #expect(
+        Headline.make([Gauge(id: "claude-weekly", name: "Claude", problem: "Offline")], now: now, calendar: cal)
+            == Headline(rest: "Couldn't read your limits"))
+    #expect(
         Headline.make([Gauge(id: "claude-weekly", name: "Claude", used: 0.4, resetsAt: now + 3 * 86400)], now: now, calendar: cal)
             == Headline(rest: "Everything lasts until it resets"))
 
@@ -146,6 +149,12 @@ private let prices = PriceTable(prices: [
     #expect(
         Headline.make([earlyHours], now: now, calendar: cal)
             == Headline(subject: "Claude", warning: "runs out today, 6 hours early"))
+
+    // Under a day it's hours, and the weekday follows the calendar it was given, not the Mac's.
+    let sunday = parseISODate("2026-12-13T01:00:00Z")!
+    let earlyMost = Gauge(id: "a", name: "Claude", used: 0.8, resetsAt: sunday + 18 * 3600, runsOutAt: sunday)
+    #expect(Headline.make([earlyMost], now: now, calendar: cal).warning.hasSuffix("18 hours early"))
+    #expect(When.day(sunday, now: now, calendar: cal) == sunday.formatted(Date.FormatStyle(timeZone: cal.timeZone).weekday(.wide)))
 
     let earlyOneHour = Gauge(id: "a", name: "Claude", used: 0.9, resetsAt: now + 24 * 3600 + 30 * 60, runsOutAt: now + 24 * 3600)
     #expect(
@@ -189,6 +198,9 @@ private let prices = PriceTable(prices: [
     gauge.resetsAt = resets - 1
     #expect(Alerts.due([gauge], sent: [gauge.id: key]).isEmpty)
 
+    gauge.resetsAt = resets + 1800.5  // Across the half hour too.
+    #expect(Alerts.due([gauge], sent: [gauge.id: resets + 1799.5]).isEmpty)
+
     // The following reset week fires again with a new key.
     gauge.resetsAt = resets + 7 * 86400
     let nextWeek = Alerts.due([gauge], sent: [gauge.id: key])
@@ -223,7 +235,7 @@ private let prices = PriceTable(prices: [
             cursor = to
         }
         let total = values[i].values.reduce(0, +)
-        let expected = total > 0 ? (total / block).rounded(.up) : 0
+        let expected = total > 0 ? max((total / block).rounded(), 1) : 0
         #expect(cursor == expected)
         if total > 0 { #expect(cursor >= 1) }
     }

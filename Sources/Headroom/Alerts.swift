@@ -50,9 +50,9 @@ final class Alerts {
 
     private func check(_ gauges: [Gauge]) {
         guard Preferences.shared.sendsAlerts else { return }
-        var sent = UserDefaults.standard.dictionary(forKey: "alertsSent") as? [String: String] ?? [:]
-        for (gauge, key) in Self.due(gauges, sent: sent, hidden: Preferences.shared.hiddenGauges) {
-            sent[gauge.id] = key
+        var sent = UserDefaults.standard.dictionary(forKey: "alertsSent") as? [String: Date] ?? [:]
+        for (gauge, resets) in Self.due(gauges, sent: sent, hidden: Preferences.shared.hiddenGauges) {
+            sent[gauge.id] = resets
             let text = Self.text(for: gauge)
             let content = UNMutableNotificationContent()
             content.title = text.title
@@ -62,14 +62,14 @@ final class Alerts {
         UserDefaults.standard.set(sent, forKey: "alertsSent")
     }
 
-    /// The gauges to warn about, each with the key that marks this week as done.
-    nonisolated static func due(_ gauges: [Gauge], sent: [String: String], hidden: Set<String> = []) -> [(Gauge, String)] {
+    /// The gauges to warn about, each with the reset that marks this week as done.
+    nonisolated static func due(_ gauges: [Gauge], sent: [String: Date], hidden: Set<String> = []) -> [(Gauge, Date)] {
         gauges.compactMap { gauge in
             guard gauge.runsOutAt != nil, let resets = gauge.resetsAt, (gauge.used ?? 0) >= minimumUsed, !hidden.contains(gauge.id)
             else { return nil }
-            // Reset times wobble by a second or so between readings.
-            let key = String(Int((resets.timeIntervalSince1970 / 3600).rounded()))
-            return sent[gauge.id] == key ? nil : (gauge, key)
+            // The same reset comes back a second or so different in every reading.
+            if let last = sent[gauge.id], abs(last.timeIntervalSince(resets)) < 86400 { return nil }
+            return (gauge, resets)
         }
     }
 
