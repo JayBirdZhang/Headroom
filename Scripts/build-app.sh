@@ -11,4 +11,6 @@ cp "$BIN" "$APP/Contents/MacOS/Headroom"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "${ICON:-Resources/AppIcon.icns}" "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
+# So Finder notices a new icon.
+touch "$APP"
 echo "Built $APP"
