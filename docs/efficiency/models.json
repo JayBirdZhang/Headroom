@@ -1,7 +1,7 @@
 {
   "tasks": [
     {
-      "task": "Overnight coordinator, profiling, baseline integration, A/B measurement, reviews, and final report",
+      "task": "Overnight coordinator, profiling, baseline integration, A/B verification, review integration, and final report",
       "company": "Google",
       "provider": "antigravity",
       "model": "gemini-4-neon",
@@ -32,11 +32,11 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "27a7c295",
-      "status": "completed_pending_merge"
+      "commit": "e920b78",
+      "status": "completed"
     },
     {
-      "task": "Adversarial review of History Engine Part 1 (hit Claude usage credit limit)",
+      "task": "Adversarial review of History Engine Part 1 (hit Claude usage credit limit on claude-fable-5-2)",
       "company": "Anthropic",
       "provider": "claudeAgent",
       "model": "claude-fable-5-2",
@@ -52,13 +52,13 @@
       "status": "completed"
     },
     {
-      "task": "Pure AppKit/CoreAnimation launch Greeting (zero SwiftUI at launch, 6.5x lower peak memory, 0.08/255 MAE)",
+      "task": "Pure AppKit/CoreAnimation launch Greeting (zero SwiftUI at launch, 5.13x lower peak memory, 0.08/255 MAE)",
       "company": "Google",
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "027d1ed",
-      "status": "completed_pending_merge"
+      "commit": "96048c6",
+      "status": "completed"
     },
     {
       "task": "Dashboard & Backdrop rendering optimization (8px tiled Dither, single-Canvas HeatGrid, ViewData scalar totals, BarChart/RollingText)",
@@ -66,8 +66,16 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "5bb5d1e9",
-      "status": "completed_pending_merge"
+      "commit": "068e0c4",
+      "status": "completed"
+    },
+    {
+      "task": "Cross-company review of AppKit Greeting (027d1ed) and Dashboard/Backdrop UI optimizations (5bb5d1e9) — caught 3 blocking bugs + merge conflicts",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-sonnet-5-5",
+      "role": "review",
+      "status": "completed"
     },
     {
       "task": "Binary size, build script, SafeStorage 62KB fix, CryptoKit removal, BrowserCookies single-open, lossless AppIcon.icns, DashboardLoader & UsageModel",
@@ -75,14 +83,48 @@
       "provider": "antigravity",
       "model": "gemini-4-carbon",
       "role": "implementation",
-      "status": "in_progress"
+      "commit": "848b197, 7dca5ec",
+      "status": "completed"
     },
     {
-      "task": "Cross-company review of AppKit Greeting (027d1ed) and Dashboard/Backdrop UI optimizations (5bb5d1e9)",
+      "task": "Cross-company review of Size/Icon/Cookies (59d0b55) and Loader/Model/HistoryImport (b0cb31f) — caught --demo limits.json wipe bug + bench flag mismatch",
       "company": "Anthropic",
       "provider": "claudeAgent",
       "model": "claude-sonnet-5-5",
       "role": "review",
+      "status": "completed"
+    },
+    {
+      "task": "History Engine Part 2 & Streaming Limits (zero-boxing SQLite, getattrlistbulk, TokenBatch/StatBatch, streaming PriceTable/Claude/Antigravity/Gemini parsers)",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "implementation",
+      "commit": "74f3c0e",
+      "status": "completed"
+    },
+    {
+      "task": "Cross-company review of History Engine Part 2 & Streaming Limits (75de3d3) — verified getattrlistbulk layout, caught BOM/symlink/readdir/test gaps",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-sonnet-5-5",
+      "role": "review",
+      "status": "completed"
+    },
+    {
+      "task": "Standalone experiment branch night/appkit-glance: pure AppKit/CoreAnimation GlanceView to measure memory/latency/editability trade-off",
+      "company": "Google",
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "role": "implementation",
+      "status": "in_progress"
+    },
+    {
+      "task": "History Engine Part 3: Schema v2 compact DB storage, CompactID packing, binary MessageStats/Session, sorted batch inserts, incremental auto_vacuum & v1->v2 migration",
+      "company": "Anthropic",
+      "provider": "claudeAgent",
+      "model": "claude-opus-5-5",
+      "role": "implementation",
       "status": "in_progress"
     }
   ]
