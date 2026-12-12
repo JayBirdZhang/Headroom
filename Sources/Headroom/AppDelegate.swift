@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openDashboard: { [weak self] in self?.openDashboard() },
             openSettings: { [weak self] in self?.openSettings() },
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
+        followBackground()
         notch?.greet()
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
@@ -64,13 +65,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Glass needs a window that lets the desktop through, now and whenever the choice changes.
     private func fitWindowsToBackground() {
-        let isGlass = withObservationTracking { Preferences.shared.texture.isGlass } onChange: { [weak self] in
-            Task { @MainActor in self?.fitWindowsToBackground() }
-        }
+        let isGlass = Preferences.shared.texture.isGlass
         for window in [dashboard, settings].compactMap({ $0 }) where window.isOpaque == isGlass {
             window.isOpaque = !isGlass
-            // Not quite clear, which keeps the system's corners and shadow.
+            // Not quite clear, as Ghostty does it, to look like any other window at the edges.
             window.backgroundColor = isGlass ? .white.withAlphaComponent(0.001) : .black
+        }
+    }
+
+    private func followBackground() {
+        withObservationTracking { _ = Preferences.shared.texture } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.fitWindowsToBackground()
+                self?.followBackground()
+            }
         }
     }
 
