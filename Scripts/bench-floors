@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONTROLS = ROOT / "Scripts" / "bench" / "controls"
+CONTROLS = ROOT / "Scripts" / "bench_controls"
 WORK = ROOT / ".build" / "bench" / "floors"
 SANDBOX = ROOT / ".build" / "bench" / "floor-sandbox"
 
