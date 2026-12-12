@@ -151,6 +151,7 @@ enum BenchSandbox {
         report.note("fixture_version", BenchFixtures.version)
         report.note("display_hz", NSScreen.screens.first?.maximumFramesPerSecond ?? 0)
         report.note("display_asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0)
+        report.note("screen_locked", (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false)
         report.note("reduce_motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         // The launched app must never move the pointer. `Scripts/bench` passes this setting as an argument.
         report.note("pointer_setting_works", UserDefaults.standard.object(forKey: "movesPointer") as? Bool == false)
@@ -241,11 +242,11 @@ enum BenchMeter {
 /// Times `count` runs of something and reports the median, the CPU time and the instructions of one.
 extension BenchReport {
     /// For code that never waits: what it autoreleases goes after each run, as after each of the app's jobs.
-    func timeEach(_ name: String, count: Int, _ body: () throws -> Void) async {
+    func timeEach(_ name: String, count: Int, isolation: isolated (any Actor)? = #isolation, _ body: () throws -> Void) async {
         await time(name, count: count, peak: true) { try autoreleasepool { try body() } }
     }
 
-    func time(_ name: String, count: Int, peak: Bool = false, _ body: () async throws -> Void) async {
+    func time(_ name: String, count: Int, peak: Bool = false, isolation: isolated (any Actor)? = #isolation, _ body: () async throws -> Void) async {
         do {
             // Once to load code and fill caches. The app has long done that by the time it matters.
             // The most memory one run takes shows only here: later ones reuse what it left behind.
@@ -313,7 +314,7 @@ struct BenchRandom: RandomNumberGenerator {
 /// relative to the day it was made (`anchor`), so day offsets and hours never change between runs.
 enum BenchFixtures {
     /// Raised whenever the files come out different.
-    static let version = 8
+    static let version = 9
     static let days = 90
 
     /// Per unit of scale. Calibrated so that 1x makes a database of about 2.1 MB.
@@ -815,7 +816,7 @@ enum BenchPrices {
         let providers = ["anthropic", "google"] + (2..<60).map { "provider-\($0)" }
         return "{" + providers.map { provider -> String in
             var list = models[provider]?.map { entry($0.0, $0.1, $0.2) } ?? []
-            for i in 0..<r.int(32...48) { list.append(entry("\(provider)-model-\(i)", Double(r.int(1...40)) / 8, Double(r.int(4...200)) / 8)) }
+            for i in 0..<r.int(38...54) { list.append(entry("\(provider)-model-\(i)", Double(r.int(1...40)) / 8, Double(r.int(4...200)) / 8)) }
             return #""\#(provider)":{"id":"\#(provider)","env":["\#(provider.uppercased())_API_KEY"],"npm":"@ai-sdk/\#(provider)","name":"\#(provider.capitalized)","doc":"https://example.com/\#(provider)","models":{\#(list.joined(separator: ","))}}"#
         }.joined(separator: ",") + "}"
     }()
@@ -1278,18 +1279,18 @@ enum BenchProbe {
         }
         func fail(_ message: String) -> Never { stop(); BenchSandbox.fail(message) }
 
-        var visible: Double?, busy = 0.0, last: UInt64 = 0
+        var visible: Double?, work: [(ms: Double, cpu: UInt64)] = []
         while BenchMeter.ms(since: started) < 2000 {
             guard let usage = BenchMeter.reading(pid) else { fail("the app quit") }
             let elapsed = BenchMeter.ms(since: started)
-            // Less than a millisecond of new work is housekeeping, not launching.
-            if usage.cpu > last + 1_000_000 { last = usage.cpu; busy = elapsed }
+            work.append((elapsed, usage.cpu))
             if visible == nil, elapsed > 20, hasWindow(pid) { visible = BenchMeter.ms(since: started) }
             usleep(visible == nil ? 300 : 2000)
         }
         guard let visible, let usage = BenchMeter.reading(pid) else { fail("the app never showed its window") }
         report.set("window_visible_ms", visible)
-        report.set("settled_ms", busy)
+        // A little housekeeping follows about a second later. By then launching is long done.
+        report.set("settled_ms", work.first { Double($0.cpu) >= Double(usage.cpu) * 0.95 }?.ms ?? .nan)
         report.set("cpu_ms", Double(usage.cpu) / 1e6)
         report.set("cpu_user_ms", Double(usage.user) / 1e6)
         report.set("cpu_system_ms", Double(usage.system) / 1e6)
@@ -1370,6 +1371,7 @@ enum BenchApp {
     }
 
     private static var delegate: Delegate?
+    private static var sawEverything = true
 
     static func run(_ report: BenchReport, _ body: @escaping @MainActor (BenchReport) async -> Void) {
         let app = NSApplication.shared
@@ -1397,9 +1399,10 @@ enum BenchApp {
     }
 
     /// A window nobody can see gets no frames, and its numbers would mean nothing.
+    /// Asked more than once, as the display can fall asleep halfway.
     static func noteVisibility(_ report: BenchReport, _ window: NSWindow) {
-        let visible = window.occlusionState.contains(.visible) && CGDisplayIsAsleep(CGMainDisplayID()) == 0
-        report.note("window_visible", visible)
+        sawEverything = sawEverything && window.occlusionState.contains(.visible) && CGDisplayIsAsleep(CGMainDisplayID()) == 0
+        report.note("window_visible", sawEverything)
         report.note("display_hz", window.screen?.maximumFramesPerSecond ?? 0)
     }
 }
@@ -1461,6 +1464,19 @@ final class BenchFrames: NSObject {
     func work(from start: UInt64, to end: UInt64) -> [Double] {
         // Turns that only counted a frame aren't work.
         turns.filter { $0.start >= start && $0.start <= end && $0.ms > 0.1 }.map(\.ms)
+    }
+}
+
+extension BenchReport {
+    /// Draws one whole picture without a window, as `--snapshot` does. The only drawing number that
+    /// holds while the display is asleep or locked.
+    @MainActor
+    func drawOffscreen(_ view: some View, count: Int) async {
+        await timeEach("offscreen_draw", count: count) {
+            let renderer = ImageRenderer(content: view.environment(\.isSnapshot, true).environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw off screen") }
+        }
     }
 }
 
@@ -1546,12 +1562,17 @@ enum BenchGlance {
         for i in 0...BenchOptions.int("iterations", 8) {
             // The first in a process also loads SwiftUI and draws the backdrop. Only once per launch, so it's kept apart.
             framesSeen += await open(model, state, panel, frames, into: i == 0 ? cold : warm)
-            if i == 0 { BenchApp.noteVisibility(report, panel) }
+            BenchApp.noteVisibility(report, panel)
             await hide(state, in: panel)
             await BenchApp.wait(120)
         }
         frames.stop()
         if framesSeen == 0 { report.note("window_visible", false) }
+        let still = GlanceState()
+        still.notch = notch
+        still.content = GlanceView.size
+        still.isOpen = true
+        await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), count: 30)
         cold.report(to: report, prefix: "cold_")
         warm.report(to: report)
         report.set("dwell_ms", dwell)
@@ -1724,9 +1745,11 @@ enum BenchDashboard {
         await ranges(report, model, window, rounds: rounds)
         await step(report, "measure_toggle", window, count: toggles, pause: 230) { Preferences.shared.measure = $0 % 2 == 0 ? .tokens : .cost }
         Preferences.shared.measure = .cost
+        BenchApp.noteVisibility(report, window)
         await close(window, model)
         await hover(report, data)
         frames.stop()
+        await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), count: 20)
     }
 
     private static func ranges(_ report: BenchReport, _ model: UsageModel, _ window: NSWindow, rounds: Int) async {
@@ -1803,6 +1826,7 @@ enum BenchDashboard {
         await step(report, "pointed_day_rebuild", page, count: 30, pause: 16) { day in
             host.rootView = AnyView(DashboardView(data: data, range: .constant(.month), pointedDay: day).id(day))
         }
+        BenchApp.noteVisibility(report, page)
         page.contentViewController = nil
         page.close()
     }
@@ -1838,7 +1862,7 @@ enum BenchMemory {
                 BenchGlance.show(glance, state, in: panel)
                 DispatchQueue.main.async { state.isOpen = true }
             }
-            if layout == .meters { BenchApp.noteVisibility(report, panel) }
+            BenchApp.noteVisibility(report, panel)
             await stage(name + "_closed", settle: 1000) { await BenchGlance.hide(state, in: panel) }
         }
         var window: NSWindow!
@@ -1850,6 +1874,7 @@ enum BenchMemory {
             model.range = .quarter
             _ = await BenchDashboard.loaded(model, .quarter)
         }
+        BenchApp.noteVisibility(report, window)
         await stage("f_dashboard_closed", settle: 1500) {
             await BenchDashboard.close(window, model)
             window = nil
