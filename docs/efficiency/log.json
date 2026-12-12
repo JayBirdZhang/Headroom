@@ -190,5 +190,42 @@
       "launch_cpu": 1.96,
       "idle_memory": 2.14
     }
+  },
+  {
+    "id": "step-03-dashboard-backdrop-ui",
+    "timestamp": "2026-12-12T03:30:38-08:00",
+    "commit": "068e0c4",
+    "status": "kept",
+    "model": "gemini-4-neon",
+    "provider": "google",
+    "reviewed_by": "claude-sonnet-5-5",
+    "title": "8px tiled Bayer Dither strip, single-Canvas HeatGrid, ViewData scalar totals & cached formatters, BarChart/RollingText",
+    "notes": "Cross-company reviewed by Claude Sonnet 5.5; fixed optional HeatGrid.pointed binding and fixed non-DST anchor date for hourLabel. 0.000/255 pixel diff across all 18 dashboard, day, hours, tokens, only, and dither snapshots. clearOfDots() kept intact after proving single shadow visibly degrades parity (0.43/255 MAE).",
+    "metrics": {
+      "glance": {
+        "meters_offscreen_draw_ms": 3.127,
+        "meters_offscreen_draw_dither_ms": 3.016,
+        "meters_offscreen_draw_dither_peak_delta_bytes": 294912,
+        "rings_offscreen_draw_ms": 3.239,
+        "rings_offscreen_draw_dither_ms": 2.975,
+        "rings_offscreen_draw_dither_peak_delta_bytes": 294912
+      },
+      "dashboard": {
+        "offscreen_draw_ms": 8.364,
+        "offscreen_draw_dither_ms": 9.496,
+        "offscreen_draw_dither_peak_delta_bytes": 1146880,
+        "offscreen_heat_hover_ms": 1.388,
+        "offscreen_heat_hover_peak_delta_bytes": 475136,
+        "offscreen_bar_hover_ms": 1.016
+      }
+    },
+    "speedups_vs_baseline": {
+      "dashboard_offscreen_heat_hover": 5.65,
+      "dashboard_offscreen_heat_hover_peak_memory": 6.79,
+      "dashboard_offscreen_draw": 1.86,
+      "dashboard_offscreen_draw_dither": 1.75,
+      "dashboard_offscreen_dither_peak_memory": 4.41,
+      "glance_dither_peak_memory": 2.14
+    }
   }
 ]
