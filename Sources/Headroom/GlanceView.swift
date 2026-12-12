@@ -204,7 +204,7 @@ struct GaugeColumn: View {
     }
 
     private func peak(of count: Int) -> Peak? {
-        guard isWeek, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
+        guard isWeek, isFilled, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
         return Peak(segment: claude.lit(of: count) - 1, color: Preferences.shared.palette.color(.opus))
     }
 

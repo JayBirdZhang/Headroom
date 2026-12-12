@@ -13,7 +13,7 @@ stacked by model that can show cost or tokens, a model list that filters everyth
 weekday and hour, and agent time, tool calls and lines changed. Point at a day to see that day;
 click it to see its hours.
 
-**Settings (the gear):** look (Meters or Rings), palette, background (Solid, Glass or Glow), which limits to show, alerts, moving the
+**Settings (the gear):** look (Meters or Rings), palette, background (Solid, Dither, Glass or Glass fade; also in the notch's right-click menu), which limits to show, alerts, moving the
 pointer out from behind the notch, and open at login.
 
 ## Where numbers come from

@@ -192,6 +192,8 @@ struct GlanceShell: View {
         Group {
             if state.isGreeting {
                 Greeting(gauges: model.visibleGauges, notchHeight: state.notch.height, isOpen: state.isOpen)
+                    // Gone at once when the glance takes over, so the two never overlap.
+                    .transition(.identity)
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
