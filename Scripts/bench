@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Measures Headroom, the same way every time. Standard library only.
+
+    ./Scripts/bench                              everything, up to a hundred times the usual history
+    ./Scripts/bench --quick                      fewer runs, up to ten times the usual history
+    ./Scripts/bench --only launch,glance         some departments, by name or number
+    ./Scripts/bench --save-artifacts <dir>       also keep this build to compare with later
+    ./Scripts/bench --compare <dir>              this build against a kept one, taking turns
+
+JSON goes to stdout or --out, and a summary to stderr. Everything runs on made-up data in
+.build/bench, in copies of the app that macOS keeps away from your home folder, the Keychain and
+the network. Headroom itself can stay open. See `Sources/Headroom/BenchDriver.swift`.
+"""
+import sys
+
+sys.dont_write_bytecode = True
+
+from bench_lib.main import main  # noqa: E402
+
+sys.exit(main(__doc__))
