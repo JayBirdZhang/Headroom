@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 extension UsageStore {
     /// `stamp` is the database's and its WAL's size and mtime at the last read, `next` the first
@@ -10,6 +11,12 @@ extension UsageStore {
     CREATE TABLE IF NOT EXISTS antigravity_response (key TEXT PRIMARY KEY) WITHOUT ROWID;
     """
 
+    private struct AntigravityCursor {
+        var inode: Int64
+        var stamp: String
+        var next: Int64
+    }
+
     /// Checks only the changed conversations when called from the log watcher. agy writes to a
     /// conversation's WAL, so a change there counts as a change to its database.
     @discardableResult
@@ -20,40 +27,89 @@ extension UsageStore {
         let candidates = only.map(Array.init) ?? roots.flatMap { root in
             ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).map { root.path + "/" + $0 }
         }
+        var knownCursors: [String: AntigravityCursor] = [:]
+        if only == nil {
+            try db.query("SELECT path, inode, stamp, next FROM antigravity_cursor") { stmt in
+                knownCursors[SQLiteDB.columnText(stmt, 0)] = AntigravityCursor(
+                    inode: SQLiteDB.columnInt(stmt, 1),
+                    stamp: SQLiteDB.columnText(stmt, 2),
+                    next: SQLiteDB.columnInt(stmt, 3))
+            }
+        }
+
         var changed: [(path: String, inode: Int64, stamp: String, next: Int64)] = []
         for path in Set(candidates.compactMap { AntigravityHistory.database(of: $0, under: roots) }).sorted() {
             guard let stamp = Self.stamp(path) else { continue }
             let signature = "\(stamp.size):\(stamp.mtime)" + (Self.stamp(path + "-wal").map { "/\($0.size):\($0.mtime)" } ?? "")
-            let cursor = try db.run("SELECT inode, stamp, next FROM antigravity_cursor WHERE path = ?", [.text(path)]).first
-            let sameFile = cursor?[0].int == stamp.inode
-            if sameFile, cursor?[1].text == signature { continue }
-            changed.append((path, stamp.inode, signature, sameFile ? cursor?[2].int ?? 0 : 0))
+            let cursor: AntigravityCursor?
+            if only == nil {
+                cursor = knownCursors[path]
+            } else {
+                cursor = try db.queryOne(
+                    "SELECT inode, stamp, next FROM antigravity_cursor WHERE path = ?",
+                    bind: { SQLiteDB.bindText($0, 1, path) }
+                ) { stmt in
+                    AntigravityCursor(
+                        inode: SQLiteDB.columnInt(stmt, 0),
+                        stamp: SQLiteDB.columnText(stmt, 1),
+                        next: SQLiteDB.columnInt(stmt, 2))
+                }
+            }
+            let sameFile = cursor?.inode == stamp.inode
+            if sameFile, cursor?.stamp == signature { continue }
+            changed.append((path, stamp.inode, signature, sameFile ? cursor?.next ?? 0 : 0))
         }
 
         var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
-        for (index, file) in changed.enumerated() {
-            // A database that can't be read now keeps its cursor and is tried on its next change.
-            if let reading = AntigravityHistory.read(database: URL(fileURLWithPath: file.path), from: file.next) {
-                try db.transaction {
-                    var hours = StatBatch()
-                    for row in reading.rows {
-                        try db.run("INSERT OR IGNORE INTO antigravity_response (key) VALUES (?)", [.text(row.key)])
-                        guard db.changes > 0 else { continue }
-                        let (day, localHour) = DayKey.dayAndHour(for: row.record.timestamp)
-                        try addTokens(day: day, provider: .antigravity,
-                                      model: row.record.model, row.record.tokens)
-                        let hour = StatKey.hourTokens(localHour)
-                        hours.add(StatEvent(timestamp: row.record.timestamp, values: [hour: row.record.tokens.total]),
-                                  provider: .antigravity, model: row.record.model)
-                        result.recordsAdded += 1
-                    }
-                    try write(hours)
-                    try db.run("INSERT OR REPLACE INTO antigravity_cursor (path, inode, stamp, next) VALUES (?, ?, ?, ?)",
-                               [.text(file.path), .int(file.inode), .text(file.stamp), .int(reading.next)])
+        guard !changed.isEmpty else { return result }
+        let batchSize = 50
+        var index = 0
+        while index < changed.count {
+            let batch = changed[index..<min(index + batchSize, changed.count)]
+            var readings: [(file: (path: String, inode: Int64, stamp: String, next: Int64), reading: AntigravityHistory.Reading)] = []
+            readings.reserveCapacity(batch.count)
+            for file in batch {
+                // A database that can't be read now keeps its cursor and is tried on its next change.
+                if let reading = AntigravityHistory.read(database: URL(fileURLWithPath: file.path), from: file.next) {
+                    readings.append((file, reading))
                 }
-                result.filesScanned += 1
             }
-            progress?(IngestProgress(filesDone: index + 1, filesTotal: changed.count))
+            if !readings.isEmpty {
+                try db.transaction {
+                    var tokenBatch = TokenBatch()
+                    var statBatch = StatBatch()
+                    let insertResponseStmt = try db.prepare("INSERT OR IGNORE INTO antigravity_response (key) VALUES (?)")
+                    let saveCursorStmt = try db.prepare("INSERT OR REPLACE INTO antigravity_cursor (path, inode, stamp, next) VALUES (?, ?, ?, ?)")
+                    defer {
+                        sqlite3_reset(insertResponseStmt); sqlite3_clear_bindings(insertResponseStmt)
+                        sqlite3_reset(saveCursorStmt); sqlite3_clear_bindings(saveCursorStmt)
+                    }
+
+                    for (file, reading) in readings {
+                        for row in reading.rows {
+                            SQLiteDB.bindText(insertResponseStmt, 1, row.key)
+                            try db.stepPrepared(insertResponseStmt)
+                            guard db.changes > 0 else { continue }
+                            let (day, localHour) = DayKey.dayAndHour(for: row.record.timestamp)
+                            tokenBatch.addTokens(day: day, provider: .antigravity, model: row.record.model, row.record.tokens)
+                            statBatch.add(
+                                day: day, provider: .antigravity, model: row.record.model,
+                                key: StatKey.hourTokens(localHour), value: row.record.tokens.total)
+                            result.recordsAdded += 1
+                        }
+                        SQLiteDB.bindText(saveCursorStmt, 1, file.path)
+                        SQLiteDB.bindInt(saveCursorStmt, 2, file.inode)
+                        SQLiteDB.bindText(saveCursorStmt, 3, file.stamp)
+                        SQLiteDB.bindInt(saveCursorStmt, 4, reading.next)
+                        try db.stepPrepared(saveCursorStmt)
+                        result.filesScanned += 1
+                    }
+                    try flush(tokenBatch)
+                    try write(statBatch)
+                }
+            }
+            index += batch.count
+            progress?(IngestProgress(filesDone: index, filesTotal: changed.count))
         }
         return result
     }
