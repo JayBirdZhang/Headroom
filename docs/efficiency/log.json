@@ -262,5 +262,29 @@
       "icon_size_vs_f06e00f": 2.96,
       "linkedit_size": 12.51
     }
+  },
+  {
+    "id": "step-05-loader-model-gemini-api",
+    "timestamp": "2026-12-12T03:40:29-08:00",
+    "commit": "7dca5ec",
+    "status": "kept",
+    "model": "gemini-4-carbon",
+    "provider": "google",
+    "reviewed_by": "claude-sonnet-5-5",
+    "title": "Shared PricingService, in-place DashboardLoader.build & optimized parts, UsageModel coalescing/demo guard, off-MainActor HistoryImport, static GeminiAppAPI query",
+    "notes": "Cross-company reviewed by Claude Sonnet 5.5; added guard !isDemo on UsageModel.usesGemini setter. All dashboard & limits digests identical.",
+    "metrics": {
+      "limits": {
+        "parts_1x_ms": 0.444,
+        "parts_1x_cpu_ms": 0.434,
+        "gemini_request_windows_ms": 0.017,
+        "claude_usage_ms": 0.022
+      }
+    },
+    "speedups_vs_baseline": {
+      "parts_1x": 3.06,
+      "parts_1x_instructions": 3.62,
+      "gemini_request_windows": 1.27
+    }
   }
 ]
