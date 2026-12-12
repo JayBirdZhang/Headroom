@@ -109,7 +109,7 @@
         "claude_usage_ms": 0.631,
         "antigravity_report_ms": 0.017,
         "gemini_request_windows_ms": 0.024,
-        "price_table_parse_ms": 9.830,
+        "price_table_parse_ms": 9.83,
         "price_table_parse_peak_delta_bytes": 3590000,
         "limit_cache_round_trip_ms": 0.062,
         "browser_cookies_ms": 0.137,
@@ -121,6 +121,41 @@
         "build_incremental_app_ms": 6742.9,
         "build_incremental_core_ms": 14649.1
       }
+    }
+  },
+  {
+    "id": "step-01-history-parsing-iso-dates",
+    "timestamp": "2026-12-12T03:19:15-08:00",
+    "commit": "e920b78",
+    "status": "kept",
+    "model": "gemini-4-neon",
+    "provider": "google",
+    "reviewed_by": "gemini-4-neon (xhigh)",
+    "title": "Streaming SWAR UTF-8 JSONScanner, zero-alloc parseISODate, DayKey/ModelName/StatKey, JSONLReader buffer reuse, Antigravity Proto",
+    "notes": "All 15/15 history & limits digests matched identically. All 4 review findings fixed before commit.",
+    "metrics": {
+      "history": {
+        "1x_full_import_ms": 211.866,
+        "1x_full_import_cpu_ms": 193.247,
+        "1x_full_import_energy_mj": 976.335,
+        "1x_peak_phys_footprint_bytes": 7717488,
+        "10x_full_import_ms": 2421.561,
+        "10x_full_import_cpu_ms": 2186.715,
+        "10x_full_import_energy_mj": 10951.359,
+        "10x_peak_phys_footprint_bytes": 23462536
+      },
+      "limits": {
+        "claude_usage_ms": 0.022,
+        "claude_usage_peak_delta_bytes": 65536,
+        "parts_1x_ms": 0.936
+      }
+    },
+    "speedups_vs_baseline": {
+      "1x_full_import": 2.27,
+      "10x_full_import": 2.11,
+      "claude_usage": 28.41,
+      "claude_usage_peak_memory": 12.25,
+      "parts_1x": 1.51
     }
   }
 ]
