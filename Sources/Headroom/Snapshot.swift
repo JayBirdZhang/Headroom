@@ -78,33 +78,11 @@ enum Snapshot {
         preferences.chart = .bars
         preferences.layout = .rings
         writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings")
-        for texture in Texture.available {
-            preferences.texture = texture
-            for layout in GlanceLayout.allCases {
-                preferences.layout = layout
-                if !texture.isGlass { write(glance(sampleGauges(now), layout: layout), to: folder, "texture-\(texture)-\(layout)") }
-                for gauge in texture == .solid ? sampleGauges(now) : [] {
-                    write(glance(sampleGauges(now), layout: layout, pointed: gauge.id), to: folder, "week-\(gauge.id)-\(layout)")
-                }
+        for layout in GlanceLayout.allCases {
+            preferences.layout = layout
+            for gauge in sampleGauges(now) {
+                write(glance(sampleGauges(now), layout: layout, pointed: gauge.id), to: folder, "week-\(gauge.id)-\(layout)")
             }
-            let dashboard = DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month))
-            if !texture.isGlass { write(dashboard, to: folder, "texture-\(texture)-dashboard"); continue }
-            #if DEBUG
-            for (name, desktop) in GlassShot.desktops.sorted(by: { $0.key < $1.key }) {
-                let settings = SettingsView(model: UsageModel(showing: sampleGauges(now))).clipShape(.rect(cornerRadius: 16))
-                GlassShot.write(settings, over: desktop, size: CGSize(width: 660, height: 900), to: folder.appendingPathComponent("\(texture)-settings-\(name).png"))
-                let greeting = glance(sampleGauges(now), layout: .meters, backdrop: .clear, isGreeting: true)
-                GlassShot.write(greeting.frame(width: 640, height: 360, alignment: .top), over: desktop, size: CGSize(width: 640, height: 360),
-                                to: folder.appendingPathComponent("\(texture)-greeting-\(name).png"))
-                for layout in GlanceLayout.allCases {
-                    preferences.layout = layout
-                    GlassShot.write(glance(sampleGauges(now), layout: layout, backdrop: .clear).frame(width: 640, height: 360, alignment: .top), over: desktop,
-                                    size: CGSize(width: 640, height: 360), to: folder.appendingPathComponent("\(texture)-\(layout)-\(name).png"))
-                }
-                GlassShot.write(dashboard.clipShape(.rect(cornerRadius: 16)), over: desktop, size: CGSize(width: 920, height: 680),
-                                to: folder.appendingPathComponent("\(texture)-dashboard-\(name).png"))
-            }
-            #endif
         }
     }
 

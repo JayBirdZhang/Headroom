@@ -62,19 +62,17 @@ enum Palette: String, CaseIterable, Identifiable {
 /// The colours that aren't about a model. Dark, to match the notch.
 @MainActor
 enum Surface {
-    private static var isGlass: Bool { Preferences.shared.texture.isGlass }
     /// Behind something that has to stand out from the background.
-    static var page: Color { .black.opacity(isGlass ? 0.6 : 1) }
+    static let page = Color.black
     /// Buttons, switches and whatever is pointed at.
-    static var raised: Color { isGlass ? .white.opacity(0.1) : Color(hex: 0x1F1F22) }
+    static let raised = Color(hex: 0x1F1F22)
     /// The chosen part of a switch, one step above `raised`.
-    static var chosen: Color { isGlass ? .white.opacity(0.22) : Color(hex: 0x3D3D41) }
+    static let chosen = Color(hex: 0x3D3D41)
     static let hairline = Color.white.opacity(0.11)
     /// A segment that isn't lit.
-    static var unlit: Color { isGlass ? .white.opacity(0.14) : Color(hex: 0x262628) }
+    static let unlit = Color(hex: 0x262628)
     static let primary = Color.white
-    /// Stronger where something other than black shows behind it.
-    static var secondary: Color { .white.opacity(Preferences.shared.texture == .solid ? 0.65 : 0.78) }
+    static let secondary = Color.white.opacity(0.65)
     /// This runs out early.
     static let warning = Color(hex: 0xFF6B5E)
 }

@@ -30,11 +30,6 @@ struct SettingsView: View {
                     ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
                 }
                 HStack {
-                    Text("Background")
-                    Spacer()
-                    Segments(options: Texture.available, chosen: $preferences.texture, name: \.name)
-                }
-                HStack {
                     Text("Chart")
                     Spacer()
                     Segments(options: ChartStyle.allCases, chosen: $preferences.chart, name: \.name)
@@ -63,7 +58,7 @@ struct SettingsView: View {
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 24, trailing: 32))
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
-        .windowBackdrop()
+        .background { Color.black.ignoresSafeArea() }
         .movesWindow()
         .onChange(of: preferences.sendsAlerts) { _, on in
             guard on else { alerts?.turnOff(); return }

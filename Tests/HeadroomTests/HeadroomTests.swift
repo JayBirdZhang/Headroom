@@ -296,11 +296,6 @@ private func makeGauge(
     #expect(status(0, resets: nil) == "Not started")
 }
 
-@Test func savedBackgroundsThatAreGoneFallBackToTheNearestOne() {
-    #expect(Texture(saved: nil) == .solid && Texture(saved: "solid") == .solid && Texture(saved: "dither") == .solid)
-    #expect(Texture(saved: "glass") == Texture.available.last && Texture(saved: "fade") == Texture.available.last)
-}
-
 @Test func alertsFireOncePerWeekAndRespectGuards() throws {
     let cal = gmt()
     let now = parseISODate("2026-12-11T12:00:00Z")!
@@ -619,10 +614,8 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 @MainActor @Test func greetingPanelViewMatchesSwiftUIGreetingPixels() throws {
     let preferences = Preferences.shared
     preferences.isTemporary = true
-    let savedTexture = preferences.texture
     let savedPalette = preferences.palette
     defer {
-        preferences.texture = savedTexture
         preferences.palette = savedPalette
     }
 
@@ -633,7 +626,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     let scale: CGFloat = 2
 
     do {
-        preferences.texture = .solid
         preferences.palette = .catppuccin
 
         let state = GlanceState()
@@ -681,7 +673,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     }
 
     // Makers palette gives Gemini (with no model parts) its own neon accent, matching Gauge.colors(week: false).
-    preferences.texture = .solid
     preferences.palette = .makers
     let state = GlanceState()
     state.notch = notch
@@ -727,13 +718,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 @MainActor @Test func notchControllerGreetingLifecycleAndHandoff() async throws {
     let preferences = Preferences.shared
     preferences.isTemporary = true
-    let savedTexture = preferences.texture
-    defer { preferences.texture = savedTexture }
 
-    #expect(NotchController.usesAppKitGreeting(for: .solid))
-    if #available(macOS 26, *) {
-        #expect(!NotchController.usesAppKitGreeting(for: .fade))
-    }
 
     // Only run live screen-dependent controller transitions if a screen is present.
     guard !NSScreen.screens.isEmpty else { return }
@@ -741,7 +726,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     let model = UsageModel(showing: Snapshot.sampleGauges(Date()))
 
     // 1. Normal greeting lifecycle on .solid: greet -> open -> auto-close, never hosting SwiftUI.
-    preferences.texture = .solid
     let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
     controller.greet(duration: .milliseconds(60))
     #expect(controller.isShowingPanel)
@@ -784,7 +768,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     #expect(!controller.isShowingGreeting)
 
     // 3. Pointer arrives while AppKit greeting is closing -> replaces with SwiftUI Glance cleanly.
-    preferences.texture = .solid
     controller.greet(duration: .milliseconds(2000))
     try await Task.sleep(for: .milliseconds(25))
     controller.close()
@@ -838,7 +821,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     // Canvas renders cleanly both idle and with a pointed edge cell (row 0, col 23).
     let prefs = Preferences.shared
     prefs.isTemporary = true
-    prefs.texture = .solid
     prefs.palette = .catppuccin
     let idleRenderer = ImageRenderer(content: HeatGrid(days: data.days, only: nil).frame(width: 536).environment(\.colorScheme, .dark))
     idleRenderer.scale = 2

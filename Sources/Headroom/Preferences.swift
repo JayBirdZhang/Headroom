@@ -33,7 +33,6 @@ final class Preferences {
 
     var palette: Palette { didSet { store?.set(palette.rawValue, forKey: "palette") } }
     var layout: GlanceLayout { didSet { store?.set(layout.rawValue, forKey: "layout") } }
-    var texture: Texture { didSet { store?.set(texture.rawValue, forKey: "texture") } }
     var chart: ChartStyle { didSet { store?.set(chart.rawValue, forKey: "chart") } }
     /// What the dashboard counts.
     var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
@@ -51,7 +50,6 @@ final class Preferences {
         self.store = store
         palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .makers
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
-        texture = Texture(saved: store.string(forKey: "texture"))
         chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .bars
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])

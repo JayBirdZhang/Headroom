@@ -10,8 +10,7 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 
 ## What it leans on today
 - **The notch's black, throughout.** The glance, the dashboard and Settings share it, so they read as one
-  object. How far it goes is a choice: all black (Solid), or black at the notch that clears into Liquid
-  Glass (Glass fade).
+  object. It's plain black, so that the only colors are the ones that mean something.
 - **Tiles for amounts.** Rings, meters, chart bars, model shares and the hour grid are built from lit and
   unlit tiles (`Tile`, `Surface.unlit`). Their corners come from GitHub's contribution graph: about a fifth
   of the short side, two points at most.
@@ -19,8 +18,6 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Color mostly names a model.** Coral marks a limit that runs out early; a soft green and red mark
   lines added and removed. The rest is white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
-- **Text comes before the background.** Glass is dimmed more than Apple's own 35%, and grey text gets
-  stronger on it.
 - **Words only when they help.** The glance has a sentence when a limit is used up or will be too soon, and
   grows to fit it. Otherwise the gauges speak for themselves.
 - **Time left, not clock times.** "Resets in 1 hr 30 min". Forecasts are rounder, because they are guesses.
@@ -45,4 +42,5 @@ These came from them directly, about the thing named:
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
 - Segmented bars, with segments a little thicker than the first version.
 - The hour grid after GitHub's contribution graph, and the same corners elsewhere.
-- Solid and Glass fade as the only backgrounds. Dither and full Glass were tried and dropped.
+- Plain black as the only background. Dither, full Glass and a glass fade were tried and dropped: the
+  wallpaper showing through tinted the model colors and made text hard to read.
