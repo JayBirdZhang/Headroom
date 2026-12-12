@@ -3,7 +3,7 @@ import Observation
 
 /// How the glance draws each limit.
 enum GlanceLayout: String, CaseIterable, Identifiable {
-    case meters, rows
+    case meters, rings, rows
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
 }
@@ -27,7 +27,7 @@ final class Preferences {
 
     init(store: UserDefaults = .standard) {
         self.store = store
-        palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .lagoon
+        palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .rosePine
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true

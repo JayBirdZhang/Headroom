@@ -2,15 +2,15 @@
 
 ## What it shows
 **Glance (hover the notch):** one headline sentence, then a level for each weekly limit drawn as 20
-blocks of 5% (Meters or Rows, chosen in Settings). Blocks are coloured by which models used the
-limit, estimated from this Mac's history, with a small mark where steady use would be. Red only
+blocks of 5% or a ring of 40 lines (Meters, Rings or Rows, chosen in Settings). They are coloured by
+which models used the limit, estimated from this Mac's history, with a small mark where steady use would be. Red only
 means a limit runs out early. Click anywhere for the dashboard, or the gear for Settings.
 
 **Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks
 stacked by model, a model list that filters everything, density by weekday and hour, and agent
 time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
 
-**Settings (the gear):** look (Meters or Rows), palette (Lagoon or Orchid), which limits to show,
+**Settings (the gear):** look (Meters, Rings or Rows), palette, which limits to show,
 alerts, moving the pointer out from behind the notch, and open at login.
 
 ## Where numbers come from

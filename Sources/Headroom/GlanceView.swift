@@ -16,7 +16,7 @@ struct GlanceView: View {
 
     /// The size below the notch.
     static func size(gauges: Int, layout: GlanceLayout) -> CGSize {
-        CGSize(width: width, height: layout == .meters ? 262 : 106 + CGFloat(max(gauges, 1)) * row)
+        CGSize(width: width, height: layout == .rows ? 106 + CGFloat(max(gauges, 1)) * row : 262)
     }
 
     /// The gear, measured from the panel's bottom right corner. Everything else opens the dashboard.
@@ -48,19 +48,18 @@ struct GlanceView: View {
     }
 
     @ViewBuilder private var levels: some View {
-        let items = Array(gauges.enumerated())
         switch layout {
         case .meters:
             HStack(alignment: .top, spacing: 0) {
-                ForEach(items, id: \.element.id) { i, gauge in
-                    MeterColumn(gauge: gauge, isFilled: isOpen, delay: Double(i) * 0.06).frame(maxWidth: .infinity, alignment: .leading)
-                }
+                ForEach(gauges) { MeterColumn(gauge: $0, isFilled: isOpen).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+        case .rings:
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(gauges) { RingColumn(gauge: $0, isFilled: isOpen).frame(maxWidth: .infinity) }
             }
         case .rows:
             VStack(spacing: 0) {
-                ForEach(items, id: \.element.id) { i, gauge in
-                    MeterRow(gauge: gauge, isFilled: isOpen, delay: Double(i) * 0.06).frame(height: Self.row, alignment: .top)
-                }
+                ForEach(gauges) { MeterRow(gauge: $0, isFilled: isOpen).frame(height: Self.row, alignment: .top) }
             }
         }
     }
@@ -75,7 +74,8 @@ struct GlanceView: View {
                 }
             }
             HStack(spacing: 4) {
-                PaceMark().fill(.white).frame(width: 5, height: 7)
+                if layout == .rings { Capsule().fill(.white).frame(width: 2, height: 10) }
+                else { PaceMark().fill(.white).frame(width: 5, height: 7).rotationEffect(.degrees(layout == .rows ? 90 : 0)) }
                 Text("Steady use")
             }
             Spacer(minLength: 0)
@@ -121,6 +121,12 @@ extension Gauge {
         return resetsAt.map { "Resets \(When.hour($0))" } ?? " "
     }
 
+    /// How many of `count` steps are on. Any use at all lights the first.
+    func lit(of count: Int) -> Int {
+        guard let used, used > 0 else { return 0 }
+        return min(max(Int((used * Double(count)).rounded()), 1), count)
+    }
+
     @MainActor var colors: [(Color, Double)] {
         let total = parts.map(\.share).reduce(0, +)
         // Without history there's no model to name, so the level is plain white.
@@ -132,7 +138,6 @@ extension Gauge {
 struct MeterColumn: View {
     var gauge: Gauge
     var isFilled: Bool
-    var delay: Double
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -141,7 +146,7 @@ struct MeterColumn: View {
                 if gauge.used != nil { Text("used").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)) }
             }
             .frame(height: 20)
-            Meter(gauge: gauge, isFilled: isFilled, delay: delay, axis: .vertical)
+            Meter(gauge: gauge, isFilled: isFilled, axis: .vertical)
                 .frame(maxWidth: 150)
                 .frame(height: 20 * 3.5 + 19 * 1.5)
                 .padding(.trailing, 16)
@@ -157,12 +162,11 @@ struct MeterColumn: View {
 struct MeterRow: View {
     var gauge: Gauge
     var isFilled: Bool
-    var delay: Double
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             MeterLabel(gauge: gauge).frame(width: 132, alignment: .leading)
-            Meter(gauge: gauge, isFilled: isFilled, delay: delay, axis: .horizontal).frame(height: 26)
+            Meter(gauge: gauge, isFilled: isFilled, axis: .horizontal).frame(height: 26)
             Text(gauge.percent).font(.figure(16)).foregroundStyle(.white)
                 .frame(width: 58, height: 20, alignment: .trailing)
         }
@@ -175,9 +179,10 @@ struct MeterRow: View {
 /// Whose limit it is, over the day that matters.
 struct MeterLabel: View {
     var gauge: Gauge
+    var alignment = HorizontalAlignment.leading
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: alignment, spacing: 1) {
             (Text(gauge.name).fontWeight(.semibold).foregroundStyle(.white)
                 + Text(gauge.place.map { " in \($0)" } ?? "").foregroundStyle(.white.opacity(0.65)))
                 .font(.system(size: 11))
@@ -186,7 +191,7 @@ struct MeterLabel: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.8)
-        .padding(.trailing, 4)
+        .padding(.trailing, alignment == .leading ? 4 : 0)
     }
 }
 
@@ -195,21 +200,98 @@ struct MeterLabel: View {
 struct Meter: View {
     var gauge: Gauge
     var isFilled: Bool
-    var delay: Double
     var axis: Axis
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.pace, colors: gauge.colors, axis: axis)
-            // Steady, like a level climbing: every block takes the same time.
-            .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.12 + Double(lit) * 0.04).delay(0.1 + delay), value: isFilled)
-            .animation(reduceMotion ? nil : .linear(duration: 0.3), value: lit)
+            .modifier(Filling(isFilled: isFilled, lit: lit))
     }
 
-    /// Whole blocks only. Any use at all lights the first.
-    private var lit: Int {
-        guard let used = gauge.used, used > 0 else { return 0 }
-        return min(max(Int((used * Double(MeterBlocks.count)).rounded()), 1), MeterBlocks.count)
+    private var lit: Int { gauge.lit(of: MeterBlocks.count) }
+}
+
+/// Every level gets there together, one step after another, in about the time the panel takes to open.
+private struct Filling: ViewModifier {
+    var isFilled: Bool
+    var lit: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.24), value: isFilled)
+            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: lit)
+    }
+}
+
+struct RingColumn: View {
+    var gauge: Gauge
+    var isFilled: Bool
+
+    var body: some View {
+        let lit = gauge.lit(of: RingTicks.count)
+        VStack(spacing: 9) {
+            RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: gauge.pace, colors: gauge.colors)
+                .modifier(Filling(isFilled: isFilled, lit: lit))
+                .overlay {
+                    VStack(spacing: -1) {
+                        Text(gauge.percent).font(.figure(19)).foregroundStyle(.white)
+                        if gauge.used != nil { Text("used").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)) }
+                    }
+                }
+                .frame(width: 118, height: 118)
+            MeterLabel(gauge: gauge, alignment: .center)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(gauge.fullName)
+        .accessibilityValue("\(gauge.percent) used, \(gauge.status)")
+    }
+}
+
+/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top. Models follow one
+/// another around the ring.
+private struct RingTicks: View, Animatable {
+    static let count = 40
+
+    var level: Double
+    /// Where the level ends up, which decides where one model's lines stop and the next one's start.
+    var lit: Int
+    var pace: Double?
+    var colors: [(Color, Double)]
+    nonisolated var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 4
+            func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
+                let x = sin(turn * 2 * .pi), y = -cos(turn * 2 * .pi)
+                return Path {
+                    $0.move(to: CGPoint(x: middle.x + x * inner, y: middle.y + y * inner))
+                    $0.addLine(to: CGPoint(x: middle.x + x * outer, y: middle.y + y * outer))
+                }
+            }
+            for i in 0..<Self.count {
+                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / Double(max(lit, 1))) : .white.opacity(0.18)
+                context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 12, to: outer), with: .color(color),
+                               style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            }
+            if let pace {
+                // Between two lines, so it never hides one.
+                let turn = ((min(max(pace, 0), 1) * Double(Self.count)).rounded(.down) + 0.5) / Double(Self.count)
+                context.stroke(line(at: turn, from: outer - 16, to: outer + 2.5), with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+    }
+
+    private func color(_ place: Double) -> Color {
+        var sum = 0.0
+        for (color, share) in colors {
+            sum += share
+            if place <= sum { return color }
+        }
+        return colors.last?.0 ?? .white
     }
 }
 

@@ -19,7 +19,7 @@ enum Snapshot {
             for palette in Palette.allCases {
                 preferences.layout = layout
                 preferences.palette = palette
-                for (name, gauges) in glances where palette == .lagoon || name.hasSuffix("glance") {
+                for (name, gauges) in glances where palette == .rosePine || name.hasSuffix("glance") {
                     write(glance(gauges, layout: layout), to: folder, "\(name)-\(layout)-\(palette)", dark: true)
                 }
             }
@@ -34,7 +34,7 @@ enum Snapshot {
                     write(DashboardView(data: data, range: .constant(range)), to: folder, name, dark: dark)
                 }
             }
-            preferences.palette = .lagoon
+            preferences.palette = .rosePine
             let day = data?.days.lastIndex { $0.total().cost > 0 }
             write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)", dark: true)
             write(DashboardView(data: data, range: .constant(range), openDay: day), to: folder, "hours-\(range.rawValue)", dark: true)
@@ -143,7 +143,7 @@ private struct AppIcon: View {
                 HStack(spacing: 28) {
                     ForEach(Array([ModelFamily.opus, .sonnet, .fable].enumerated()), id: \.offset) { i, family in
                         RoundedRectangle(cornerRadius: 8)
-                            .fill(row >= [1, 4, 3][i] ? Palette.lagoon.onBlack(family) : .white.opacity(0.1))
+                            .fill(row >= [1, 4, 3][i] ? Palette.rosePine.onBlack(family) : .white.opacity(0.1))
                     }
                 }
             }

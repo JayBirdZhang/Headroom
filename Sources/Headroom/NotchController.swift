@@ -14,9 +14,9 @@ final class NotchController {
     private var isShown = false
 
     /// Long enough that a pointer crossing to a menu doesn't open it.
-    private static let dwell = Duration.milliseconds(90)
+    private static let dwell = Duration.milliseconds(70)
     private static let linger = Duration.milliseconds(160)
-    private static let closing = Duration.milliseconds(320)
+    private static let closing = Duration.milliseconds(180)
 
     init(model: UsageModel, openDashboard: @escaping () -> Void, openSettings: @escaping () -> Void, menu: @escaping () -> NSMenu) {
         self.model = model
@@ -160,7 +160,7 @@ struct GlanceShell: View {
             .background(.black)
             .clipShape(NotchShape(flare: Self.flare, radius: state.isOpen ? 30 : 10))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.32, bounce: state.isOpen ? 0.16 : 0), value: state.isOpen)
+            .animation(reduceMotion ? .easeOut(duration: 0.1) : .timingCurve(0.2, 0.9, 0.25, 1, duration: state.isOpen ? 0.2 : 0.15), value: state.isOpen)
             .ignoresSafeArea()
     }
 }

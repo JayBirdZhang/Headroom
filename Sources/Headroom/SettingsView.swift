@@ -19,7 +19,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.vertical, 4)
-                HStack(spacing: 8) {
+                LazyVGrid(columns: [GridItem(spacing: 8), GridItem(spacing: 8), GridItem()], spacing: 8) {
                     ForEach(Palette.allCases) { palette in
                         card(palette.name, isChosen: palette == preferences.palette) { preferences.palette = palette } picture: {
                             HStack(spacing: 2) {
@@ -111,7 +111,24 @@ struct SettingsView: View {
     }
 
     /// Three little levels, standing or lying down.
-    private func picture(_ layout: GlanceLayout) -> some View {
+    @ViewBuilder private func picture(_ layout: GlanceLayout) -> some View {
+        if layout == .rings {
+            ZStack {
+                ForEach(0..<20, id: \.self) { i in
+                    Capsule()
+                        .fill(i < 6 ? preferences.palette.color(.opus) : i < 9 ? preferences.palette.color(.sonnet) : Color.primary.opacity(0.15))
+                        .frame(width: 2.5, height: 8)
+                        .offset(y: -16)
+                        .rotationEffect(.degrees(Double(i) * 18))
+                }
+            }
+            .frame(height: 40)
+        } else {
+            levels(layout)
+        }
+    }
+
+    private func levels(_ layout: GlanceLayout) -> some View {
         let isUpright = layout == .meters
         let levels: [(ModelFamily, Int)] = [(.opus, 5), (.sonnet, 2), (.fable, 4)]
         let outer = isUpright ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))

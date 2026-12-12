@@ -224,12 +224,12 @@ private let prices = PriceTable(prices: [
         [.opus: 12.3, .sonnet: 4.7, .fable: 0.2, .neon: 8.1, .carbon: 2.9, .other: 0.8],
     ]
     let block = 2.0
-    let byFamily = ModelFamily.allCases.map { BarLevels(values, family: $0, block: block) }
+    let byFamily = ModelFamily.allCases.map { Steps(values, family: $0, block: block) }
 
     for i in values.indices {
         var cursor = 0.0
         for levels in byFamily {
-            let from = levels.ends[i * 2], to = levels.ends[i * 2 + 1]
+            let from = levels.values[i * 2], to = levels.values[i * 2 + 1]
             #expect(from == cursor)
             #expect(to >= from)
             cursor = to
@@ -244,12 +244,12 @@ private let prices = PriceTable(prices: [
     #expect(opus + .zero == opus)
     #expect(.zero + opus == opus)
     #expect(opus - .zero == opus)
-    #expect((.zero - opus).ends == opus.ends.map { -$0 })
+    #expect((.zero - opus).values == opus.values.map { -$0 })
     #expect((opus - opus).magnitudeSquared == 0)
 
-    let shorter = BarLevels(Array(values.prefix(2)), family: .opus, block: block)
-    #expect((opus + shorter).ends.count == opus.ends.count)
-    #expect((shorter - opus).ends.count == opus.ends.count)
+    let shorter = Steps(Array(values.prefix(2)), family: .opus, block: block)
+    #expect((opus + shorter).values.count == opus.values.count)
+    #expect((shorter - opus).values.count == opus.values.count)
 }
 
 private func cache(_ provider: ProviderID = .claude, used: Double, elapsed: Double, sessionUsed: Double = 0, at now: Date) -> LimitCache {
