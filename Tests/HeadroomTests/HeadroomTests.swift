@@ -291,6 +291,9 @@ private func makeGauge(
             .status(week: false, now: now)
     }
     #expect(status(0.4, resets: 60) == "Resets in 1 hr")
+    // The week says when it's back, even if it won't last.
+    let week = Limit(id: "w", name: "Claude", window: .week, used: 0.8, resetsAt: now + 3 * 86400, runsOutAt: now + 86400)
+    #expect(makeGauge(week: week).status(week: true, now: now) == "Resets in 3 days")
     #expect(status(0.8, resets: 180, out: 70) == "Runs out in 1 hr")
     #expect(status(1, resets: 25) == "Back in 25 min")
     #expect(status(0, resets: nil) == "Not started")

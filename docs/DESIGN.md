@@ -15,11 +15,12 @@ something to match. A better idea beats it: try the idea, look at it, then updat
   unlit tiles (`Tile`, `Surface.unlit`). Their corners come from GitHub's contribution graph: about a fifth
   of the short side, two points at most.
 - **Crisp corners for what's measured, round ones for what you press.**
-- **Color mostly names a model.** Coral marks a limit that runs out early; a soft green and red mark
+- **Color mostly names a model.** Coral marks a limit that runs out early; a green and red mark
   lines added and removed. The rest is white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
 - **Words only when they help.** The glance has a sentence when a limit is used up or will be too soon, and
-  grows to fit it. Otherwise the gauges speak for themselves.
+  grows to fit it. Otherwise the gauges speak for themselves. Resting on a gauge shows
+  the week and when it resets, because the pace mark already says whether it will last.
 - **Time left, not clock times.** "Resets in 1 hr 30 min". Forecasts are rounder, because they are guesses.
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current

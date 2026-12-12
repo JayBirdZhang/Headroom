@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A colour for each model, and a quiet green and red for lines added and removed.
+/// A colour for each model, and a green and red for lines added and removed.
 ///
 /// Catppuccin and Tokyo Night are published palettes (credits in the README) and Apple is the system's
 /// own colours. In those two some pairs look alike to colour-blind eyes, so the dashboard always
@@ -37,21 +37,21 @@ enum Palette: String, CaseIterable, Identifiable {
 
     var added: Color {
         switch self {
-        case .catppuccin: Color(hex: 0xA6D189)
-        case .tokyoNight: Color(hex: 0x9ECE6A)
-        case .lagoon, .orchid: Color(hex: 0x7CC4A0)
+        case .catppuccin: Color(hex: 0x9BDD6E)
+        case .tokyoNight: Color(hex: 0x95DB4F)
+        case .lagoon, .orchid: Color(hex: 0x4FD98F)
         case .apple: Color(hex: 0x30D158)
-        case .makers: Color(hex: 0xA3BE8C)
+        case .makers: Color(hex: 0x7FD45F)
         }
     }
 
     var removed: Color {
         switch self {
-        case .catppuccin: Color(hex: 0xE78284)
-        case .tokyoNight: Color(hex: 0xF7768E)
-        case .lagoon, .orchid: Color(hex: 0xE08299)
-        case .apple: Color(hex: 0xFF6961)
-        case .makers: Color(hex: 0xDB7F72)
+        case .catppuccin: Color(hex: 0xF76D70)
+        case .tokyoNight: Color(hex: 0xFF5F7C)
+        case .lagoon, .orchid: Color(hex: 0xFA6A8A)
+        case .apple: Color(hex: 0xFF5A50)
+        case .makers: Color(hex: 0xF5655A)
         }
     }
 

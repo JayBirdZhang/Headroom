@@ -134,7 +134,8 @@ extension Gauge {
         let limit = isWeek ? week : fiveHour
         guard limit.used != nil else { return "Reading" }
         if limit.isUsedUp { return limit.resetsAt.map { "Back in \(When.left(until: $0, now: now))" } ?? "Used up" }
-        if let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
+        // The week says only when it's back: the pace mark already shows whether it will last.
+        if !isWeek, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
         return limit.resetsAt.map { "Resets in \(When.left(until: $0, now: now))" } ?? "Not started"
     }
 
@@ -198,7 +199,7 @@ struct GaugeColumn: View {
             .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                Text(gauge.status(week: isWeek)).font(.system(size: 11)).foregroundStyle(limit.needsAttention ? Surface.warning : Surface.secondary)
+                Text(gauge.status(week: isWeek)).font(.system(size: 11)).foregroundStyle((isWeek ? limit.isUsedUp : limit.needsAttention) ? Surface.warning : Surface.secondary)
             }
             .padding(.top, 8)
         }
