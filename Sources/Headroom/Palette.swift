@@ -1,18 +1,34 @@
 import AppKit
 import SwiftUI
 
-/// A colour for each model. In every set any two colours stay apart for colour-blind eyes too
-/// (OKLab distance of at least 15 in normal vision, 8 in simulated red and green blindness),
-/// because any two models can end up side by side on a given day.
+/// A colour for each model.
+///
+/// The first four are published palettes, each with its own light version (credits in the README).
+/// They were made for code, so to colour-blind eyes some pairs look alike, and the dashboard always
+/// names the models too. Lagoon and Orchid keep every pair apart: an OKLab distance of at least 15 in
+/// normal vision and 8 in simulated red and green blindness.
 enum Palette: String, CaseIterable, Identifiable {
-    case lagoon, orchid
+    case rosePine, catppuccin, flexoki, tokyoNight, lagoon, orchid
 
     var id: String { rawValue }
-    var name: String { rawValue.capitalized }
+    var name: String {
+        switch self {
+        case .rosePine: "Rosé Pine"
+        case .catppuccin: "Catppuccin"
+        case .flexoki: "Flexoki"
+        case .tokyoNight: "Tokyo Night"
+        case .lagoon: "Lagoon"
+        case .orchid: "Orchid"
+        }
+    }
 
     /// In `ModelFamily` order: Opus, Sonnet, Fable, Neon, Carbon.
     private var dark: [UInt32] {
         switch self {
+        case .rosePine: [0x9CCFD8, 0xC4A7E7, 0xEB6F92, 0x3E8FB0, 0xF6C177]
+        case .catppuccin: [0xCBA6F7, 0x94E2D5, 0xEBA0AC, 0x89B4FA, 0xF9E2AF]
+        case .flexoki: [0x3AA99F, 0x8B7EC8, 0xCE5D97, 0x4385BE, 0xD0A215]
+        case .tokyoNight: [0x7AA2F7, 0x73DACA, 0xF7768E, 0xBB9AF7, 0xE0AF68]
         case .lagoon: [0x09C9B2, 0x8D65D4, 0xD63190, 0x4FA8FB, 0xC8AF3D]
         case .orchid: [0x8560E4, 0xD95198, 0x9AB3F7, 0x3694C2, 0x58D5C4]
         }
@@ -20,6 +36,10 @@ enum Palette: String, CaseIterable, Identifiable {
 
     private var light: [UInt32] {
         switch self {
+        case .rosePine: [0x56949F, 0x907AA9, 0xB4637A, 0x286983, 0xEA9D34]
+        case .catppuccin: [0x8839EF, 0x179299, 0xE64553, 0x1E66F5, 0xDF8E1D]
+        case .flexoki: [0x24837B, 0x5E409D, 0xA02F6F, 0x205EA6, 0xAD8301]
+        case .tokyoNight: [0x2E7DE9, 0x118C74, 0xF52A65, 0x9854F1, 0x8C6C3E]
         case .lagoon: [0x129489, 0x6230C6, 0xAA0D54, 0x0B7CDA, 0x9F7723]
         case .orchid: [0x8551D9, 0xD06F98, 0x2141A8, 0x259BCA, 0x007E65]
         }

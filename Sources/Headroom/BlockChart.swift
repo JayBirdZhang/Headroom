@@ -41,12 +41,12 @@ struct BlockChart: View {
                             .offset(x: slot * (CGFloat(marked) + 0.5) - (max(slot, 8) + 2) / 2)
                     }
                     ForEach(ModelFamily.allCases) { family in
-                        Blocks(levels: BarLevels(values, family: family, block: size), progress: isSnapshot || reduceMotion ? 1 : progress, blocks: blocks)
+                        Blocks(levels: Steps(values, family: family, block: size), progress: isSnapshot || reduceMotion ? 1 : progress, blocks: blocks)
                             .fill(Preferences.shared.palette.color(family))
                             .frame(height: plot)
                             .offset(y: Self.top)
-                            .animation(reduceMotion ? nil : .linear(duration: 0.28), value: values)
-                            .animation(.linear(duration: 0.7), value: progress)
+                            .animation(reduceMotion ? nil : .linear(duration: 0.18), value: values)
+                            .animation(.linear(duration: 0.32), value: progress)
                     }
                     if let mark = marked ?? totals.firstIndex(of: peak), totals.indices.contains(mark), totals[mark] > 0 {
                         let height = CGFloat(max((totals[mark] / size).rounded(), 1) / blocks) * plot
@@ -57,7 +57,7 @@ struct BlockChart: View {
                             .position(x: min(max(slot * (CGFloat(mark) + 0.5), inset), geo.size.width - inset), y: max(plot - height, 0) + Self.top - 10)
                             .opacity(isSnapshot || reduceMotion ? 1 : progress)
                             .animation(nil, value: marked)
-                            .animation(.linear(duration: 0.2).delay(0.6), value: progress)
+                            .animation(.linear(duration: 0.1).delay(0.28), value: progress)
                     }
                 }
                 .contentShape(.rect)
@@ -103,16 +103,11 @@ struct BlockChart: View {
     }
 }
 
-/// Where one model's blocks start and end in every bar, as numbers SwiftUI can animate.
-struct BarLevels: VectorArithmetic {
-    var ends: [Double] = []
-
-    init() {}
-
-    /// Bars round to whole blocks as a whole, so the parts always add up to the bar. A bar that isn't
-    /// empty has at least one.
-    init(_ values: [[ModelFamily: Double]], family: ModelFamily, block: Double) {
-        ends = values.flatMap { bar -> [Double] in
+extension Steps {
+    /// Where one model's blocks start and end in every bar. Bars round to whole blocks as a whole, so
+    /// the parts always add up to the bar. A bar that isn't empty has at least one.
+    init(_ bars: [[ModelFamily: Double]], family: ModelFamily, block: Double) {
+        self.init(bars.flatMap { bar -> [Double] in
             let total = bar.values.reduce(0, +)
             guard total > 0 else { return [0, 0] }
             let count = max((total / block).rounded(), 1)
@@ -121,43 +116,31 @@ struct BarLevels: VectorArithmetic {
                 return (sum / total * count).rounded()
             }
             return [blocks(upTo: family.rawValue), blocks(upTo: family.rawValue + 1)]
-        }
-    }
-
-    static let zero = BarLevels()
-    var magnitudeSquared: Double { ends.reduce(0) { $0 + $1 * $1 } }
-    mutating func scale(by rhs: Double) { for i in ends.indices { ends[i] *= rhs } }
-    static func + (a: Self, b: Self) -> Self { combine(a, b, +) }
-    static func - (a: Self, b: Self) -> Self { combine(a, b, -) }
-
-    private static func combine(_ a: Self, _ b: Self, _ f: (Double, Double) -> Double) -> Self {
-        var result = BarLevels()
-        result.ends = (0..<max(a.ends.count, b.ends.count)).map { f($0 < a.ends.count ? a.ends[$0] : 0, $0 < b.ends.count ? b.ends[$0] : 0) }
-        return result
+        })
     }
 }
 
 private struct Blocks: Shape {
-    var levels: BarLevels
+    var levels: Steps
     /// 0...1 over the whole entrance.
     var progress: Double
     var blocks: Double
 
-    var animatableData: AnimatablePair<BarLevels, AnimatablePair<Double, Double>> {
+    var animatableData: AnimatablePair<Steps, AnimatablePair<Double, Double>> {
         get { .init(levels, .init(progress, blocks)) }
         set { levels = newValue.first; progress = newValue.second.first; blocks = newValue.second.second }
     }
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let bars = levels.ends.count / 2
+        let bars = levels.values.count / 2
         guard bars > 0 else { return path }
         let slot = rect.width / CGFloat(bars), gap: CGFloat = bars > 60 ? 2 : bars > 10 ? 4 : 12
         let step = rect.height / CGFloat(max(blocks, 1))
         for bar in 0..<bars {
             // Each bar starts a little after the one before it and climbs at the same speed.
             let reach = (progress * 1.6 - 0.6 * Double(bar) / Double(bars)) * blocks
-            let from = Int(levels.ends[bar * 2].rounded()), to = Int(min(levels.ends[bar * 2 + 1], reach).rounded())
+            let from = Int(levels.values[bar * 2].rounded()), to = Int(min(levels.values[bar * 2 + 1], reach).rounded())
             guard to > from else { continue }
             for block in from..<to {
                 path.addRect(CGRect(

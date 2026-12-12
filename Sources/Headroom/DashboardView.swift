@@ -19,7 +19,7 @@ struct DashboardView: View {
     /// Fixed, so the window is the same size while history is still being read.
     private static let top: CGFloat = 252
     private static let bottom: CGFloat = 196
-    private var motion: Animation? { reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.28) }
+    private var motion: Animation? { reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2) }
 
     /// For snapshots, which have no pointer.
     init(
@@ -46,7 +46,7 @@ struct DashboardView: View {
                 }
                 .frame(height: Self.top, alignment: .top)
                 HStack(alignment: .top, spacing: 40) {
-                    HeatGrid(heat: data.heat(only), days: data.days, color: only.map(Preferences.shared.palette.color), pointed: $pointedCell)
+                    HeatGrid(days: data.days, only: only, pointed: $pointedCell)
                     stats(day?.total(only) ?? data.total(only)).frame(width: Self.side, alignment: .leading)
                 }
                 .frame(height: Self.bottom, alignment: .top)
@@ -78,12 +78,9 @@ struct DashboardView: View {
         let cost = (day?.total(only) ?? data?.total(only))?.cost ?? 0
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(money(cost))
-                    .font(.figure(42))
-                    .contentTransition(reduceMotion ? .identity : .numericText(value: cost))
+                RollingText(money(cost)).font(.figure(42))
                 Text(caption(data, day: day))
                     .foregroundStyle(Surface.secondary)
-                    .contentTransition(.opacity)
             }
             Spacer()
             RangePicker(range: $range)
@@ -163,9 +160,9 @@ struct DashboardView: View {
         let minutes = Int(total.agentSeconds / 60)
         let lines = total.linesAdded + total.linesRemoved
         return VStack(alignment: .leading, spacing: 14) {
-            Stat(value: minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m", number: Double(minutes), label: "agent time")
-            Stat(value: total.toolCalls.formatted(), number: Double(total.toolCalls), label: "tool calls")
-            Stat(value: lines.formatted(), number: Double(lines), label: "lines changed",
+            Stat(value: minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m", label: "agent time")
+            Stat(value: total.toolCalls.formatted(), label: "tool calls")
+            Stat(value: lines.formatted(), label: "lines changed",
                  detail: lines > 0 ? "+\(total.linesAdded.formatted())  −\(total.linesRemoved.formatted())" : nil)
         }
     }
@@ -191,14 +188,12 @@ func hourLabel(_ hour: Int) -> String {
 
 struct Stat: View {
     var value: String
-    var number: Double
     var label: String
     var detail: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.figure(20)).contentTransition(reduceMotion ? .identity : .numericText(value: number))
+            RollingText(value).font(.figure(20))
             HStack(spacing: 8) {
                 Text(label)
                 if let detail { Text(detail).monospacedDigit().font(.system(size: 11)) }
@@ -231,7 +226,7 @@ struct RangePicker: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(DashboardRange.allCases) { option in
-                Button { withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.28)) { range = option } } label: {
+                Button { withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2)) { range = option } } label: {
                     Text(option.label)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(option == range ? Surface.primary : Surface.secondary)
@@ -286,7 +281,7 @@ struct ModelList: View {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
                 Text(family.name)
                 Spacer()
-                Text(money(cost)).monospacedDigit().foregroundStyle(Surface.secondary).contentTransition(.numericText(value: cost))
+                RollingText(money(cost)).monospacedDigit().foregroundStyle(Surface.secondary)
             }
             GeometryReader { geo in
                 RoundedRectangle(cornerRadius: 1.5).fill(Surface.unlit)
