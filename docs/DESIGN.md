@@ -10,8 +10,8 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 
 ## What it leans on today
 - **The notch's black, throughout.** The glance, the dashboard and Settings share it, so they read as one
-  object. How far it goes is a choice: all black (Solid), black that breaks up into dots (Dither), smoked
-  Liquid Glass (Glass), or black at the notch that clears into glass (Glass fade).
+  object. How far it goes is a choice: all black (Solid), or black at the notch that clears into Liquid
+  Glass (Glass fade).
 - **Tiles for amounts.** Rings, meters, chart bars, model shares and the hour grid are built from lit and
   unlit tiles (`Tile`, `Surface.unlit`). Their corners come from GitHub's contribution graph: about a fifth
   of the short side, two points at most.
@@ -19,8 +19,11 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Color mostly names a model.** Coral marks a limit that runs out early; a soft green and red mark
   lines added and removed. The rest is white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
-- **Text comes before the background.** Dots keep clear of text and graphics (`clearOfDots`), glass is
-  dimmed more than Apple's own 35%, and grey text gets stronger on both.
+- **Text comes before the background.** Glass is dimmed more than Apple's own 35%, and grey text gets
+  stronger on it.
+- **Words only when they help.** The glance has a sentence when a limit is used up or will be too soon, and
+  grows to fit it. Otherwise the gauges speak for themselves.
+- **Time left, not clock times.** "Resets in 1 hr 30 min". Forecasts are rounder, because they are guesses.
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current
   levels.
@@ -32,12 +35,14 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 These came from them directly, about the thing named:
 - Opening and loading animations short and modest; rolling digits with less dissolve.
 - Five hours first, the week when pointing at a gauge. No second ring or bar for it.
-- Claude in Antigravity inside Antigravity's graphic: one lit tile at its level. The text mentions it only
-  when it's the more pressing limit.
+- Claude in Antigravity inside Antigravity's graphic: one lit tile at its level. The glance's text never
+  mentions it.
+- The glance's sentence only for what's pressing, and no text when nothing is.
+- What's left until a reset, not the time of it.
+- A button in the glance to quit.
+- A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
-- Palettes near a muted Catppuccin.
-- Dithering through the whole background or not at all, never as an outline or a glow, and never at the cost
-  of legibility.
+- Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
 - Segmented bars, with segments a little thicker than the first version.
 - The hour grid after GitHub's contribution graph, and the same corners elsewhere.
-- Liquid Glass for the whole app, plus one that fades out of the notch.
+- Solid and Glass fade as the only backgrounds. Dither and full Glass were tried and dropped.
