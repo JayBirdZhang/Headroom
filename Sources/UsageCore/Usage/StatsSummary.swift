@@ -35,8 +35,8 @@ public enum StatsBucket: String, Sendable {
     }
 }
 
-/// Everything the Stats window shows for one range: token totals from `daily_usage`, activity
-/// from `daily_stat`, streaks from the full day list (SPEC §13). With a model picked, everything
+/// Activity and usage summary for one range: token totals from `daily_usage`, activity
+/// from `daily_stat`, streaks from the full day list. With a model picked, everything
 /// but the model list counts that model alone.
 public struct StatsSummary: Sendable {
     /// One bar of the chart: a day, a week (Monday to Sunday) or a calendar month.
@@ -75,7 +75,6 @@ public struct StatsSummary: Sendable {
 
         static func id(_ provider: ProviderID, _ name: String) -> String { "\(provider.rawValue):\(name)" }
 
-        /// Developer snapshots also accept the unqualified model name.
         public func matches(_ selection: String?) -> Bool { selection == id || selection == name }
 
         public var name: String
@@ -87,45 +86,10 @@ public struct StatsSummary: Sendable {
         public var speed: Double?
         public var speedSamples: Int64
         public var peakContext: Int64
-        /// Every counter summed for this model over the range (hourly ones aside), for the pages
-        /// that compare models.
+        /// Every counter summed for this model over the range (hourly ones aside).
         public var values: [String: Int64] = [:]
 
         public func value(_ key: String) -> Int64 { values[key] ?? 0 }
-    }
-
-    /// Something counted by name and split by subscription: a program, a language.
-    public struct Split: Sendable, Identifiable {
-        public var id: String { name }
-        public var name: String
-        public var byProvider: [ProviderID: Int64]
-        public var total: Int64 { byProvider.values.reduce(0, +) }
-    }
-
-    /// The shell commands the agents ran (SPEC §13).
-    public struct Commands: Sendable {
-        public var count: Int64 = 0
-        public var byProvider: [ProviderID: Int64] = [:]
-        public var chars: Int64 = 0
-        public var pipedHeadTail: Int64 = 0
-        public var inlinePython: Int64 = 0
-        public var inlineJS: Int64 = 0
-        public var finished: Int64 = 0
-        public var failed: Int64 = 0
-        /// Programs by how many commands ran them, most first.
-        public var programs: [Split] = []
-        /// Git subcommands by how many commands ran them, most first.
-        public var git: [Count] = []
-    }
-
-    /// One language's lines written, from the edited files' kinds.
-    public struct Language: Sendable, Identifiable {
-        public var id: String { name }
-        public var name: String
-        public var added: [ProviderID: Int64]
-        public var removed: Int64
-        public var edits: Int64
-        public var totalAdded: Int64 { added.values.reduce(0, +) }
     }
 
     /// One weekday-and-hour cell of the heat map, summed over every such hour in the range.
@@ -141,8 +105,7 @@ public struct StatsSummary: Sendable {
     public var lastDay: String
 
     public var tokens: Int64
-    /// Every model's tokens in the range, filtered or not: the card sizes its type to this, so
-    /// picking a model doesn't resize it.
+    /// Every model's tokens in the range, filtered or not.
     public var allTokens: Int64
     /// The same tokens by kind: fresh input, output, cache writes and cache reads.
     public var tokenCounts: TokenCounts
@@ -167,12 +130,6 @@ public struct StatsSummary: Sendable {
     public var cacheShare: Double?
     /// Every model used in the range, unfiltered, most tokens first.
     public var models: [Model]
-    public var commands: Commands
-    /// Languages by lines added, most first.
-    public var languages: [Language]
-    public var projects: Int
-    /// Projects by tokens, for the window only: the copied image shows just the count.
-    public var topProjects: [Count]
 
     /// By weekday (0 = Monday) and local hour.
     public var heat: [[Hour]]
@@ -183,8 +140,7 @@ public struct StatsSummary: Sendable {
     public var longestStreak: Int
     public var busiestDay: (day: String, tokens: Int64)?
 
-    /// For Providers whose activity was counted from only part of their tokens' logs (the rest
-    /// were deleted or compressed before Tinybar counted activity): the share that was read.
+    /// For Providers whose activity was counted from only part of their tokens' logs: the share read.
     public var activityCoverage: [ProviderID: Double]
 
     public var isEmpty: Bool { tokens == 0 && responses == 0 }
@@ -206,7 +162,6 @@ public struct StatsSummary: Sendable {
         } else {
             first = min(allDays.first ?? today, today)
         }
-        // Token totals include every Provider with history. Activity has its own coverage.
         let allUsage = usage.filter { $0.day >= first && $0.day <= today }
         let allStats = stats.filter { $0.day >= first && $0.day <= today }
         let usage = model.map { m in allUsage.filter { $0.model == m || Model.id($0.provider, $0.model) == m } } ?? allUsage
@@ -245,8 +200,6 @@ public struct StatsSummary: Sendable {
         var unpriced = false
         var dayTotals: [String: Int64] = [:]
         var input: Int64 = 0, cacheRead: Int64 = 0
-        var projects: [String: Int64] = [:]
-        let aliases = UsageSummary.projectAliases(usage.map(\.project))
         for r in usage {
             let t = r.tokens.total
             tokens += t
@@ -255,16 +208,15 @@ public struct StatsSummary: Sendable {
             dayTotals[r.day, default: 0] += t
             let c = prices.cost(r)
             if let c { cost += c; priced = true }
-            let missingCost = c == nil || r.hasUnpriced
+            let missingCost = c == nil
             unpriced = unpriced || missingCost
             if let i = barIndex[r.day] {
                 bars[i].tokens[r.provider, default: 0] += t
                 if let c { bars[i].cost = (bars[i].cost ?? 0) + c }
                 bars[i].hasUnpriced = bars[i].hasUnpriced || missingCost
             }
-            input += r.tokens.input + r.tokens.cacheWrite + r.tokens.cacheRead
+            input += r.tokens.context
             cacheRead += r.tokens.cacheRead
-            if !r.project.isEmpty { projects[aliases[r.project] ?? r.project, default: 0] += t }
         }
 
         var sums: [String: Int64] = [:]
@@ -305,54 +257,14 @@ public struct StatsSummary: Sendable {
             }
         }
 
-        var commands = Commands()
-        var programs: [String: [ProviderID: Int64]] = [:]
-        var git: [String: Int64] = [:]
-        var languages: [String: Language] = [:]
-        for s in stats where s.key.hasPrefix("cmd.") || s.key.hasPrefix("ext.") {
-            switch s.key {
-            case StatKey.commands:
-                commands.count += s.value
-                commands.byProvider[s.provider, default: 0] += s.value
-            case StatKey.commandChars: commands.chars += s.value
-            case StatKey.pipedHeadTail: commands.pipedHeadTail += s.value
-            case StatKey.inlinePython: commands.inlinePython += s.value
-            case StatKey.inlineJS: commands.inlineJS += s.value
-            case StatKey.commandsFinished: commands.finished += s.value
-            case StatKey.commandsFailed: commands.failed += s.value
-            case let k where k.hasPrefix(StatKey.programPrefix):
-                programs[String(k.dropFirst(StatKey.programPrefix.count)), default: [:]][s.provider, default: 0] += s.value
-            case let k where k.hasPrefix(StatKey.gitPrefix):
-                git[String(k.dropFirst(StatKey.gitPrefix.count)), default: 0] += s.value
-            default:
-                for (prefix, part) in [(StatKey.extAddedPrefix, 0), (StatKey.extRemovedPrefix, 1), (StatKey.extEditsPrefix, 2)]
-                where s.key.hasPrefix(prefix) {
-                    let name = FileKind.language(String(s.key.dropFirst(prefix.count)))
-                    var l = languages[name] ?? Language(name: name, added: [:], removed: 0, edits: 0)
-                    switch part {
-                    case 0: l.added[s.provider, default: 0] += s.value
-                    case 1: l.removed += s.value
-                    default: l.edits += s.value
-                    }
-                    languages[name] = l
-                }
-            }
-        }
-        commands.programs = programs.map { Split(name: $0.key, byProvider: $0.value) }
-            .sorted { $0.total != $1.total ? $0.total > $1.total : $0.name < $1.name }
-        commands.git = git.map { Count(name: $0.key, value: $0.value) }.sorted { $0.value > $1.value }
-
         let toolLines = tools.map { category, byProvider in
             Tool(category: category, calls: byProvider.values.reduce(0, +), byProvider: byProvider,
                  names: (toolNames[category] ?? [:]).map { Count(name: $0.key, value: $0.value) }.sorted { $0.value > $1.value })
         }.sorted { $0.calls > $1.calls }
 
-        // Days with activity, as a set over all history, for streaks.
         let (current, longest) = streaks(Set((streakDays ?? allDays).filter { $0 <= today }), today: today, calendar: calendar)
         let busiest = dayTotals.max { $0.value < $1.value }
 
-        // Token totals outlive the logs; activity is counted from the logs on disk. Where they
-        // differ, say how much was read rather than imply the agents were idle.
         var coverage: [ProviderID: Double] = [:]
         for (provider, t) in byProvider where t > 0 && provider.hasActivity {
             let share = Double(counted[provider] ?? 0) / Double(t)
@@ -361,7 +273,8 @@ public struct StatsSummary: Sendable {
 
         return StatsSummary(
             range: range, model: model, firstDay: first, lastDay: today,
-            tokens: tokens, allTokens: allUsage.reduce(0) { $0 + $1.tokens.total }, tokenCounts: counts, tokensByProvider: byProvider, cost: priced ? cost : nil, hasUnpriced: unpriced, bucket: bucket, bars: bars,
+            tokens: tokens, allTokens: allUsage.reduce(0) { $0 + $1.tokens.total }, tokenCounts: counts,
+            tokensByProvider: byProvider, cost: priced ? cost : nil, hasUnpriced: unpriced, bucket: bucket, bars: bars,
             prompts: sums[StatKey.prompts] ?? 0,
             responses: sums[StatKey.responses] ?? 0,
             toolCalls: toolLines.reduce(0) { $0 + $1.calls }, tools: toolLines,
@@ -371,11 +284,6 @@ public struct StatsSummary: Sendable {
             peakContext: peak,
             cacheShare: input > 0 ? Double(cacheRead) / Double(input) : nil,
             models: models(allUsage, allStats, prices),
-            commands: commands,
-            languages: languages.values.filter { $0.totalAdded + $0.removed > 0 || $0.edits > 0 }
-                .sorted { $0.totalAdded != $1.totalAdded ? $0.totalAdded > $1.totalAdded : $0.name < $1.name },
-            projects: projects.count,
-            topProjects: projects.map { Count(name: ProjectResolver.displayName($0.key), value: $0.value) }.sorted { $0.value > $1.value },
             heat: heat, weekdays: weekdays, activeDays: dayTotals.count, currentStreak: current, longestStreak: longest,
             busiestDay: busiest.map { (day: $0.key, tokens: $0.value) },
             activityCoverage: coverage)
@@ -386,10 +294,10 @@ public struct StatsSummary: Sendable {
         for r in usage {
             let id = Model.id(r.provider, r.model)
             var m = models[id] ?? Model(name: r.model, provider: r.provider, tokens: 0, cost: 0, responses: 0,
-                                              speed: nil, speedSamples: 0, peakContext: 0)
+                                        speed: nil, speedSamples: 0, peakContext: 0)
             m.tokens += r.tokens.total
             let c = prices.cost(r)
-            m.cost = r.hasUnpriced ? nil : c.flatMap { c in m.cost.map { $0 + c } }
+            m.cost = c.flatMap { c in m.cost.map { $0 + c } }
             models[id] = m
         }
         var speed: [String: (tokens: Int64, ms: Int64)] = [:]

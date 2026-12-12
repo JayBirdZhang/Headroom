@@ -1,23 +1,179 @@
 import Foundation
 import Observation
+import UsageCore
 
 /// What the views show. Filled from the last saved readings at once, then refreshed when opened.
+/// Nothing here runs on a timer.
 @MainActor @Observable
 final class UsageModel {
-    var gauges: [Gauge] = []
-    var dashboard: DashboardData?
-    var range = DashboardRange.month
-    @ObservationIgnored let isDemo: Bool
+    private(set) var gauges: [Gauge] = []
+    private(set) var dashboard: DashboardData?
+    /// 0...1 while the first import reads all the history there is.
+    private(set) var importProgress: Double?
+    var range = DashboardRange.month { didSet { if range != oldValue { Task { await loadDashboard() } } } }
+
+    @ObservationIgnored private let isDemo: Bool
+    @ObservationIgnored private var limits = LimitCache.load()
+    @ObservationIgnored private var fetching: Set<ProviderID> = []
+    @ObservationIgnored private var notBefore: [ProviderID: Date] = [:]
+    @ObservationIgnored private var importing: Task<Void, Never>?
 
     init(isDemo: Bool) {
         self.isDemo = isDemo
         if isDemo {
             gauges = Snapshot.sampleGauges(Date())
             dashboard = Snapshot.sampleDashboard(Date())
+        } else {
+            gauges = limits.gauges()
         }
     }
 
-    func refresh() {
-        if isDemo { return }
+    // MARK: Limits
+
+    /// Asks only for readings that are old enough. Antigravity's takes about four seconds and starts
+    /// Google's CLI, so it waits longest.
+    func refreshLimits() {
+        guard !isDemo else { return }
+        gauges = limits.gauges()
+        let providers: [(any UsageProvider, TimeInterval)] = [
+            (ClaudeProvider(), 60),
+            (GeminiAppProvider(known: limits.geminiAccount) { account in
+                Task { @MainActor in self.limits.geminiAccount = account }
+            }, 120),
+            (AntigravityProvider(), 300),
+        ]
+        let now = Date()
+        for (provider, maxAge) in providers where !fetching.contains(provider.id) {
+            let id = provider.id
+            if let last = limits.snapshots[id]?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
+            if let wait = notBefore[id], now < wait { continue }
+            fetching.insert(id)
+            Task {
+                let result = await Task.detached(priority: .userInitiated) { () -> Result<ProviderSnapshot, any Error> in
+                    do { return .success(try await provider.fetch()) } catch { return .failure(error) }
+                }.value
+                fetching.remove(id)
+                switch result {
+                case let .success(snapshot):
+                    limits.snapshots[id] = snapshot
+                    limits.problems[id] = nil
+                    notBefore[id] = nil
+                case let .failure(error):
+                    let (words, wait) = Self.explain(error)
+                    limits.problems[id] = words
+                    notBefore[id] = Date().addingTimeInterval(wait)
+                }
+                limits.save()
+                gauges = limits.gauges()
+            }
+        }
+    }
+
+    /// A few words for the glance, and how long to wait before trying again.
+    private static func explain(_ error: any Error) -> (String, TimeInterval) {
+        switch error as? ProviderError {
+        case .loginExpired, .notConfigured: ("Sign in", 60)
+        case let .rateLimited(after): ("Try later", max(after ?? 0, 300))
+        case .network: ("Offline", 15)
+        case .unexpected, nil: ("No reading", 120)
+        }
+    }
+
+    // MARK: History
+
+    /// Claude Code deletes old logs, so history is also collected now and then without the dashboard.
+    func collectHistoryIfStale() {
+        guard !isDemo, importing == nil else { return }
+        let last = UserDefaults.standard.object(forKey: "historyReadAt") as? Date
+        guard last.map({ Date().timeIntervalSince($0) > 12 * 3600 }) ?? true else { return }
+        readHistory()
+    }
+
+    func openDashboard() {
+        guard !isDemo else { return }
+        Task {
+            await loadDashboard()
+            if importing == nil { readHistory() }
+        }
+    }
+
+    /// Reading runs in a child process, so its memory goes back to the system when it ends.
+    private func readHistory() {
+        importing = Task {
+            let succeeded = await HistoryImport.run { done in self.importProgress = done }
+            if succeeded { UserDefaults.standard.set(Date(), forKey: "historyReadAt") }
+            importProgress = nil
+            importing = nil
+            if succeeded, isDashboardOpen { await loadDashboard() }
+        }
+    }
+
+    @ObservationIgnored var isDashboardOpen = false {
+        didSet { if !isDashboardOpen, !isDemo { dashboard = nil } }
+    }
+
+    private func loadDashboard() async {
+        guard !isDemo else { return }
+        let range = range
+        let data = await Task.detached(priority: .userInitiated) { await DashboardLoader.load(range) }.value
+        if range == self.range, isDashboardOpen { dashboard = data }
+    }
+}
+
+/// The last readings, kept on disk so the glance has numbers the moment it opens.
+/// Percentages and reset times only: no logins.
+struct LimitCache: Codable {
+    var snapshots: [ProviderID: ProviderSnapshot] = [:]
+    var problems: [ProviderID: String] = [:]
+    var geminiAccount: GeminiAppProvider.Account?
+
+    private static let url = Paths.appSupport.appendingPathComponent("limits.json")
+
+    static func load() -> LimitCache {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(LimitCache.self, from: $0) } ?? LimitCache()
+    }
+
+    func save() {
+        try? FileManager.default.createDirectory(at: Paths.appSupport, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(self).write(to: Self.url, options: .atomic)
+    }
+
+    func gauges(now: Date = Date()) -> [Gauge] {
+        [
+            gauge(.claude, "weekly", "session", name: "Claude", hue: .claude, now: now),
+            gauge(.gemini, "weekly", "session", name: "Gemini", hue: .gemini, now: now),
+            gauge(.antigravity, "weekly", "session", name: "Gemini", group: "Antigravity", hue: .gemini, now: now),
+            gauge(.antigravity, "third-party-weekly", "third-party-session", name: "Claude", group: "Antigravity", hue: .claude, now: now),
+        ]
+    }
+
+    private func gauge(
+        _ provider: ProviderID, _ weekly: String, _ session: String,
+        name: String, group: String? = nil, hue: Gauge.Hue, now: Date
+    ) -> Gauge {
+        var gauge = Gauge(id: "\(provider.rawValue)-\(weekly)", name: name, group: group, hue: hue, problem: problems[provider])
+        guard let snapshot = snapshots[provider],
+              let window = snapshot.windows.first(where: { $0.id == weekly }),
+              // After a reset the old number is simply wrong, so show none until the next reading.
+              window.resetsAt.map({ $0 > now }) ?? true
+        else { return gauge }
+        // A failed refresh shouldn't hide a recent number.
+        if now.timeIntervalSince(snapshot.fetchedAt) < 1800 { gauge.problem = nil }
+        gauge.used = window.usedPercent / 100
+        gauge.resetsAt = window.resetsAt
+        if let resets = window.resetsAt, let length = window.durationSeconds.map(TimeInterval.init), length > 0 {
+            let pace = 1 - resets.timeIntervalSince(snapshot.fetchedAt) / length
+            if (0...1).contains(pace) { gauge.pace = pace }
+            if let out = window.runOutTime(asOf: snapshot.fetchedAt), window.runsOutBeforeReset(out),
+               window.usedPercent - pace * 100 > LimitWindow.onPaceMargin {
+                gauge.runsOutAt = out
+            }
+        }
+        // The week may be fine while the five-hour limit has stopped you for now.
+        if let short = snapshot.windows.first(where: { $0.id == session }), short.remainingPercent <= 0,
+           let back = short.resetsAt, back > now {
+            gauge.blockedUntil = back
+        }
+        return gauge
     }
 }

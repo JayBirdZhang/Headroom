@@ -41,16 +41,13 @@ private struct Conversation {
     /// Kept open, so writes stay in the WAL as while agy runs.
     let db: SQLiteDB
 
-    init(root: URL, id: String, workspace: URL) throws {
+    init(root: URL, id: String) throws {
         url = root.appendingPathComponent("\(id).db")
         db = try SQLiteDB(path: url.path)
         try db.exec("""
         CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, metadata blob, step_payload blob, PRIMARY KEY (idx));
         CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
-        CREATE TABLE trajectory_metadata_blob (id text DEFAULT "main", data blob, PRIMARY KEY (id));
         """)
-        let uri = workspace.absoluteString
-        try insert("trajectory_metadata_blob (id, data)", "'main'", PB.bytes(1, PB.string(1, uri) + PB.string(2, uri)))
     }
 
     /// The generation's request comes first and can be large; its usage and model follow.
@@ -80,29 +77,26 @@ private struct Conversation {
     }
 }
 
-private struct GeminiFixture {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gemini-\(UUID())")
+private struct AntigravityFixture {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("antigravity-\(UUID())")
     let store: UsageStore
-    let checkout: URL
     var root: URL { dir.appendingPathComponent("conversations") }
 
     init() throws {
-        checkout = dir.appendingPathComponent("my proj")
-        try FileManager.default.createDirectory(at: checkout.appendingPathComponent(".git"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("conversations"), withIntermediateDirectories: true)
         store = try UsageStore(path: dir.appendingPathComponent("usage.sqlite"))
     }
 
-    func conversation(_ id: String) throws -> Conversation { try Conversation(root: root, id: id, workspace: checkout) }
-    func ingest(only: Set<String>? = nil) async throws -> UsageStore.IngestResult { try await store.ingestGemini(roots: [root], only: only) }
-    func rows() async throws -> [DailyUsage] { try await store.daily(since: "0000", provider: .gemini) }
+    func conversation(_ id: String) throws -> Conversation { try Conversation(root: root, id: id) }
+    func ingest(only: Set<String>? = nil) async throws -> UsageStore.IngestResult { try await store.ingestAntigravity(roots: [root], only: only) }
+    func rows() async throws -> [DailyUsage] { try await store.daily(since: "0000", provider: .antigravity) }
     func remove() { try? FileManager.default.removeItem(at: dir) }
 }
 
 private let completed: Int64 = 1_796_298_626
 
-@Test func geminiCountsAFinishedGenerationOnTheDayItCompleted() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityCountsAFinishedGenerationOnTheDayItCompleted() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
     let usage = Usage(input: 8187, output: 607, cached: 13231, response: "r1")
@@ -115,13 +109,12 @@ private let completed: Int64 = 1_796_298_626
     let row = try #require(rows.first)
     #expect(rows.count == 1)
     #expect(row.model == "gemini-4-neon")
-    #expect(row.project == f.checkout.path)
     #expect(row.day == DayKey.string(for: Date(timeIntervalSince1970: Double(completed))))
     #expect(row.tokens == TokenCounts(input: 8187, output: 607, cacheRead: 13231))
 }
 
-@Test func geminiWaitsForAStreamingGenerationAndCountsItOnce() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityWaitsForAStreamingGenerationAndCountsItOnce() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
     let first = Usage(input: 1000, output: 100, response: "r1")
@@ -142,27 +135,25 @@ private let completed: Int64 = 1_796_298_626
     #expect(try await f.rows().map(\.tokens.total).reduce(0, +) == 1100 + 1320)
 }
 
-@Test func geminiPassesOverAGenerationThatNeverFinished() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityPassesOverAGenerationThatNeverFinished() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
     let usage = Usage(input: 500, output: 50, response: "r2")
-    // An interrupted request keeps its row, with no model, steps or tokens.
     try c.generation(0, steps: [], model: nil, usage: Usage(), request: 4096)
     try c.generation(1, steps: [1], usage: usage)
     try c.step(1, created: completed - 5, completed: completed, usage: usage)
 
     #expect(try await f.ingest().recordsAdded == 1)
     let cursor = try SQLiteDB(path: f.dir.appendingPathComponent("usage.sqlite").path)
-        .run("SELECT next FROM gemini_cursor").first?.first?.int
+        .run("SELECT next FROM antigravity_cursor").first?.first?.int
     #expect(cursor == 2)
 }
 
-@Test func geminiSkipsALargeRequestWithoutReadingIt() async throws {
-    let f = try GeminiFixture()
+@Test func antigravitySkipsALargeRequestWithoutReadingIt() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
-    // Bigger than the 64 KB a single field may load, so only skipping it can reach the model.
     let usage = Usage(input: 4_000_000, output: 900, cached: 120_000, response: "r1")
     try c.generation(0, steps: [1], usage: usage, request: 3_000_000)
     try c.step(1, created: completed - 30, completed: completed, usage: usage)
@@ -173,8 +164,8 @@ private let completed: Int64 = 1_796_298_626
     #expect(row.long[ContextBand.sizes.last!] == row.tokens)
 }
 
-@Test func geminiCountsAResponseOnceAcrossCopiedConversations() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityCountsAResponseOnceAcrossCopiedConversations() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let usage = Usage(input: 300, output: 30, response: "same")
     for id in ["original", "copy"] {
@@ -191,11 +182,10 @@ private let completed: Int64 = 1_796_298_626
     #expect(try await f.rows().map(\.tokens.total).reduce(0, +) == 330 + 44)
 }
 
-@Test func geminiSkipsAnImpossibleCountAndKeysAnEmptyResponseIdByItsPlace() async throws {
-    let f = try GeminiFixture()
+@Test func antigravitySkipsAnImpossibleCountAndKeysAnEmptyResponseIdByItsPlace() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
-    // A negative proto3 int64 is a ten-byte varint above Int64.max.
     let corrupt = Usage(input: UInt64.max, output: 10, response: "bad")
     let first = Usage(input: 100, output: 10, response: "")
     let second = Usage(input: 200, output: 20, response: "")
@@ -208,106 +198,69 @@ private let completed: Int64 = 1_796_298_626
     #expect(try await f.rows().map(\.tokens.total).reduce(0, +) == 110 + 220)
 }
 
-@Test func geminiIngestAllOnlyChecksConversationsFromTheWatcher() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityIngestAllOnlyChecksConversationsFromTheWatcher() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let usage = Usage(input: 100, output: 10, response: "r1")
     let c = try f.conversation("c1")
     try c.generation(0, steps: [1], usage: usage)
     try c.step(1, created: completed - 5, completed: completed, usage: usage)
-    let grok = f.dir.appendingPathComponent("grok")
     let wal = c.url.path + "-wal"
     #expect(FileManager.default.fileExists(atPath: wal))
 
-    #expect(try await f.store.ingestAll(only: [], grokRoot: grok, geminiRoots: [f.root], openCodeDatabase: nil).filesScanned == 0)
-    #expect(try await f.store.ingestAll(only: [f.root.appendingPathComponent("c1.db-shm").path], grokRoot: grok, geminiRoots: [f.root], openCodeDatabase: nil).filesScanned == 0)
-    #expect(try await f.store.ingestAll(only: [wal], grokRoot: grok, geminiRoots: [f.root], openCodeDatabase: nil).recordsAdded == 1)
-    #expect(try await f.store.ingestAll(only: [wal, c.url.path], grokRoot: grok, geminiRoots: [f.root], openCodeDatabase: nil).filesScanned == 0)
+    #expect(try await f.store.ingestAll(only: [], claudeRoots: [], antigravityRoots: [f.root]).filesScanned == 0)
+    #expect(try await f.store.ingestAll(only: [f.root.appendingPathComponent("c1.db-shm").path], claudeRoots: [], antigravityRoots: [f.root]).filesScanned == 0)
+    #expect(try await f.store.ingestAll(only: [wal], claudeRoots: [], antigravityRoots: [f.root]).recordsAdded == 1)
+    #expect(try await f.store.ingestAll(only: [wal, c.url.path], claudeRoots: [], antigravityRoots: [f.root]).filesScanned == 0)
 }
 
-@Test func geminiMigrationPreservesVersionTenHistory() async throws {
-    let f = try GeminiFixture()
-    defer { f.remove() }
-    let path = f.dir.appendingPathComponent("usage.sqlite")
-    let db = try SQLiteDB(path: path.path)
-    try db.exec("""
-    DROP TABLE gemini_cursor;
-    DROP TABLE gemini_response;
-    PRAGMA user_version = 10;
-    INSERT INTO daily_usage (day, provider, model, project, input) VALUES ('2026-09-10', 'codex', 'existing', '', 42);
-    """)
-    let migrated = try UsageStore(path: path)
-    #expect(try db.run("PRAGMA user_version").first?.first?.int == 11)
-    #expect(try db.run("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'gemini_*' ORDER BY name").compactMap { $0[0].text }
-            == ["gemini_cursor", "gemini_response"])
-    #expect(try await migrated.daily(since: "0000", provider: .codex).first?.tokens.input == 42)
-}
-
-@Test func geminiPricesComeFromGoogleAndUnknownModelsStayUnpriced() throws {
+@Test func antigravityPricesComeFromGoogleAndUnknownModelsStayUnpriced() throws {
     let table = try PriceTable.parse(Data(#"{"google":{"models":{"gemini-4-neon":{"cost":{"input":3,"output":15,"cache_read":0.15}}}}}"#.utf8), fetchedAt: nil)
     let tokens = TokenCounts(input: 1_000_000, output: 100_000, cacheRead: 2_000_000)
-    #expect(table.cost(provider: .gemini, model: "gemini-4-neon", tokens: tokens) == 3 + 1.5 + 0.3)
-    #expect(table.cost(provider: .gemini, model: "gemini-3.8-flash-n", tokens: tokens) == nil)
+    #expect(table.cost(provider: .antigravity, model: "gemini-4-neon", tokens: tokens) == 3 + 1.5 + 0.3)
+    #expect(table.cost(provider: .antigravity, model: "gemini-3.8-flash-n", tokens: tokens) == nil)
 }
 
-/// A state folder agy was pointed at by another app, as `--gemini-dir` with `--app-data-dir` does.
-private func stateFolder(in dir: URL, _ name: String, marker: String? = "conversation_summaries.db") throws -> URL {
-    let folder = dir.appendingPathComponent(name, isDirectory: true)
-    try FileManager.default.createDirectory(at: folder.appendingPathComponent("conversations"), withIntermediateDirectories: true)
-    if let marker { try Data().write(to: folder.appendingPathComponent(marker)) }
-    return folder
-}
-
-@Test func geminiCountsAnAddedStateFolderAndAConversationInBothOnce() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityCountsAConversationAcrossTwoRootsOnce() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
-    let state = try stateFolder(in: f.dir, "app state")
-    let elsewhere = try stateFolder(in: f.dir, "not agy", marker: nil)
-    let roots = agyKind(defaultFolder: f.dir).logRoots(added: [state, elsewhere, state])
-    #expect(roots == [f.root, state.appendingPathComponent("conversations")].map { $0.resolvingSymlinksInPath() })
+    let second = f.dir.appendingPathComponent("other/conversations")
+    try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
 
     let shared = Usage(input: 100, output: 10, response: "shared")
     let own = Usage(input: 200, output: 20, response: "own")
     let original = try f.conversation("c1")
     try original.generation(0, steps: [1], usage: shared)
     try original.step(1, created: completed - 5, completed: completed, usage: shared)
-    let copy = try Conversation(root: state.appendingPathComponent("conversations"), id: "c1", workspace: f.checkout)
+    let copy = try Conversation(root: second, id: "c1")
     try copy.generation(0, steps: [1], usage: shared)
     try copy.step(1, created: completed - 5, completed: completed, usage: shared)
     try copy.generation(1, steps: [2], usage: own)
     try copy.step(2, created: completed - 2, completed: completed, usage: own)
 
-    let both = [f.root, roots[1]]
-    #expect(try await f.store.ingestGemini(roots: both).recordsAdded == 2)
+    let both = [f.root, second]
+    #expect(try await f.store.ingestAntigravity(roots: both).recordsAdded == 2)
     #expect(try await f.rows().map(\.tokens.total).reduce(0, +) == 110 + 220)
 
-    // The watcher's paths in the added folder are matched to it too.
     let later = Usage(input: 300, output: 30, response: "later")
     try copy.generation(2, steps: [3], usage: later)
     try copy.step(3, created: completed - 1, completed: completed, usage: later)
-    let grok = f.dir.appendingPathComponent("grok")
-    #expect(try await f.store.ingestAll(only: [copy.url.path + "-wal"], grokRoot: grok, geminiRoots: both, openCodeDatabase: nil).recordsAdded == 1)
+    #expect(try await f.store.ingestAll(only: [copy.url.path + "-wal"], claudeRoots: [], antigravityRoots: both).recordsAdded == 1)
 }
 
-/// Antigravity's table with its default folder somewhere a test controls.
-private func agyKind(defaultFolder: URL) -> LogFolderKind {
-    let agy = LogFolderKind.antigravity
-    return LogFolderKind(provider: agy.provider, cli: agy.cli, variable: agy.variable, files: agy.files, logs: agy.logs,
-                         defaultFolder: { defaultFolder })
-}
-
-@Test func aMissingDefaultAgyFolderIsNotALogRoot() throws {
-    let f = try GeminiFixture()
+@Test func aMissingDefaultAntigravityFolderIsNotALogRoot() throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
-    // Its watcher would fall back to the nearest existing parent, often the home folder.
-    let missing = f.dir.appendingPathComponent("no agy yet")
-    #expect(agyKind(defaultFolder: missing).logRoots(added: []).isEmpty)
-    try FileManager.default.createDirectory(at: missing.appendingPathComponent("conversations"), withIntermediateDirectories: true)
-    #expect(agyKind(defaultFolder: missing).logRoots(added: []) == [missing.appendingPathComponent("conversations").resolvingSymlinksInPath()])
+    let home = f.dir.appendingPathComponent("home")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    #expect(AntigravityHistory.conversationsRoots(home: home).isEmpty)
+    let convs = home.appendingPathComponent(".gemini/antigravity-cli/conversations")
+    try FileManager.default.createDirectory(at: convs, withIntermediateDirectories: true)
+    #expect(AntigravityHistory.conversationsRoots(home: home) == [convs.resolvingSymlinksInPath()])
 }
 
-@Test func geminiSkipsAGenerationAtTheLastIndexWithoutTrapping() async throws {
-    let f = try GeminiFixture()
+@Test func antigravitySkipsAGenerationAtTheLastIndexWithoutTrapping() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
     let usage = Usage(input: 100, output: 10, response: "r1")
@@ -316,8 +269,8 @@ private func agyKind(defaultFolder: URL) -> LogFolderKind {
     #expect(try await f.ingest().recordsAdded == 0)
 }
 
-@Test func geminiPassesOverAnImpossibleCompletionTime() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityPassesOverAnImpossibleCompletionTime() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
     let corrupt = Usage(input: 100, output: 10, response: "r1")
@@ -327,8 +280,8 @@ private func agyKind(defaultFolder: URL) -> LogFolderKind {
     #expect(try await f.rows().isEmpty)
 }
 
-@Test func geminiCountsAReplyInTheLastNanosecondOfADayOnThatDay() async throws {
-    let f = try GeminiFixture()
+@Test func antigravityCountsAReplyInTheLastNanosecondOfADayOnThatDay() async throws {
+    let f = try AntigravityFixture()
     defer { f.remove() }
     let c = try f.conversation("c1")
     let usage = Usage(input: 100, output: 10, response: "r1")
@@ -341,7 +294,6 @@ private func agyKind(defaultFolder: URL) -> LogFolderKind {
 
 @Test func aMessageWithAnInvalidFieldNumberIsRejected() {
     #expect(Proto(PB.int(1, 5))?.varint(1) == 5)
-    // Zero-filled bytes read as field 0 over and over, as a media field misread after a flipped bit would.
     #expect(Proto([UInt8](repeating: 0, count: 4096)) == nil)
     #expect(Proto(PB.varint(1 << 32) + PB.varint(5)) == nil)
 }
@@ -350,19 +302,4 @@ private func agyKind(defaultFolder: URL) -> LogFolderKind {
     #expect(Proto.varint([UInt8](repeating: 0xFF, count: 9) + [0x01]) == .max)
     #expect(Proto.varint([UInt8](repeating: 0x80, count: 9) + [0x02]) == nil)
     #expect(Proto.varint([UInt8](repeating: 0x80, count: 10) + [0x00]) == nil)
-}
-
-@Test func onlyAnAgyStateFolderIsAddedForItsLogs() throws {
-    let f = try GeminiFixture()
-    defer { f.remove() }
-    #expect(AddedLoginFolders.logKinds(in: try stateFolder(in: f.dir, "acp")).map(\.provider) == [.gemini])
-    #expect(AddedLoginFolders.logKinds(in: try stateFolder(in: f.dir, "installed", marker: "installation_id")).map(\.provider) == [.gemini])
-    #expect(AddedLoginFolders.logKinds(in: try stateFolder(in: f.dir, "bare", marker: nil)).isEmpty)
-    #expect(AddedLoginFolders.logKinds(in: f.dir).isEmpty, "conversations alone, no agy files")
-    // It holds no login: limits stay with `agy -p /usage`.
-    #expect(AddedLoginFolders.providers(in: try stateFolder(in: f.dir, "acp2")).isEmpty)
-    let prompt = AddedLoginFolders.agentPrompt(domain: "d")
-    #expect(prompt.contains("Antigravity CLI"))
-    #expect(prompt.contains("--gemini-dir"))
-    #expect(prompt.contains("conversation_summaries.db"))
 }

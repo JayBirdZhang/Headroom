@@ -36,13 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.center()
             dashboard = window
         }
-        model.refresh()
+        model.isDashboardOpen = true
+        model.openDashboard()
         NSApp.activate()
         dashboard?.makeKeyAndOrderFront(nil)
     }
 
     /// The window is thrown away when closed, so its memory is too.
-    func windowWillClose(_ notification: Notification) { dashboard = nil }
+    func windowWillClose(_ notification: Notification) {
+        dashboard = nil
+        model.isDashboardOpen = false
+    }
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
@@ -65,5 +69,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 struct DashboardRoot: View {
     @Bindable var model: UsageModel
-    var body: some View { DashboardView(data: model.dashboard, range: $model.range) }
+    var body: some View { DashboardView(data: model.dashboard, progress: model.importProgress, range: $model.range) }
 }

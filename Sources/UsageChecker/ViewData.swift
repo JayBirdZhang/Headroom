@@ -16,9 +16,11 @@ struct Gauge: Identifiable, Equatable {
     var resetsAt: Date?
     /// Set only when the limit runs out before it resets.
     var runsOutAt: Date?
+    /// Set while a shorter limit has run out, whatever the week looks like.
+    var blockedUntil: Date?
     var problem: String?
 
-    var isOverPace: Bool { runsOutAt != nil }
+    var isOverPace: Bool { runsOutAt != nil || blockedUntil != nil || (used ?? 0) >= 0.995 }
 }
 
 /// Everything the dashboard shows for one range.

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DashboardView: View {
     var data: DashboardData?
+    var progress: Double?
     @Binding var range: DashboardRange
     @State private var hovered: DashboardData.Day?
 
@@ -18,7 +19,11 @@ struct DashboardView: View {
                     activity(data).frame(width: 178, alignment: .leading)
                 }
             } else {
-                ProgressView("Reading your history").frame(maxWidth: .infinity, minHeight: 400)
+                VStack(spacing: 10) {
+                    if let progress { ProgressView(value: progress).frame(width: 220) } else { ProgressView() }
+                    Text("Reading your history").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 400)
             }
         }
         .padding(EdgeInsets(top: 12, leading: 30, bottom: 30, trailing: 30))
