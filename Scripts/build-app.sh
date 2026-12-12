@@ -3,11 +3,19 @@
 # ICON=design/AppIcon-levels.icns brings back the first icon.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c release --product Headroom
-BIN="$(swift build -c release --product Headroom --show-bin-path)/Headroom"
+FLAGS=(
+  -c release --product Headroom
+  -Xswiftc -Osize
+  -Xswiftc -Xfrontend -Xswiftc -internalize-at-link
+  -Xlinker -dead_strip
+  -Xlinker -exported_symbols_list -Xlinker /dev/null
+)
+swift build "${FLAGS[@]}"
+BIN="$(swift build "${FLAGS[@]}" --show-bin-path)/Headroom"
 APP="build/Headroom.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Headroom"
+strip "$APP/Contents/MacOS/Headroom"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "${ICON:-Resources/AppIcon.icns}" "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"

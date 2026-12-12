@@ -7,3 +7,4 @@ OUT="$(mktemp -d)"
 xcrun actool "$PWD/design/AppIcon.icon" --compile "$OUT" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target 14.0 --output-partial-info-plist "$OUT/info.plist" >/dev/null
 cp "$OUT/AppIcon.icns" Resources/AppIcon.icns
+python3 Scripts/optimize-icns.py Resources/AppIcon.icns

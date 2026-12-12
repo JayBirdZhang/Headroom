@@ -1,4 +1,4 @@
-import CryptoKit
+import CommonCrypto
 import Foundation
 
 /// The OAuth login Claude Code stores. Read-only: Headroom never refreshes or rewrites it (ADR 0001).
@@ -39,9 +39,11 @@ public struct ClaudeCredentials: Sendable {
     /// Claude Code hashes `CLAUDE_CONFIG_DIR` as written, only NFC-normalized: `~/x/` and `~/x` name
     /// different items.
     static func keychainService(spelling: String) -> String {
-        let digest = SHA256.hash(data: Data(spelling.precomposedStringWithCanonicalMapping.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        return "\(keychainService)-\(digest.prefix(8))"
+        let utf8 = [UInt8](spelling.precomposedStringWithCanonicalMapping.utf8)
+        var hash = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        _ = CC_SHA256(utf8, CC_LONG(utf8.count), &hash)
+        let prefix = String(format: "%02x%02x%02x%02x", hash[0], hash[1], hash[2], hash[3])
+        return "\(keychainService)-\(prefix)"
     }
 
     /// The Keychain items Claude Code may store its login in.
