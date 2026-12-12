@@ -31,12 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openDashboard() {
         if dashboard == nil {
-            let window = makeWindow(DashboardRoot(model: model, openSettings: { [weak self] in self?.openSettings() }), title: "Headroom")
-            window.styleMask.insert([.miniaturizable, .fullSizeContentView])
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.backgroundColor = NSColor(Surface.page)
-            dashboard = window
+            dashboard = makeWindow(DashboardRoot(model: model, openSettings: { [weak self] in self?.openSettings() }), title: "Headroom")
+            dashboard?.styleMask.insert(.miniaturizable)
         }
         model.isDashboardOpen = true
         model.openDashboard()
@@ -51,7 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func makeWindow(_ view: some View, title: String) -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = title
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        // The page runs up behind the title bar, and any empty spot on it moves the window.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.backgroundColor = NSColor(Surface.page)
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()

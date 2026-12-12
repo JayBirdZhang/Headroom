@@ -1,47 +1,70 @@
 import AppKit
 import SwiftUI
 
-/// A colour for each model.
+/// A colour for each model, and a quiet green and red for lines added and removed.
 ///
-/// The first four are published palettes, each with its own light version (credits in the README).
-/// They were made for code, so to colour-blind eyes some pairs look alike, and the dashboard always
-/// names the models too. Lagoon and Orchid keep every pair apart: an OKLab distance of at least 15 in
-/// normal vision and 8 in simulated red and green blindness.
+/// Catppuccin and Tokyo Night are published palettes (credits in the README) and Apple is the system's
+/// own colours. In the first two some pairs look alike to colour-blind eyes, so the dashboard always
+/// names the models too.
 enum Palette: String, CaseIterable, Identifiable {
-    case rosePine, catppuccin, flexoki, tokyoNight, lagoon, orchid
+    case catppuccin, tokyoNight, lagoon, orchid, apple, makers
 
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .rosePine: "Rosé Pine"
         case .catppuccin: "Catppuccin"
-        case .flexoki: "Flexoki"
         case .tokyoNight: "Tokyo Night"
         case .lagoon: "Lagoon"
         case .orchid: "Orchid"
+        case .apple: "Apple"
+        case .makers: "Makers"
         }
     }
 
     /// In `ModelFamily` order: Opus, Sonnet, Fable, Neon, Carbon.
     private var dark: [UInt32] {
         switch self {
-        case .rosePine: [0x9CCFD8, 0xC4A7E7, 0xEB6F92, 0x3E8FB0, 0xF6C177]
-        case .catppuccin: [0xCBA6F7, 0x94E2D5, 0xEBA0AC, 0x89B4FA, 0xF9E2AF]
-        case .flexoki: [0x3AA99F, 0x8B7EC8, 0xCE5D97, 0x4385BE, 0xD0A215]
+        // Frappé, the softer of Catppuccin's dark flavours.
+        case .catppuccin: [0xCA9EE6, 0x81C8BE, 0xEA999C, 0x8CAAEE, 0xE5C890]
         case .tokyoNight: [0x7AA2F7, 0x73DACA, 0xF7768E, 0xBB9AF7, 0xE0AF68]
         case .lagoon: [0x09C9B2, 0x8D65D4, 0xD63190, 0x4FA8FB, 0xC8AF3D]
         case .orchid: [0x8560E4, 0xD95198, 0x9AB3F7, 0x3694C2, 0x58D5C4]
+        // System blue, mint, orange, purple and yellow.
+        case .apple: [0x0091FF, 0x00DAC3, 0xFF9230, 0xDB34F2, 0xFFD600]
+        // Warm for Claude, blue for Google.
+        case .makers: [0xD97757, 0xE8C07D, 0xB3536A, 0x5B8DEF, 0x86C5DA]
         }
     }
 
     private var light: [UInt32] {
         switch self {
-        case .rosePine: [0x56949F, 0x907AA9, 0xB4637A, 0x286983, 0xEA9D34]
-        case .catppuccin: [0x8839EF, 0x179299, 0xE64553, 0x1E66F5, 0xDF8E1D]
-        case .flexoki: [0x24837B, 0x5E409D, 0xA02F6F, 0x205EA6, 0xAD8301]
+        // Latte, with about a quarter less colour.
+        case .catppuccin: [0x895DD7, 0x51979B, 0xDA696C, 0x4578DC, 0xD99F5E]
         case .tokyoNight: [0x2E7DE9, 0x118C74, 0xF52A65, 0x9854F1, 0x8C6C3E]
         case .lagoon: [0x129489, 0x6230C6, 0xAA0D54, 0x0B7CDA, 0x9F7723]
         case .orchid: [0x8551D9, 0xD06F98, 0x2141A8, 0x259BCA, 0x007E65]
+        case .apple: [0x0088FF, 0x00C8B3, 0xFF8D28, 0xCB30E0, 0xFFCC00]
+        case .makers: [0xC4623F, 0xC9922F, 0x8E3B50, 0x2F6BD0, 0x4A9BB5]
+        }
+    }
+
+    var added: Color {
+        switch self {
+        case .catppuccin: Color(light: 0x4A8A3C, dark: 0xA6D189)
+        case .tokyoNight: Color(light: 0x587539, dark: 0x9ECE6A)
+        case .lagoon, .orchid: Color(light: 0x2F7D5B, dark: 0x7CC4A0)
+        case .apple: Color(light: 0x248A3D, dark: 0x30D158)
+        case .makers: Color(light: 0x55793F, dark: 0xA3BE8C)
+        }
+    }
+
+    var removed: Color {
+        switch self {
+        case .catppuccin: Color(light: 0xC0495A, dark: 0xE78284)
+        case .tokyoNight: Color(light: 0xC64343, dark: 0xF7768E)
+        case .lagoon, .orchid: Color(light: 0xB04560, dark: 0xE08299)
+        case .apple: Color(light: 0xD70015, dark: 0xFF6961)
+        case .makers: Color(light: 0xB0483C, dark: 0xDB7F72)
         }
     }
 
@@ -60,6 +83,11 @@ enum Palette: String, CaseIterable, Identifiable {
 enum Surface {
     static let page = Color(light: 0xFAFAFA, dark: 0x141415)
     static let raised = Color(light: 0xEFEFF0, dark: 0x232325)
+    /// The chosen part of a switch, one step above `raised`.
+    static let chosen = Color(light: 0xFFFFFF, dark: 0x3A3A3D)
+    /// A switch that's off.
+    static let off = Color(light: 0xCFCFD4, dark: 0x48484C)
+    static let hairline = Color(light: 0xE4E4E7, dark: 0x29292B)
     /// A block that isn't lit.
     static let unlit = Color(light: 0xEAEAEC, dark: 0x222224)
     static let primary = Color(light: 0x171717, dark: 0xEDEDED)
