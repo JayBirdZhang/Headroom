@@ -1,5 +1,4 @@
 import Foundation
-import SQLite3
 
 extension UsageStore {
     /// `stamp` is the database's and its WAL's size and mtime at the last read, `next` the first
@@ -75,20 +74,17 @@ extension UsageStore {
                 }
             }
             if !readings.isEmpty {
-                try db.transaction {
+                try write {
                     var tokenBatch = TokenBatch()
                     var statBatch = StatBatch()
-                    let insertResponseStmt = try db.prepare("INSERT OR IGNORE INTO antigravity_response (key) VALUES (?)")
-                    let saveCursorStmt = try db.prepare("INSERT OR REPLACE INTO antigravity_cursor (path, inode, stamp, next) VALUES (?, ?, ?, ?)")
-                    defer {
-                        sqlite3_reset(insertResponseStmt); sqlite3_clear_bindings(insertResponseStmt)
-                        sqlite3_reset(saveCursorStmt); sqlite3_clear_bindings(saveCursorStmt)
+                    // In key order, so each page is visited once. Of two copies the first still counts.
+                    let rows = readings.flatMap(\.reading.rows).enumerated().sorted {
+                        $0.element.key == $1.element.key ? $0.offset < $1.offset : $0.element.key.utf8.lexicographicallyPrecedes($1.element.key.utf8)
                     }
-
-                    for (file, reading) in readings {
-                        for row in reading.rows {
-                            SQLiteDB.bindText(insertResponseStmt, 1, row.key)
-                            try db.stepPrepared(insertResponseStmt)
+                    try db.withPrepared("INSERT OR IGNORE INTO antigravity_response (key) VALUES (?)") { stmt in
+                        for (_, row) in rows {
+                            SQLiteDB.bindText(stmt, 1, row.key)
+                            try db.stepPrepared(stmt)
                             guard db.changes > 0 else { continue }
                             let (day, localHour) = DayKey.dayAndHour(for: row.record.timestamp)
                             tokenBatch.addTokens(day: day, provider: .antigravity, model: row.record.model, row.record.tokens)
@@ -97,12 +93,16 @@ extension UsageStore {
                                 key: StatKey.hourTokens(localHour), value: row.record.tokens.total)
                             result.recordsAdded += 1
                         }
-                        SQLiteDB.bindText(saveCursorStmt, 1, file.path)
-                        SQLiteDB.bindInt(saveCursorStmt, 2, file.inode)
-                        SQLiteDB.bindText(saveCursorStmt, 3, file.stamp)
-                        SQLiteDB.bindInt(saveCursorStmt, 4, reading.next)
-                        try db.stepPrepared(saveCursorStmt)
-                        result.filesScanned += 1
+                    }
+                    try db.withPrepared("INSERT OR REPLACE INTO antigravity_cursor (path, inode, stamp, next) VALUES (?, ?, ?, ?)") { stmt in
+                        for (file, reading) in readings {
+                            SQLiteDB.bindText(stmt, 1, file.path)
+                            SQLiteDB.bindInt(stmt, 2, file.inode)
+                            SQLiteDB.bindText(stmt, 3, file.stamp)
+                            SQLiteDB.bindInt(stmt, 4, reading.next)
+                            try db.stepPrepared(stmt)
+                            result.filesScanned += 1
+                        }
                     }
                     try flush(tokenBatch)
                     try write(statBatch)

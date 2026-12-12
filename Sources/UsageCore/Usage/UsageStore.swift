@@ -53,92 +53,25 @@ public struct DailyStat: Sendable, Hashable {
 /// deleting their logs and each ingest only reads appended bytes.
 public actor UsageStore {
     let db: SQLiteDB
-    private static let schemaVersion: Int64 = 1
+    let names: StringTable
 
     public init(path: URL = Paths.appSupport.appendingPathComponent("usage.sqlite")) throws {
-        let db = try SQLiteDB(path: path.path)
-        let version = try db.queryOne("PRAGMA user_version") { SQLiteDB.columnInt($0, 0) } ?? 0
-        if version < Self.schemaVersion {
-            try db.transaction {
-                let current = try db.queryOne("PRAGMA user_version") { SQLiteDB.columnInt($0, 0) } ?? 0
-                if current < Self.schemaVersion {
-                    try db.exec(Self.schema + Self.antigravityHistorySchema + "PRAGMA user_version = \(Self.schemaVersion);")
-                }
-            }
-        }
+        let db = try SQLiteDB(path: path.path, incrementalVacuum: true)
+        let names = StringTable(db: db)
+        try HistorySchema.prepare(db, names: names)
         self.db = db
+        self.names = names
     }
 
-    private static let schema = """
-    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS daily_usage (
-        day TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        model TEXT NOT NULL,
-        input INTEGER NOT NULL DEFAULT 0,
-        output INTEGER NOT NULL DEFAULT 0,
-        cache_write INTEGER NOT NULL DEFAULT 0,
-        cache_write_1h INTEGER NOT NULL DEFAULT 0,
-        cache_read INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (day, provider, model)
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS daily_long_context (
-        day TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        model TEXT NOT NULL,
-        band INTEGER NOT NULL,
-        input INTEGER NOT NULL DEFAULT 0,
-        output INTEGER NOT NULL DEFAULT 0,
-        cache_write INTEGER NOT NULL DEFAULT 0,
-        cache_write_1h INTEGER NOT NULL DEFAULT 0,
-        cache_read INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (day, provider, model, band)
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS file_cursor (
-        path TEXT PRIMARY KEY,
-        inode INTEGER NOT NULL,
-        size INTEGER NOT NULL,
-        mtime INTEGER NOT NULL,
-        offset INTEGER NOT NULL,
-        state BLOB
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS claude_message (
-        id TEXT PRIMARY KEY,
-        day TEXT NOT NULL,
-        model TEXT NOT NULL,
-        input INTEGER NOT NULL,
-        output INTEGER NOT NULL,
-        cache_write INTEGER NOT NULL,
-        cache_write_1h INTEGER NOT NULL,
-        cache_read INTEGER NOT NULL,
-        stats TEXT
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS claude_advisor (
-        id TEXT PRIMARY KEY,
-        message_id TEXT NOT NULL,
-        position INTEGER NOT NULL,
-        day TEXT NOT NULL,
-        model TEXT NOT NULL,
-        input INTEGER NOT NULL,
-        output INTEGER NOT NULL,
-        cache_write INTEGER NOT NULL,
-        cache_write_1h INTEGER NOT NULL,
-        cache_read INTEGER NOT NULL
-    ) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS claude_advisor_message ON claude_advisor (message_id);
-    CREATE TABLE IF NOT EXISTS daily_stat (
-        day TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        model TEXT NOT NULL,
-        key TEXT NOT NULL,
-        value INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (day, provider, model, key)
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS claude_event (
-        id TEXT PRIMARY KEY,
-        day TEXT NOT NULL
-    ) WITHOUT ROWID;
-    """
+    /// Every write goes through here: a rollback also takes back the names it added.
+    func write<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try db.transaction(body)
+        } catch {
+            names.forget()
+            throw error
+        }
+    }
 
     // MARK: Ingestion
 
@@ -188,115 +121,73 @@ public actor UsageStore {
         progress: (@Sendable (IngestProgress) -> Void)? = nil) throws -> IngestResult
     {
         var changed: [(String, FileStamp)] = []
-        var knownStamps: [String: FileStamp] = [:]
-        let bulkLoaded: Bool
+        /// The stamps saved for every log, when all of them are checked.
+        var knownStamps: [String: FileStamp]?
         if let only {
-            bulkLoaded = false
             let rootPaths = roots.map { $0.path + "/" }
             for path in only where path.hasSuffix(".jsonl") && rootPaths.contains(where: path.hasPrefix) {
-                if let stamp = Self.stamp(path), try isChanged(path, stamp) { changed.append((path, stamp)) }
+                if let stamp = Self.stamp(path), try savedCursor(path)?.stamp != stamp { changed.append((path, stamp)) }
             }
         } else {
-            bulkLoaded = true
-            try db.query("SELECT path, inode, size, mtime FROM file_cursor") { stmt in
-                let path = SQLiteDB.columnText(stmt, 0)
-                knownStamps[path] = FileStamp(
-                    inode: SQLiteDB.columnInt(stmt, 1),
-                    size: SQLiteDB.columnInt(stmt, 2),
-                    mtime: SQLiteDB.columnInt(stmt, 3))
-            }
+            let known = try savedStamps()
             for root in roots {
                 try Self.walkJSONL(root.path) { path, stamp in
-                    if knownStamps[path] != stamp { changed.append((path, stamp)) }
+                    if known[path] != stamp { changed.append((path, stamp)) }
                 }
             }
+            knownStamps = known
         }
         // Oldest first, so a fork's parent is ingested before the fork when both are new.
         changed.sort { $0.1.mtime < $1.1.mtime }
 
         var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
         guard !changed.isEmpty else { return result }
-        let batchSize = 200
-        do {
-            nonisolated(unsafe) let readBuffer = JSONLReader.Buffer()
-            var index = 0
-            while index < changed.count {
-                let batch = changed[index..<min(index + batchSize, changed.count)]
-                try db.transaction {
-                    var tokenBatch = TokenBatch()
-                    var statBatch = StatBatch()
-                    var scratchBuf: [UInt8] = []
-                    scratchBuf.reserveCapacity(512)
-                    let insertMessageStmt = try db.prepare("""
-                    INSERT OR IGNORE INTO claude_message (id, day, model, input, output, cache_write, cache_write_1h, cache_read, stats)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """)
-                    let insertEventStmt = try db.prepare("INSERT OR IGNORE INTO claude_event (id, day) VALUES (?, ?)")
-                    let saveCursorStmt = try db.prepare("""
-                    INSERT OR REPLACE INTO file_cursor (path, inode, size, mtime, offset, state)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """)
-                    defer {
-                        sqlite3_reset(insertMessageStmt); sqlite3_clear_bindings(insertMessageStmt)
-                        sqlite3_reset(insertEventStmt); sqlite3_clear_bindings(insertEventStmt)
-                        sqlite3_reset(saveCursorStmt); sqlite3_clear_bindings(saveCursorStmt)
-                    }
-
-                    for (path, stamp) in batch {
-                        let (read, added) = try autoreleasepool {
-                            let resumed: (offset: Int64, session: ClaudeLogParser.Session?)?
-                            if bulkLoaded {
-                                if let oldStamp = knownStamps[path],
-                                   oldStamp.inode == stamp.inode,
-                                   stamp.size > oldStamp.size || stamp == oldStamp
-                                {
-                                    resumed = try loadResumableCursor(path: path)
-                                } else {
-                                    resumed = nil
-                                }
-                            } else {
-                                resumed = try loadResumableCursor(path: path, matching: stamp)
-                            }
-                            return try ingestClaudeFile(
-                                path: path, stamp: stamp, resumed: resumed, buffer: readBuffer,
-                                tokens: &tokenBatch, stats: &statBatch, scratchBuf: &scratchBuf,
-                                insertMessageStmt: insertMessageStmt,
-                                insertEventStmt: insertEventStmt,
-                                saveCursorStmt: saveCursorStmt)
-                        }
-                        if bulkLoaded { knownStamps[path] = stamp }
-                        result.filesScanned += 1
-                        result.bytesRead += read
-                        result.recordsAdded += added
-                    }
-                    try flush(tokenBatch)
-                    try write(statBatch)
-                }
-                index += batch.count
-                progress?(IngestProgress(filesDone: index, filesTotal: changed.count))
+        // A large import touches most of the database in every batch. Holding it all in memory writes
+        // each page once per batch instead of each time it's pushed out.
+        let isLarge = changed.count > 50
+        if isLarge { try? db.exec("PRAGMA cache_size=-8000") }
+        defer {
+            if isLarge {
+                try? db.exec("PRAGMA cache_size=-2000; PRAGMA shrink_memory")
+                // It also leaves the malloc heap full of freed pages; hand them back to the OS so the
+                // idle footprint stays small.
+                malloc_zone_pressure_relief(nil, 0)
             }
         }
-        if result.filesScanned > batchSize {
-            // A large import leaves the malloc heap full of freed pages; hand them back to the OS
-            // so the idle footprint stays small.
-            try? db.exec("PRAGMA shrink_memory")
-            malloc_zone_pressure_relief(nil, 0)
+        var known: KnownIDs?
+        let batchSize = 200
+        nonisolated(unsafe) let readBuffer = JSONLReader.Buffer()
+        var index = 0
+        while index < changed.count {
+            let files = changed[index..<min(index + batchSize, changed.count)]
+            try write {
+                var batch = ClaudeBatch(known: isLarge ? try knownIDs(current: known) : nil)
+                known = nil  // Held once, so adding to it doesn't copy it.
+                for (path, stamp) in files {
+                    let (read, added) = try autoreleasepool {
+                        // Most files of a first import have no cursor, so don't look for one.
+                        let isNew = knownStamps.map { $0[path] == nil } ?? false
+                        let cursor = isNew ? nil : try batch.cursors[path] ?? savedCursor(path)
+                        return try ingestClaudeFile(
+                            path: path, stamp: stamp, resuming: cursor.flatMap { $0.continues(to: stamp) ? $0 : nil },
+                            buffer: readBuffer, batch: &batch)
+                    }
+                    knownStamps?[path] = stamp
+                    result.filesScanned += 1
+                    result.bytesRead += read
+                    result.recordsAdded += added
+                    // Later files find these in the database instead, so memory stays bounded.
+                    if batch.rowCount >= ClaudeBatch.maximumRows { try writeRows(of: &batch) }
+                }
+                try writeRows(of: &batch)
+                try flush(batch.tokens)
+                try write(batch.stats)
+                known = batch.known
+            }
+            index += files.count
+            progress?(IngestProgress(filesDone: index, filesTotal: changed.count))
         }
         return result
-    }
-
-    private func isChanged(_ path: String, _ stamp: FileStamp) throws -> Bool {
-        let known = try db.queryOne(
-            "SELECT inode, size, mtime FROM file_cursor WHERE path = ?",
-            bind: { SQLiteDB.bindText($0, 1, path) }
-        ) { stmt in
-            FileStamp(
-                inode: SQLiteDB.columnInt(stmt, 0),
-                size: SQLiteDB.columnInt(stmt, 1),
-                mtime: SQLiteDB.columnInt(stmt, 2))
-        }
-        guard let known else { return true }
-        return known != stamp
     }
 
     private enum PendingClaudeEvent {
@@ -321,27 +212,98 @@ public actor UsageStore {
         }
     }
 
-    private func ingestClaudeFile(
-        path: String, stamp: FileStamp,
-        resumed: (offset: Int64, session: ClaudeLogParser.Session?)?,
-        buffer: JSONLReader.Buffer,
-        tokens: inout TokenBatch,
-        stats: inout StatBatch,
-        scratchBuf: inout [UInt8],
-        insertMessageStmt: OpaquePointer,
-        insertEventStmt: OpaquePointer,
-        saveCursorStmt: OpaquePointer
-    ) throws -> (Int64, Int) {
-        // Counting is per message id and idempotent, so a replaced or truncated file can simply
-        // be re-read from the start.
-        var offset: Int64 = 0
-        var session = ClaudeLogParser.Session(subagentFile: path.contains("/subagents/"))
-        if let resumed {
-            offset = resumed.offset
-            if let decoded = resumed.session {
-                session = decoded
+    /// Where reading a log stopped.
+    private struct Cursor {
+        var stamp: FileStamp
+        var offset: Int64
+        var session: ClaudeLogParser.Session?
+
+        /// Whether the file now has only been added to, as far as its stamp can tell.
+        func continues(to now: FileStamp) -> Bool {
+            stamp.inode == now.inode && (now.size > stamp.size || now == stamp)
+        }
+    }
+
+    /// Remembers every saved id in a fixed megabyte, so a large import needn't look in the database for
+    /// each new one. A Bloom filter: it can take a new id for a known one, never the reverse.
+    private struct KnownIDs {
+        /// SQLite's `data_version` when the ids were read.
+        let version: Int64
+        private var bits = [UInt64](repeating: 0, count: 1 << 17)
+
+        init(version: Int64) { self.version = version }
+
+        private func places(_ id: CompactID) -> (UInt64, UInt64) {
+            let hash = UInt64(bitPattern: Int64(id.hashValue))
+            return (hash & 0x7F_FFFF, hash >> 32 & 0x7F_FFFF)
+        }
+
+        mutating func insert(_ id: CompactID) {
+            let (a, b) = places(id)
+            bits[Int(a >> 6)] |= 1 << (a & 63)
+            bits[Int(b >> 6)] |= 1 << (b & 63)
+        }
+
+        func mayContain(_ id: CompactID) -> Bool {
+            let (a, b) = places(id)
+            return bits[Int(a >> 6)] & (1 << (a & 63)) != 0 && bits[Int(b >> 6)] & (1 << (b & 63)) != 0
+        }
+    }
+
+    /// `current`, unless another process has written since: an id it added would be counted twice, so
+    /// they're all read again. Called inside the transaction that relies on them.
+    private func knownIDs(current: KnownIDs?) throws -> KnownIDs {
+        // Changes only when another connection commits.
+        let version = try db.queryOne("PRAGMA data_version") { SQLiteDB.columnInt($0, 0) } ?? 0
+        if let current, current.version == version { return current }
+        var fresh = KnownIDs(version: version)
+        for table in ["claude_message", "claude_event"] {
+            try db.query("SELECT id FROM \(table)") { stmt in
+                if let id = SQLiteDB.columnRawBytes(stmt, 0, { CompactID(stored: $0) }) { fresh.insert(id) }
             }
         }
+        return fresh
+    }
+
+    private struct StoredAdvisor {
+        var day: Int64
+        var usage: ClaudeLogParser.AdvisorUsage
+    }
+
+    /// What one transaction has counted so far. Rows wait here so they can be written in key order,
+    /// and later files in the batch look here before the database: together they're always what the
+    /// database would hold had each row been written at once.
+    private struct ClaudeBatch {
+        static let maximumRows = 8192
+
+        struct Message {
+            var day: Int64
+            var data: [UInt8]
+            var advisors: [StoredAdvisor]
+            /// Whether its advisor calls have to be written, and whether older ones may be there.
+            var advisorsChanged: Bool
+            var isSaved: Bool
+        }
+
+        var known: KnownIDs?
+        var tokens = TokenBatch()
+        var stats = StatBatch()
+        var messages: [CompactID: Message] = [:]
+        var events: [CompactID: Int64] = [:]
+        var cursors: [String: Cursor] = [:]
+
+        var rowCount: Int { messages.count + events.count }
+
+        func mayBeSaved(_ id: CompactID) -> Bool { known?.mayContain(id) ?? true }
+    }
+
+    private func ingestClaudeFile(
+        path: String, stamp: FileStamp, resuming cursor: Cursor?, buffer: JSONLReader.Buffer, batch: inout ClaudeBatch
+    ) throws -> (read: Int64, added: Int) {
+        // Counting is per message id and idempotent, so a replaced or truncated file can simply
+        // be re-read from the start.
+        let offset = cursor?.offset ?? 0
+        var session = cursor?.session ?? ClaudeLogParser.Session(subagentFile: path.contains("/subagents/"))
 
         // Merge within the file first: streaming writes several lines per message.
         var latest: [String: ClaudeMessage] = [:]
@@ -370,361 +332,367 @@ public actor UsageStore {
         var added = 0
         for id in order {
             guard let message = latest[id] else { continue }
-            if try upsertClaudeMessage(
-                id: id, message,
-                tokens: &tokens, stats: &stats, scratchBuf: &scratchBuf,
-                insertMessageStmt: insertMessageStmt)
-            {
-                added += 1
-            }
+            if try count(message, id: CompactID(id), in: &batch) { added += 1 }
         }
         for event in events {
-            let day = DayKey.string(for: event.at)
-            SQLiteDB.bindText(insertEventStmt, 1, event.id)
-            SQLiteDB.bindText(insertEventStmt, 2, day)
-            try db.stepPrepared(insertEventStmt)
-            if db.changes > 0 {
-                switch event {
-                case let .prompt(_, _, model):
-                    stats.add(day: day, provider: .claude, model: model, key: StatKey.prompts, value: 1)
-                case let .edit(_, _, model, addedLines, removedLines):
-                    stats.add(day: day, provider: .claude, model: model, key: StatKey.linesAdded, value: addedLines)
-                    stats.add(day: day, provider: .claude, model: model, key: StatKey.linesRemoved, value: removedLines)
-                case let .compaction(_, _, model, dropped):
-                    stats.add(day: day, provider: .claude, model: model, key: StatKey.compactions, value: 1)
-                    stats.add(day: day, provider: .claude, model: model, key: StatKey.compactedTokens, value: dropped)
-                }
+            let id = CompactID(event.id)
+            guard try batch.events[id] == nil && !(batch.mayBeSaved(id) && isSaved(event: id)) else { continue }
+            let (day, number, _) = DayKey.moment(for: event.at)
+            batch.events[id] = number
+            switch event {
+            case let .prompt(_, _, model):
+                batch.stats.add(day: day, provider: .claude, model: model, key: StatKey.prompts, value: 1)
+            case let .edit(_, _, model, addedLines, removedLines):
+                batch.stats.add(day: day, provider: .claude, model: model, key: StatKey.linesAdded, value: addedLines)
+                batch.stats.add(day: day, provider: .claude, model: model, key: StatKey.linesRemoved, value: removedLines)
+            case let .compaction(_, _, model, dropped):
+                batch.stats.add(day: day, provider: .claude, model: model, key: StatKey.compactions, value: 1)
+                batch.stats.add(day: day, provider: .claude, model: model, key: StatKey.compactedTokens, value: dropped)
             }
         }
-        scratchBuf.removeAll(keepingCapacity: true)
-        session.encodeUTF8(into: &scratchBuf)
-        SQLiteDB.bindText(saveCursorStmt, 1, path)
-        SQLiteDB.bindInt(saveCursorStmt, 2, stamp.inode)
-        SQLiteDB.bindInt(saveCursorStmt, 3, stamp.size)
-        SQLiteDB.bindInt(saveCursorStmt, 4, stamp.mtime)
-        SQLiteDB.bindInt(saveCursorStmt, 5, endOffset)
-        scratchBuf.withUnsafeBufferPointer { SQLiteDB.bindBytesAsText(saveCursorStmt, 6, $0) }
-        try db.stepPrepared(saveCursorStmt)
+        batch.cursors[path] = Cursor(stamp: stamp, offset: endOffset, session: session)
         return (endOffset - offset, added)
     }
 
-    /// Records a message's usage, advisor calls and activity, replacing any earlier count for the same id.
+    /// Counts a message's usage, advisor calls and activity, replacing any earlier count for the same id.
     /// Returns true for a message seen for the first time.
-    private func upsertClaudeMessage(
-        id: String, _ message: ClaudeMessage,
-        tokens: inout TokenBatch,
-        stats: inout StatBatch,
-        scratchBuf: inout [UInt8],
-        insertMessageStmt: OpaquePointer
-    ) throws -> Bool {
+    private func count(_ message: ClaudeMessage, id: CompactID, in batch: inout ClaudeBatch) throws -> Bool {
         let record = message.record
-        let normalizedAdvisors: [ClaudeLogParser.AdvisorUsage] = message.advisors.isEmpty ? [] : message.advisors.map {
+        let advisors = message.advisors.map {
             ClaudeLogParser.AdvisorUsage(position: $0.position, model: ModelName.normalize($0.model), tokens: $0.tokens)
         }
-        let day = DayKey.string(for: record.timestamp)
-        let model = ModelName.normalize(record.model)
         let newStats = MessageStats(message)
 
-        // Common case: brand-new message. INSERT OR IGNORE combines existence check + insert in one B-tree op.
-        scratchBuf.removeAll(keepingCapacity: true)
-        newStats.encodeUTF8(into: &scratchBuf)
-        SQLiteDB.bindText(insertMessageStmt, 1, id)
-        SQLiteDB.bindText(insertMessageStmt, 2, day)
-        SQLiteDB.bindText(insertMessageStmt, 3, model)
-        SQLiteDB.bindInt(insertMessageStmt, 4, record.tokens.input)
-        SQLiteDB.bindInt(insertMessageStmt, 5, record.tokens.output)
-        SQLiteDB.bindInt(insertMessageStmt, 6, record.tokens.cacheWrite)
-        SQLiteDB.bindInt(insertMessageStmt, 7, record.tokens.cacheWrite1h)
-        SQLiteDB.bindInt(insertMessageStmt, 8, record.tokens.cacheRead)
-        scratchBuf.withUnsafeBufferPointer { SQLiteDB.bindBytesAsText(insertMessageStmt, 9, $0) }
-        try db.stepPrepared(insertMessageStmt)
-
-        if db.changes > 0 {
-            tokens.addTokens(day: day, provider: .claude, model: model, record.tokens)
-            if !normalizedAdvisors.isEmpty {
-                try syncClaudeAdvisors(messageID: id, day: day, existing: [], desired: normalizedAdvisors, tokens: &tokens)
-            }
-            stats.addNewMessage(day: day, provider: .claude, model: model, stats: newStats, tokens: record.tokens)
+        guard let saved = try batch.messages[id] ?? (batch.mayBeSaved(id) ? savedMessage(id) : nil) else {
+            let (day, number, _) = DayKey.moment(for: record.timestamp)
+            let model = ModelName.normalize(record.model)
+            batch.tokens.addTokens(day: day, provider: .claude, model: model, record.tokens)
+            let stored = recount(advisors, replacing: [], day: number, tokens: &batch.tokens)
+            batch.stats.addNewMessage(day: day, provider: .claude, model: model, stats: newStats, tokens: record.tokens)
+            batch.messages[id] = ClaudeBatch.Message(
+                day: number, data: try encode(day: number, model: names.intern(model, .model), tokens: record.tokens, stats: newStats),
+                advisors: stored, advisorsChanged: !stored.isEmpty, isSaved: false)
             return true
         }
 
-        // Duplicate or updated message: load the stored row and merge.
-        let existing = try db.queryOne(
-            "SELECT day, model, input, output, cache_write, cache_write_1h, cache_read, stats FROM claude_message WHERE id = ?",
-            bind: { SQLiteDB.bindText($0, 1, id) }
-        ) { stmt -> (day: String, model: String, tokens: TokenCounts, stats: MessageStats?) in
-            let oldTokens = TokenCounts(
-                input: SQLiteDB.columnInt(stmt, 2),
-                output: SQLiteDB.columnInt(stmt, 3),
-                cacheWrite: SQLiteDB.columnInt(stmt, 4),
-                cacheWrite1h: SQLiteDB.columnInt(stmt, 5),
-                cacheRead: SQLiteDB.columnInt(stmt, 6))
-            let oldStats = SQLiteDB.columnRawBytes(stmt, 7) { MessageStats.decode(from: $0) } ?? nil
-            return (SQLiteDB.columnText(stmt, 0), SQLiteDB.columnText(stmt, 1), oldTokens, oldStats)
-        }
-        guard let e = existing else { return false }
-
-        let old = e.tokens
-        let oldAdvisors = try loadClaudeAdvisors(messageID: id)
+        // Another copy of a message already counted: it keeps the first one's day and model.
+        guard let (modelID, old, oldStats) = try saved.data.withUnsafeBytes({
+            try MessageData.decode($0, day: saved.day, toolName: names.string)
+        }), let model = try names.string(modelID) else { throw Self.unreadable }
+        let oldAdvisors = saved.advisors.map(\.usage)
         let replaceUsage = TokenCounts.shouldReplaceUsage(
-            oldTokens: old, oldAdvisors: oldAdvisors.map(\.usage),
-            newTokens: record.tokens, newAdvisors: normalizedAdvisors)
+            oldTokens: old, oldAdvisors: oldAdvisors, newTokens: record.tokens, newAdvisors: advisors)
         let final = replaceUsage ? record.tokens : old
-        let finalAdvisors = replaceUsage ? normalizedAdvisors : oldAdvisors.map(\.usage)
-        let oldStats = e.stats
         let mergedStats = newStats.merged(with: oldStats)
         let tokensChanged = final != old
-        let advisorsChanged = replaceUsage && finalAdvisors != oldAdvisors.map(\.usage)
-        guard tokensChanged || advisorsChanged || mergedStats != oldStats else { return false }
+        let advisorsChanged = replaceUsage && advisors != oldAdvisors
+        let statsChanged = mergedStats != oldStats
+        guard tokensChanged || advisorsChanged || statsChanged else { return false }
 
-        let oldDay = e.day
-        let oldModel = e.model
+        let day = DayKey.string(fromDayNumber: saved.day)
+        var updated = saved
         if tokensChanged {
-            tokens.addDaily(day: oldDay, provider: .claude, model: oldModel, -old)
-            tokens.addDaily(day: oldDay, provider: .claude, model: oldModel, final)
+            batch.tokens.addDaily(day: day, provider: .claude, model: model, -old)
+            batch.tokens.addDaily(day: day, provider: .claude, model: model, final)
             if let band = ContextBand.of(old) {
-                tokens.addLong(day: oldDay, provider: .claude, model: oldModel, band: band, -old)
+                batch.tokens.addLong(day: day, provider: .claude, model: model, band: band, -old)
             }
             if let band = ContextBand.of(final) {
-                tokens.addLong(day: oldDay, provider: .claude, model: oldModel, band: band, final)
+                batch.tokens.addLong(day: day, provider: .claude, model: model, band: band, final)
             }
         }
         if advisorsChanged {
-            try syncClaudeAdvisors(messageID: id, day: oldDay, existing: oldAdvisors, desired: finalAdvisors, tokens: &tokens)
+            updated.advisors = recount(advisors, replacing: saved.advisors, day: saved.day, tokens: &batch.tokens)
+            updated.advisorsChanged = true
         }
-        if tokensChanged || mergedStats != oldStats {
-            stats.replace(
-                day: oldDay, provider: .claude, model: oldModel,
+        if tokensChanged || statsChanged {
+            batch.stats.replace(
+                day: day, provider: .claude, model: model,
                 old: oldStats?.contributions(tokens: old) ?? [:], new: mergedStats.contributions(tokens: final))
             if final.context < old.context {
                 // Flush pending batch stats so SQLite has the exact current peak before lowering it.
-                try write(stats)
-                stats = StatBatch()
-                // A complete copy can carry less context than its preliminary line: drop the peak
-                // that line set to the largest of the day's other messages.
-                let others = try db.queryOne("""
-                SELECT max(input + cache_write + cache_write_1h + cache_read) FROM claude_message
-                WHERE day = ? AND model = ? AND id != ?
-                """, bind: { stmt in
-                    SQLiteDB.bindText(stmt, 1, oldDay)
-                    SQLiteDB.bindText(stmt, 2, oldModel)
-                    SQLiteDB.bindText(stmt, 3, id)
-                }) { SQLiteDB.columnInt($0, 0) } ?? 0
-                try db.execute("""
-                UPDATE daily_stat SET value = ? WHERE day = ? AND provider = 'claude' AND model = ? AND key = ? AND value = ?
-                """) { stmt in
-                    SQLiteDB.bindInt(stmt, 1, others)
-                    SQLiteDB.bindText(stmt, 2, oldDay)
-                    SQLiteDB.bindText(stmt, 3, oldModel)
-                    SQLiteDB.bindText(stmt, 4, StatKey.contextMax)
-                    SQLiteDB.bindInt(stmt, 5, old.context)
-                }
+                try write(batch.stats)
+                batch.stats = StatBatch()
+                try lowerPeak(day: saved.day, model: modelID, from: old.context, without: id, in: batch)
             }
-            stats.addMaximum(day: oldDay, provider: .claude, model: oldModel, StatKey.contextMax, final.context)
-            scratchBuf.removeAll(keepingCapacity: true)
-            mergedStats.encodeUTF8(into: &scratchBuf)
-            try db.execute("""
-            UPDATE claude_message SET input = ?, output = ?, cache_write = ?, cache_write_1h = ?, cache_read = ?, stats = ? WHERE id = ?
-            """) { stmt in
-                SQLiteDB.bindInt(stmt, 1, final.input)
-                SQLiteDB.bindInt(stmt, 2, final.output)
-                SQLiteDB.bindInt(stmt, 3, final.cacheWrite)
-                SQLiteDB.bindInt(stmt, 4, final.cacheWrite1h)
-                SQLiteDB.bindInt(stmt, 5, final.cacheRead)
-                scratchBuf.withUnsafeBufferPointer { SQLiteDB.bindBytesAsText(stmt, 6, $0) }
-                SQLiteDB.bindText(stmt, 7, id)
-            }
+            batch.stats.addMaximum(day: day, provider: .claude, model: model, StatKey.contextMax, final.context)
+            updated.data = try encode(day: saved.day, model: modelID, tokens: final, stats: mergedStats)
         }
+        batch.messages[id] = updated
         return false
     }
 
-    private struct StoredAdvisor {
-        var id: String
-        var day: String
-        var usage: ClaudeLogParser.AdvisorUsage
+    /// A complete copy can carry less context than its preliminary line. If that line set the day's
+    /// peak, drops it to the largest of the day's other messages.
+    private func lowerPeak(day: Int64, model: Int64, from peak: Int64, without id: CompactID, in batch: ClaudeBatch) throws {
+        guard let key = try names.find(StatKey.contextMax, .statKey) else { return }
+        func bindKey(_ stmt: OpaquePointer, _ first: Int32) {
+            SQLiteDB.bindInt(stmt, first, day)
+            SQLiteDB.bindInt(stmt, first + 1, ProviderID.claude.code)
+            SQLiteDB.bindInt(stmt, first + 2, model)
+            SQLiteDB.bindInt(stmt, first + 3, key)
+        }
+        let current = try db.queryOne(
+            "SELECT value FROM daily_stat WHERE day = ? AND provider = ? AND model = ? AND key = ?", bind: { bindKey($0, 1) }
+        ) { SQLiteDB.columnInt($0, 0) }
+        guard current == peak else { return }
+
+        var others: Int64 = 0
+        func context(_ data: UnsafeRawBufferPointer) throws -> Int64 {
+            var reader = ByteReader(data)
+            guard let usage = MessageData.usage(&reader) else { throw Self.unreadable }
+            return usage.model == model ? usage.tokens.context : 0
+        }
+        try db.query("SELECT id, data FROM claude_message WHERE day = ?", bind: { SQLiteDB.bindInt($0, 1, day) }) { stmt in
+            let other = SQLiteDB.columnRawBytes(stmt, 0) { CompactID(stored: $0) }
+            guard let other, other != id, batch.messages[other] == nil else { return }
+            others = max(others, try SQLiteDB.columnRawBytes(stmt, 1, context) ?? 0)
+        }
+        for (other, message) in batch.messages where other != id && message.day == day {
+            others = max(others, try message.data.withUnsafeBytes(context))
+        }
+        try db.execute("UPDATE daily_stat SET value = ? WHERE day = ? AND provider = ? AND model = ? AND key = ?") { stmt in
+            SQLiteDB.bindInt(stmt, 1, others)
+            bindKey(stmt, 2)
+        }
     }
 
-    private static func advisorKey(messageID: String, position: Int) -> String {
-        "\(messageID):advisor:\(position)"
+    /// Moves the totals from `old` advisor calls to `new` ones, each under its own model. A call keeps
+    /// the day it was first counted on.
+    private func recount(
+        _ new: [ClaudeLogParser.AdvisorUsage], replacing old: [StoredAdvisor], day: Int64, tokens: inout TokenBatch
+    ) -> [StoredAdvisor] {
+        guard !new.isEmpty || !old.isEmpty else { return [] }
+        let before = Dictionary(uniqueKeysWithValues: old.map { ($0.usage.position, $0) })
+        let after = Dictionary(uniqueKeysWithValues: new.map { ($0.position, $0) })
+        for stored in old where after[stored.usage.position] != stored.usage {
+            let usage = stored.usage, day = DayKey.string(fromDayNumber: stored.day)
+            tokens.addDaily(day: day, provider: .claude, model: usage.model, -usage.tokens)
+            if let band = ContextBand.of(usage.tokens) {
+                tokens.addLong(day: day, provider: .claude, model: usage.model, band: band, -usage.tokens)
+            }
+        }
+        return new.map { usage in
+            let stored = before[usage.position]
+            if let stored, stored.usage == usage { return stored }
+            let target = stored?.day ?? day
+            tokens.addTokens(day: DayKey.string(fromDayNumber: target), provider: .claude, model: usage.model, usage.tokens)
+            return StoredAdvisor(day: target, usage: usage)
+        }
     }
 
-    private func loadClaudeAdvisors(messageID: String) throws -> [StoredAdvisor] {
+    // MARK: Rows
+
+    private static var unreadable: ProviderError { .unexpected("A saved message can't be read") }
+
+    private func encode(day: Int64, model: Int64, tokens: TokenCounts, stats: MessageStats) throws -> [UInt8] {
+        try MessageData.encode(day: day, model: model, tokens: tokens, stats: stats) { try names.intern($0, .tool) }
+    }
+
+    private func savedMessage(_ id: CompactID) throws -> ClaudeBatch.Message? {
+        let row = try db.queryOne(
+            "SELECT day, data FROM claude_message WHERE id = ?", bind: { SQLiteDB.bindBlob($0, 1, id.bytes) }
+        ) { (SQLiteDB.columnInt($0, 0), SQLiteDB.columnRawBytes($0, 1) { Array($0) } ?? []) }
+        guard let (day, data) = row else { return nil }
         var advisors: [StoredAdvisor] = []
         try db.query("""
-        SELECT id, position, day, model, input, output, cache_write, cache_write_1h, cache_read
+        SELECT position, day, model, input, output, cache_write, cache_write_1h, cache_read
         FROM claude_advisor WHERE message_id = ? ORDER BY position
-        """, bind: { SQLiteDB.bindText($0, 1, messageID) }) { stmt in
-            advisors.append(StoredAdvisor(
-                id: SQLiteDB.columnText(stmt, 0),
-                day: SQLiteDB.columnText(stmt, 2),
-                usage: ClaudeLogParser.AdvisorUsage(
-                    position: Int(SQLiteDB.columnInt(stmt, 1)),
-                    model: SQLiteDB.columnText(stmt, 3),
-                    tokens: TokenCounts(
-                        input: SQLiteDB.columnInt(stmt, 4),
-                        output: SQLiteDB.columnInt(stmt, 5),
-                        cacheWrite: SQLiteDB.columnInt(stmt, 6),
-                        cacheWrite1h: SQLiteDB.columnInt(stmt, 7),
-                        cacheRead: SQLiteDB.columnInt(stmt, 8)))))
+        """, bind: { SQLiteDB.bindBlob($0, 1, id.bytes) }) { stmt in
+            guard let model = try names.string(SQLiteDB.columnInt(stmt, 2)) else { throw Self.unreadable }
+            advisors.append(StoredAdvisor(day: SQLiteDB.columnInt(stmt, 1), usage: ClaudeLogParser.AdvisorUsage(
+                position: Int(SQLiteDB.columnInt(stmt, 0)), model: model, tokens: Self.tokens(stmt, from: 3))))
         }
-        return advisors
+        return ClaudeBatch.Message(day: day, data: data, advisors: advisors, advisorsChanged: false, isSaved: true)
     }
 
-    /// Reconciles stored advisor calls for a message against `desired`, undoing and deleting stale
-    /// entries and recording any new or updated ones under their own models.
-    private func syncClaudeAdvisors(
-        messageID: String, day: String, existing: [StoredAdvisor], desired: [ClaudeLogParser.AdvisorUsage],
-        tokens: inout TokenBatch
-    ) throws {
-        let existingByID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
-        let desiredByID = Dictionary(uniqueKeysWithValues: desired.map { (Self.advisorKey(messageID: messageID, position: $0.position), $0) })
+    private func isSaved(event id: CompactID) throws -> Bool {
+        try db.queryOne("SELECT 1 FROM claude_event WHERE id = ?", bind: { SQLiteDB.bindBlob($0, 1, id.bytes) }) { _ in true } ?? false
+    }
 
-        for (advisorID, old) in existingByID {
-            guard desiredByID[advisorID] != old.usage else { continue }
-            tokens.addDaily(day: old.day, provider: .claude, model: old.usage.model, -old.usage.tokens)
-            if let band = ContextBand.of(old.usage.tokens) {
-                tokens.addLong(day: old.day, provider: .claude, model: old.usage.model, band: band, -old.usage.tokens)
-            }
-            if desiredByID[advisorID] == nil {
-                try db.execute("DELETE FROM claude_advisor WHERE id = ?") { SQLiteDB.bindText($0, 1, advisorID) }
+    private func savedStamps() throws -> [String: FileStamp] {
+        var stamps: [String: FileStamp] = [:]
+        try db.query("SELECT dir, name, inode, size, mtime FROM file_cursor") { stmt in
+            guard let directory = try names.string(SQLiteDB.columnInt(stmt, 0)) else { return }
+            stamps[directory + SQLiteDB.columnText(stmt, 1)] = FileStamp(
+                inode: SQLiteDB.columnInt(stmt, 2), size: SQLiteDB.columnInt(stmt, 3), mtime: SQLiteDB.columnInt(stmt, 4))
+        }
+        return stamps
+    }
+
+    private func savedCursor(_ path: String) throws -> Cursor? {
+        let path = LogPath(path)
+        guard let directory = try names.find(path.directory, .directory) else { return nil }
+        return try db.queryOne(
+            "SELECT inode, size, mtime, offset, state FROM file_cursor WHERE dir = ? AND name = ?",
+            bind: { SQLiteDB.bindInt($0, 1, directory); SQLiteDB.bindText($0, 2, path.name) }
+        ) { stmt in
+            Cursor(
+                stamp: FileStamp(inode: SQLiteDB.columnInt(stmt, 0), size: SQLiteDB.columnInt(stmt, 1), mtime: SQLiteDB.columnInt(stmt, 2)),
+                offset: SQLiteDB.columnInt(stmt, 3),
+                session: try SQLiteDB.columnRawBytes(stmt, 4) { try ClaudeLogParser.Session.decode($0, modelName: names.string) } ?? nil)
+        }
+    }
+
+    /// Writes the waiting rows in key order, so each page is visited once, and empties them.
+    private func writeRows(of batch: inout ClaudeBatch) throws {
+        for id in batch.messages.keys { batch.known?.insert(id) }
+        for id in batch.events.keys { batch.known?.insert(id) }
+        let messages = batch.messages.sorted { $0.key < $1.key }
+        try db.withPrepared("INSERT OR REPLACE INTO claude_message (id, day, data) VALUES (?, ?, ?)") { stmt in
+            for (id, message) in messages {
+                SQLiteDB.bindBlob(stmt, 1, id.bytes)
+                SQLiteDB.bindInt(stmt, 2, message.day)
+                SQLiteDB.bindBlob(stmt, 3, message.data)
+                try db.stepPrepared(stmt)
             }
         }
-        for advisor in desired {
-            let advisorID = Self.advisorKey(messageID: messageID, position: advisor.position)
-            if let old = existingByID[advisorID], old.usage == advisor { continue }
-            let targetDay = existingByID[advisorID]?.day ?? day
-            tokens.addTokens(day: targetDay, provider: .claude, model: advisor.model, advisor.tokens)
+        for (id, message) in messages where message.advisorsChanged {
+            if message.isSaved {
+                try db.execute("DELETE FROM claude_advisor WHERE message_id = ?") { SQLiteDB.bindBlob($0, 1, id.bytes) }
+            }
+            for advisor in message.advisors {
+                let model = try names.intern(advisor.usage.model, .model)
+                try db.execute("""
+                INSERT INTO claude_advisor (message_id, position, day, model, input, output, cache_write, cache_write_1h, cache_read)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """) { stmt in
+                    SQLiteDB.bindBlob(stmt, 1, id.bytes)
+                    SQLiteDB.bindInt(stmt, 2, Int64(advisor.usage.position))
+                    SQLiteDB.bindInt(stmt, 3, advisor.day)
+                    SQLiteDB.bindInt(stmt, 4, model)
+                    Self.bind(advisor.usage.tokens, to: stmt, from: 5)
+                }
+            }
+        }
+        try db.withPrepared("INSERT INTO claude_event (id, day) VALUES (?, ?)") { stmt in
+            for (id, day) in batch.events.sorted(by: { $0.key < $1.key }) {
+                SQLiteDB.bindBlob(stmt, 1, id.bytes)
+                SQLiteDB.bindInt(stmt, 2, day)
+                try db.stepPrepared(stmt)
+            }
+        }
+        let cursors = try batch.cursors.map { path, cursor in
+            let path = LogPath(path)
+            return (directory: try names.intern(path.directory, .directory), name: path.name, cursor: cursor)
+        }.sorted { ($0.directory, $0.name) < ($1.directory, $1.name) }
+        for (directory, name, cursor) in cursors {
+            let state = try cursor.session?.encodeCompact { try names.intern($0, .model) }
             try db.execute("""
-            INSERT OR REPLACE INTO claude_advisor
-                (id, message_id, position, day, model, input, output, cache_write, cache_write_1h, cache_read)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO file_cursor (dir, name, inode, size, mtime, offset, state) VALUES (?, ?, ?, ?, ?, ?, ?)
             """) { stmt in
-                SQLiteDB.bindText(stmt, 1, advisorID)
-                SQLiteDB.bindText(stmt, 2, messageID)
-                SQLiteDB.bindInt(stmt, 3, Int64(advisor.position))
-                SQLiteDB.bindText(stmt, 4, targetDay)
-                SQLiteDB.bindText(stmt, 5, advisor.model)
-                SQLiteDB.bindInt(stmt, 6, advisor.tokens.input)
-                SQLiteDB.bindInt(stmt, 7, advisor.tokens.output)
-                SQLiteDB.bindInt(stmt, 8, advisor.tokens.cacheWrite)
-                SQLiteDB.bindInt(stmt, 9, advisor.tokens.cacheWrite1h)
-                SQLiteDB.bindInt(stmt, 10, advisor.tokens.cacheRead)
+                SQLiteDB.bindInt(stmt, 1, directory)
+                SQLiteDB.bindText(stmt, 2, name)
+                SQLiteDB.bindInt(stmt, 3, cursor.stamp.inode)
+                SQLiteDB.bindInt(stmt, 4, cursor.stamp.size)
+                SQLiteDB.bindInt(stmt, 5, cursor.stamp.mtime)
+                SQLiteDB.bindInt(stmt, 6, cursor.offset)
+                if let state { SQLiteDB.bindBlob(stmt, 7, state) } else { SQLiteDB.bindNull(stmt, 7) }
             }
         }
+        batch.messages = [:]
+        batch.events = [:]
+        batch.cursors = [:]
+    }
+
+    private static func tokens(_ stmt: OpaquePointer, from column: Int32) -> TokenCounts {
+        TokenCounts(
+            input: SQLiteDB.columnInt(stmt, column), output: SQLiteDB.columnInt(stmt, column + 1),
+            cacheWrite: SQLiteDB.columnInt(stmt, column + 2), cacheWrite1h: SQLiteDB.columnInt(stmt, column + 3),
+            cacheRead: SQLiteDB.columnInt(stmt, column + 4))
+    }
+
+    private static func bind(_ t: TokenCounts, to stmt: OpaquePointer, from index: Int32) {
+        SQLiteDB.bindInt(stmt, index, t.input)
+        SQLiteDB.bindInt(stmt, index + 1, t.output)
+        SQLiteDB.bindInt(stmt, index + 2, t.cacheWrite)
+        SQLiteDB.bindInt(stmt, index + 3, t.cacheWrite1h)
+        SQLiteDB.bindInt(stmt, index + 4, t.cacheRead)
+    }
+
+    /// The key of a daily table's row, as it's stored. `last` is the band or counter, if it has one.
+    private struct RowKey: Hashable, Comparable {
+        var day: Int64
+        var provider: Int64
+        var model: Int64
+        var last: Int64 = 0
+
+        static func < (a: RowKey, b: RowKey) -> Bool {
+            (a.day, a.provider, a.model, a.last) < (b.day, b.provider, b.model, b.last)
+        }
+
+        func bind(to stmt: OpaquePointer, hasLast: Bool) {
+            SQLiteDB.bindInt(stmt, 1, day)
+            SQLiteDB.bindInt(stmt, 2, provider)
+            SQLiteDB.bindInt(stmt, 3, model)
+            if hasLast { SQLiteDB.bindInt(stmt, 4, last) }
+        }
+    }
+
+    private func rowKey(day: String, provider: ProviderID, model: String, last: Int64 = 0) throws -> RowKey {
+        guard let number = DayKey.dayNumber(for: day) else { throw ProviderError.unexpected("Not a day: \(day)") }
+        return RowKey(day: number, provider: provider.code, model: try names.intern(model, .model), last: last)
     }
 
     // MARK: Activity stats
 
     func write(_ batch: StatBatch) throws {
-        if !batch.sums.isEmpty {
+        // Numbered in name order, most rows are read back in the order `stats` returns them.
+        for key in Set(batch.sums.keys.map(\.key)).union(batch.maxima.keys.map(\.key)).sorted() { _ = try names.intern(key, .statKey) }
+        func save(_ values: [StatBatch.Slot: Int64], where isKept: (Int64) -> Bool, update: String) throws {
+            let rows = try values.filter { isKept($0.value) }.map { slot, value in
+                (key: try rowKey(day: slot.day, provider: slot.provider, model: slot.model, last: names.intern(slot.key, .statKey)), value: value)
+            }.sorted { $0.key < $1.key }
+            guard !rows.isEmpty else { return }
             try db.withPrepared("""
             INSERT INTO daily_stat (day, provider, model, key, value) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(day, provider, model, key) DO UPDATE SET value = value + excluded.value
+            ON CONFLICT(day, provider, model, key) DO UPDATE SET value = \(update)
             """) { stmt in
-                for (slot, value) in batch.sums where value != 0 {
-                    SQLiteDB.bindText(stmt, 1, slot.day)
-                    SQLiteDB.bindText(stmt, 2, slot.provider.rawValue)
-                    SQLiteDB.bindText(stmt, 3, slot.model)
-                    SQLiteDB.bindText(stmt, 4, slot.key)
+                for (key, value) in rows {
+                    key.bind(to: stmt, hasLast: true)
                     SQLiteDB.bindInt(stmt, 5, value)
                     try db.stepPrepared(stmt)
                 }
             }
         }
-        if !batch.maxima.isEmpty {
-            try db.withPrepared("""
-            INSERT INTO daily_stat (day, provider, model, key, value) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(day, provider, model, key) DO UPDATE SET value = max(value, excluded.value)
-            """) { stmt in
-                for (slot, value) in batch.maxima where value > 0 {
-                    SQLiteDB.bindText(stmt, 1, slot.day)
-                    SQLiteDB.bindText(stmt, 2, slot.provider.rawValue)
-                    SQLiteDB.bindText(stmt, 3, slot.model)
-                    SQLiteDB.bindText(stmt, 4, slot.key)
-                    SQLiteDB.bindInt(stmt, 5, value)
-                    try db.stepPrepared(stmt)
-                }
-            }
-        }
+        try save(batch.sums, where: { $0 != 0 }, update: "value + excluded.value")
+        try save(batch.maxima, where: { $0 > 0 }, update: "max(value, excluded.value)")
     }
 
     func flush(_ batch: TokenBatch) throws {
-        if !batch.daily.isEmpty {
+        try flush(
+            batch.daily.map { (try rowKey(day: $0.key.day, provider: $0.key.provider, model: $0.key.model), $0.value) },
+            lowered: batch.dailyTouchedNegative.map { try rowKey(day: $0.day, provider: $0.provider, model: $0.model) },
+            table: "daily_usage", last: nil)
+        try flush(
+            batch.long.map { (try rowKey(day: $0.key.day, provider: $0.key.provider, model: $0.key.model, last: $0.key.band), $0.value) },
+            lowered: batch.longTouchedNegative.map { try rowKey(day: $0.day, provider: $0.provider, model: $0.model, last: $0.band) },
+            table: "daily_long_context", last: "band")
+    }
+
+    /// Adds token changes to a daily table, then drops those of the `lowered` rows that came to nothing.
+    private func flush(_ rows: [(key: RowKey, tokens: TokenCounts)], lowered: [RowKey], table: String, last: String?) throws {
+        let columns = ["day", "provider", "model"] + (last.map { [$0] } ?? [])
+        let counts = ["input", "output", "cache_write", "cache_write_1h", "cache_read"]
+        let dropped = Set(lowered)
+        let kept = rows.filter { !($0.tokens == TokenCounts() && dropped.contains($0.key)) }
+        if !kept.isEmpty {
+            let names = columns + counts
             try db.withPrepared("""
-            INSERT INTO daily_usage (day, provider, model, input, output, cache_write, cache_write_1h, cache_read)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(day, provider, model) DO UPDATE SET
-                input = input + excluded.input,
-                output = output + excluded.output,
-                cache_write = cache_write + excluded.cache_write,
-                cache_write_1h = cache_write_1h + excluded.cache_write_1h,
-                cache_read = cache_read + excluded.cache_read
+            INSERT INTO \(table) (\(names.joined(separator: ", "))) VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))
+            ON CONFLICT(\(columns.joined(separator: ", "))) DO UPDATE SET \(counts.map { "\($0) = \($0) + excluded.\($0)" }.joined(separator: ", "))
             """) { stmt in
-                for (key, t) in batch.daily {
-                    if t == TokenCounts() && batch.dailyTouchedNegative.contains(key) { continue }
-                    SQLiteDB.bindText(stmt, 1, key.day)
-                    SQLiteDB.bindText(stmt, 2, key.provider.rawValue)
-                    SQLiteDB.bindText(stmt, 3, key.model)
-                    SQLiteDB.bindInt(stmt, 4, t.input)
-                    SQLiteDB.bindInt(stmt, 5, t.output)
-                    SQLiteDB.bindInt(stmt, 6, t.cacheWrite)
-                    SQLiteDB.bindInt(stmt, 7, t.cacheWrite1h)
-                    SQLiteDB.bindInt(stmt, 8, t.cacheRead)
+                for (key, tokens) in kept.sorted(by: { $0.key < $1.key }) {
+                    key.bind(to: stmt, hasLast: last != nil)
+                    Self.bind(tokens, to: stmt, from: Int32(columns.count) + 1)
                     try db.stepPrepared(stmt)
                 }
             }
         }
-        if !batch.dailyTouchedNegative.isEmpty {
-            try db.withPrepared("""
-            DELETE FROM daily_usage
-            WHERE day = ? AND provider = ? AND model = ?
-              AND input = 0 AND output = 0 AND cache_write = 0 AND cache_write_1h = 0 AND cache_read = 0
-            """) { stmt in
-                for key in batch.dailyTouchedNegative {
-                    SQLiteDB.bindText(stmt, 1, key.day)
-                    SQLiteDB.bindText(stmt, 2, key.provider.rawValue)
-                    SQLiteDB.bindText(stmt, 3, key.model)
-                    try db.stepPrepared(stmt)
-                }
-            }
-        }
-        if !batch.long.isEmpty {
-            try db.withPrepared("""
-            INSERT INTO daily_long_context (day, provider, model, band, input, output, cache_write, cache_write_1h, cache_read)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(day, provider, model, band) DO UPDATE SET
-                input = input + excluded.input,
-                output = output + excluded.output,
-                cache_write = cache_write + excluded.cache_write,
-                cache_write_1h = cache_write_1h + excluded.cache_write_1h,
-                cache_read = cache_read + excluded.cache_read
-            """) { stmt in
-                for (key, t) in batch.long {
-                    if t == TokenCounts() && batch.longTouchedNegative.contains(key) { continue }
-                    SQLiteDB.bindText(stmt, 1, key.day)
-                    SQLiteDB.bindText(stmt, 2, key.provider.rawValue)
-                    SQLiteDB.bindText(stmt, 3, key.model)
-                    SQLiteDB.bindInt(stmt, 4, key.band)
-                    SQLiteDB.bindInt(stmt, 5, t.input)
-                    SQLiteDB.bindInt(stmt, 6, t.output)
-                    SQLiteDB.bindInt(stmt, 7, t.cacheWrite)
-                    SQLiteDB.bindInt(stmt, 8, t.cacheWrite1h)
-                    SQLiteDB.bindInt(stmt, 9, t.cacheRead)
-                    try db.stepPrepared(stmt)
-                }
-            }
-        }
-        if !batch.longTouchedNegative.isEmpty {
-            try db.withPrepared("""
-            DELETE FROM daily_long_context
-            WHERE day = ? AND provider = ? AND model = ? AND band = ?
-              AND input = 0 AND output = 0 AND cache_write = 0 AND cache_write_1h = 0 AND cache_read = 0
-            """) { stmt in
-                for key in batch.longTouchedNegative {
-                    SQLiteDB.bindText(stmt, 1, key.day)
-                    SQLiteDB.bindText(stmt, 2, key.provider.rawValue)
-                    SQLiteDB.bindText(stmt, 3, key.model)
-                    SQLiteDB.bindInt(stmt, 4, key.band)
+        if !lowered.isEmpty {
+            try db.withPrepared("DELETE FROM \(table) WHERE \((columns.map { "\($0) = ?" } + counts.map { "\($0) = 0" }).joined(separator: " AND "))") { stmt in
+                for key in lowered.sorted() {
+                    key.bind(to: stmt, hasLast: last != nil)
                     try db.stepPrepared(stmt)
                 }
             }
@@ -740,11 +708,23 @@ public actor UsageStore {
     /// Drops Claude message ids older than the retention window. Returns the number removed.
     @discardableResult
     public func pruneClaudeMessages(now: Date = Date()) throws -> Int {
-        let cutoff = DayKey.daysAgo(Self.claudeMessageRetentionDays, from: now)
-        try db.execute("DELETE FROM claude_message WHERE day < ?") { SQLiteDB.bindText($0, 1, cutoff) }
-        let removed = db.changes
-        try db.execute("DELETE FROM claude_advisor WHERE day < ?") { SQLiteDB.bindText($0, 1, cutoff) }
-        try db.execute("DELETE FROM claude_event WHERE day < ?") { SQLiteDB.bindText($0, 1, cutoff) }
+        let cutoff = DayKey.dayBounds(from: DayKey.daysAgo(Self.claudeMessageRetentionDays, from: now))
+        var removed = 0, removedAny = false
+        try write {
+            for table in ["claude_message", "claude_advisor", "claude_event"] {
+                try db.execute("DELETE FROM \(table) WHERE day < ? OR (day >= ? AND day < ?)") { stmt in
+                    SQLiteDB.bindInt(stmt, 1, cutoff.first)
+                    SQLiteDB.bindInt(stmt, 2, DayKey.irregularBase)
+                    SQLiteDB.bindInt(stmt, 3, cutoff.firstIrregular)
+                }
+                if table == "claude_message" { removed = db.changes }
+                removedAny = removedAny || db.changes > 0
+            }
+        }
+        if removedAny {
+            // Give the freed pages back. The file shrinks when the log is folded into it.
+            try? db.exec("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(PASSIVE)")
+        }
         return removed
     }
 
@@ -755,210 +735,165 @@ public actor UsageStore {
             SQLiteDB.columnOptionalText($0, 0)
         } ?? nil
         guard last != today else { return }
+        // Moved from version 1 while the database was too busy to be rebuilt.
+        if try !HistorySchema.canShrink(db) { HistorySchema.compact(db) }
         try pruneClaudeMessages(now: now)
         try db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('claude_message_pruned', ?)") {
             SQLiteDB.bindText($0, 1, today)
         }
     }
 
-    /// A new response's tokens, in the daily totals and, if it was long, its Context Band.
-    func addTokens(day: String, provider: ProviderID, model: String, _ t: TokenCounts) throws {
-        try addDaily(day: day, provider: provider, model: model, t)
-        if let band = ContextBand.of(t) {
-            try addLong(day: day, provider: provider, model: model, band: band, t)
-        }
-    }
-
-    func addDaily(day: String, provider: ProviderID, model: String, _ t: TokenCounts) throws {
-        try db.execute("""
-        INSERT INTO daily_usage (day, provider, model, input, output, cache_write, cache_write_1h, cache_read)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(day, provider, model) DO UPDATE SET
-            input = input + excluded.input,
-            output = output + excluded.output,
-            cache_write = cache_write + excluded.cache_write,
-            cache_write_1h = cache_write_1h + excluded.cache_write_1h,
-            cache_read = cache_read + excluded.cache_read
-        """) { stmt in
-            SQLiteDB.bindText(stmt, 1, day)
-            SQLiteDB.bindText(stmt, 2, provider.rawValue)
-            SQLiteDB.bindText(stmt, 3, model)
-            SQLiteDB.bindInt(stmt, 4, t.input)
-            SQLiteDB.bindInt(stmt, 5, t.output)
-            SQLiteDB.bindInt(stmt, 6, t.cacheWrite)
-            SQLiteDB.bindInt(stmt, 7, t.cacheWrite1h)
-            SQLiteDB.bindInt(stmt, 8, t.cacheRead)
-        }
-        if t.input < 0 || t.output < 0 || t.cacheWrite < 0 || t.cacheWrite1h < 0 || t.cacheRead < 0 {
-            try db.execute("""
-            DELETE FROM daily_usage
-            WHERE day = ? AND provider = ? AND model = ?
-              AND input = 0 AND output = 0 AND cache_write = 0 AND cache_write_1h = 0 AND cache_read = 0
-            """) { stmt in
-                SQLiteDB.bindText(stmt, 1, day)
-                SQLiteDB.bindText(stmt, 2, provider.rawValue)
-                SQLiteDB.bindText(stmt, 3, model)
-            }
-        }
-    }
-
-    func addLong(day: String, provider: ProviderID, model: String, band: Int64, _ t: TokenCounts) throws {
-        try db.execute("""
-        INSERT INTO daily_long_context (day, provider, model, band, input, output, cache_write, cache_write_1h, cache_read)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(day, provider, model, band) DO UPDATE SET
-            input = input + excluded.input,
-            output = output + excluded.output,
-            cache_write = cache_write + excluded.cache_write,
-            cache_write_1h = cache_write_1h + excluded.cache_write_1h,
-            cache_read = cache_read + excluded.cache_read
-        """) { stmt in
-            SQLiteDB.bindText(stmt, 1, day)
-            SQLiteDB.bindText(stmt, 2, provider.rawValue)
-            SQLiteDB.bindText(stmt, 3, model)
-            SQLiteDB.bindInt(stmt, 4, band)
-            SQLiteDB.bindInt(stmt, 5, t.input)
-            SQLiteDB.bindInt(stmt, 6, t.output)
-            SQLiteDB.bindInt(stmt, 7, t.cacheWrite)
-            SQLiteDB.bindInt(stmt, 8, t.cacheWrite1h)
-            SQLiteDB.bindInt(stmt, 9, t.cacheRead)
-        }
-        if t.input < 0 || t.output < 0 || t.cacheWrite < 0 || t.cacheWrite1h < 0 || t.cacheRead < 0 {
-            try db.execute("""
-            DELETE FROM daily_long_context
-            WHERE day = ? AND provider = ? AND model = ? AND band = ?
-              AND input = 0 AND output = 0 AND cache_write = 0 AND cache_write_1h = 0 AND cache_read = 0
-            """) { stmt in
-                SQLiteDB.bindText(stmt, 1, day)
-                SQLiteDB.bindText(stmt, 2, provider.rawValue)
-                SQLiteDB.bindText(stmt, 3, model)
-                SQLiteDB.bindInt(stmt, 4, band)
-            }
-        }
-    }
-
     // MARK: Queries
 
-    /// Daily rows with `day >= since` (inclusive), optionally for one provider.
+    /// Daily rows with `day >= since` (inclusive), optionally for one provider, sorted by day, provider
+    /// and model.
     public func daily(since: String, provider: ProviderID? = nil) throws -> [DailyUsage] {
-        let longSQL = provider == nil
-            ? "SELECT day, provider, model, band, input, output, cache_write, cache_write_1h, cache_read FROM daily_long_context WHERE day >= ?"
-            : "SELECT day, provider, model, band, input, output, cache_write, cache_write_1h, cache_read FROM daily_long_context WHERE day >= ? AND provider = ?"
-        let usageSQL = provider == nil
-            ? "SELECT day, provider, model, input, output, cache_write, cache_write_1h, cache_read FROM daily_usage WHERE day >= ?"
-            : "SELECT day, provider, model, input, output, cache_write, cache_write_1h, cache_read FROM daily_usage WHERE day >= ? AND provider = ?"
-
-        struct Key: Hashable {
-            var day: String
-            var provider: ProviderID
-            var model: String
+        try db.read {
+            let models = try names.list(.model)
+            var long: [RowOrder: [Int64: TokenCounts]] = [:]
+            try readDaily(
+                "SELECT day, provider, model, band, input, output, cache_write, cache_write_1h, cache_read FROM daily_long_context",
+                since: since, provider: provider, models: models
+            ) { stmt, order in long[order, default: [:]][SQLiteDB.columnInt(stmt, 3)] = Self.tokens(stmt, from: 4) }
+            var rows: [(order: RowOrder, value: TokenCounts)] = []
+            try readDaily(
+                "SELECT day, provider, model, input, output, cache_write, cache_write_1h, cache_read FROM daily_usage",
+                since: since, provider: provider, models: models
+            ) { stmt, order in rows.append((order, Self.tokens(stmt, from: 3))) }
+            return Self.sorted(rows, since: since) { day, order, tokens in
+                DailyUsage(day: day, provider: order.provider, model: models.names[order.model], tokens: tokens, long: long[order] ?? [:])
+            }
         }
-
-        var long: [Key: [Int64: TokenCounts]] = [:]
-        try db.query(longSQL, bind: { stmt in
-            SQLiteDB.bindText(stmt, 1, since)
-            if let provider { SQLiteDB.bindText(stmt, 2, provider.rawValue) }
-        }) { stmt in
-            guard let prov = SQLiteDB.columnProvider(stmt, 1) else { return }
-            let key = Key(day: SQLiteDB.columnText(stmt, 0), provider: prov, model: SQLiteDB.columnText(stmt, 2))
-            long[key, default: [:]][SQLiteDB.columnInt(stmt, 3)] = TokenCounts(
-                input: SQLiteDB.columnInt(stmt, 4),
-                output: SQLiteDB.columnInt(stmt, 5),
-                cacheWrite: SQLiteDB.columnInt(stmt, 6),
-                cacheWrite1h: SQLiteDB.columnInt(stmt, 7),
-                cacheRead: SQLiteDB.columnInt(stmt, 8))
-        }
-
-        var rows: [DailyUsage] = []
-        try db.query(usageSQL, bind: { stmt in
-            SQLiteDB.bindText(stmt, 1, since)
-            if let provider { SQLiteDB.bindText(stmt, 2, provider.rawValue) }
-        }) { stmt in
-            guard let prov = SQLiteDB.columnProvider(stmt, 1) else { return }
-            let day = SQLiteDB.columnText(stmt, 0)
-            let model = SQLiteDB.columnText(stmt, 2)
-            let key = Key(day: day, provider: prov, model: model)
-            rows.append(DailyUsage(
-                day: day,
-                provider: prov,
-                model: model,
-                tokens: TokenCounts(
-                    input: SQLiteDB.columnInt(stmt, 3),
-                    output: SQLiteDB.columnInt(stmt, 4),
-                    cacheWrite: SQLiteDB.columnInt(stmt, 5),
-                    cacheWrite1h: SQLiteDB.columnInt(stmt, 6),
-                    cacheRead: SQLiteDB.columnInt(stmt, 7)),
-                long: long[key] ?? [:]))
-        }
-        return rows
     }
 
-    /// Activity counters with `day >= since`, optionally filtered by provider and/or key prefix.
+    /// Activity counters with `day >= since`, optionally filtered by provider and/or key prefix, sorted
+    /// by day, provider, model and key.
     public func stats(since: String, provider: ProviderID? = nil, keyPrefix: String? = nil) throws -> [DailyStat] {
-        let prefix = (keyPrefix?.isEmpty == false) ? keyPrefix : nil
-        let upperBytes = prefix.flatMap { Self.prefixUpperBound($0) }
+        try db.read {
+            let keys = try names.list(.statKey), prefix = (keyPrefix ?? "").utf8
+            let wanted = keys.names.map { prefix.isEmpty || $0.utf8.starts(with: prefix) }
+            guard wanted.contains(true) else { return [] }
+            let models = try names.list(.model)
+            var rows: [(order: RowOrder, value: Int64)] = []
+            try readDaily(
+                "SELECT day, provider, model, key, value FROM daily_stat", since: since, provider: provider, models: models
+            ) { stmt, order in
+                guard let key = keys.place(SQLiteDB.columnInt(stmt, 3)) else { throw Self.unnamed }
+                if wanted[key] { rows.append((order.with(key: key), SQLiteDB.columnInt(stmt, 4))) }
+            }
+            return Self.sorted(rows, since: since) { day, order, value in
+                DailyStat(day: day, provider: order.provider, model: models.names[order.model], key: keys.names[order.key], value: value)
+            }
+        }
+    }
 
-        var sql = "SELECT day, provider, model, key, value FROM daily_stat WHERE day >= ?"
-        if provider != nil { sql += " AND provider = ?" }
-        if prefix != nil {
-            sql += upperBytes != nil ? " AND key >= ? AND key < ?" : " AND key >= ?"
+    private static var unnamed: ProviderError { .unexpected("A saved total has no name") }
+
+    /// Where a row goes among the others: by day, then by its Provider's, model's and key's names as
+    /// text sorts. Their places share one number, since comparing strings would be most of a query.
+    private struct RowOrder: Hashable, Comparable {
+        var day: Int64
+        private var places: UInt64
+
+        init(day: Int64, provider: ProviderID, model: Int) {
+            let place: UInt64 = switch provider {
+            case .antigravity: 0
+            case .claude: 1
+            case .gemini: 2
+            }
+            self.day = day
+            places = place << 62 | UInt64(model) << 31
         }
 
-        var rows: [DailyStat] = []
-        var lastModelBytes: [UInt8] = []
-        var lastModel = ""
-        var lastKeyBytes: [UInt8] = []
-        var lastKey = ""
+        func with(key: Int) -> RowOrder {
+            var order = self
+            order.places |= UInt64(key)
+            return order
+        }
 
-        try db.query(sql, bind: { stmt in
-            var idx: Int32 = 1
-            SQLiteDB.bindText(stmt, idx, since); idx += 1
-            if let provider {
-                SQLiteDB.bindText(stmt, idx, provider.rawValue); idx += 1
+        /// Whether only the key differs.
+        func isInGroup(of other: RowOrder) -> Bool {
+            day == other.day && places >> 31 == other.places >> 31
+        }
+
+        var provider: ProviderID {
+            switch places >> 62 {
+            case 0: .antigravity
+            case 1: .claude
+            default: .gemini
             }
-            if let prefix {
-                SQLiteDB.bindText(stmt, idx, prefix); idx += 1
-                if let upperBytes {
-                    upperBytes.withUnsafeBufferPointer { SQLiteDB.bindBytesAsText(stmt, idx, $0) }
-                }
-            }
+        }
+        var model: Int { Int(places >> 31 & 0x7FFF_FFFF) }
+        var key: Int { Int(places & 0x7FFF_FFFF) }
+
+        static func < (a: RowOrder, b: RowOrder) -> Bool {
+            a.day == b.day ? a.places < b.places : a.day < b.day
+        }
+    }
+
+    /// Reads a daily table whose first columns are day, provider and model. Days that aren't in the
+    /// Gregorian calendar all come along; `sorted` drops the ones before `since`.
+    private func readDaily(
+        _ select: String, since: String, provider: ProviderID?, models: StringTable.Listing,
+        row: (OpaquePointer, RowOrder) throws -> Void
+    ) throws {
+        try db.query(select + (provider == nil ? " WHERE day >= ?" : " WHERE day >= ? AND provider = ?"), bind: { stmt in
+            SQLiteDB.bindInt(stmt, 1, DayKey.firstDay(notBefore: since))
+            if let provider { SQLiteDB.bindInt(stmt, 2, provider.code) }
         }) { stmt in
-            guard let prov = SQLiteDB.columnProvider(stmt, 1) else { return }
-            let day = SQLiteDB.columnText(stmt, 0)
-            let model = Self.internColumnText(stmt, 2, lastBytes: &lastModelBytes, lastString: &lastModel)
-            let key = Self.internColumnText(stmt, 3, lastBytes: &lastKeyBytes, lastString: &lastKey)
-            let value = SQLiteDB.columnInt(stmt, 4)
-            rows.append(DailyStat(day: day, provider: prov, model: model, key: key, value: value))
+            guard let provider = ProviderID(code: SQLiteDB.columnInt(stmt, 1)) else { return }
+            guard let model = models.place(SQLiteDB.columnInt(stmt, 2)) else { throw Self.unnamed }
+            try row(stmt, RowOrder(day: SQLiteDB.columnInt(stmt, 0), provider: provider, model: model))
         }
-        return rows
     }
 
-    @inline(__always)
-    private static func internColumnText(
-        _ stmt: OpaquePointer, _ col: Int32, lastBytes: inout [UInt8], lastString: inout String
-    ) -> String {
-        guard let ptr = sqlite3_column_text(stmt, col) else { return "" }
-        let len = Int(sqlite3_column_bytes(stmt, col))
-        if len > 15, len == lastBytes.count, lastBytes.withUnsafeBufferPointer({ memcmp($0.baseAddress!, ptr, len) == 0 }) {
-            return lastString
+    /// Rows come grouped by day, Provider and model, with each group's keys mostly in order. So it's the
+    /// groups that get sorted, which are far fewer.
+    private static func sorted<Value, Row>(
+        _ rows: [(order: RowOrder, value: Value)], since: String, _ make: (_ day: String, RowOrder, Value) -> Row
+    ) -> [Row] {
+        var rows = rows
+        var groups: [Range<Int>] = []
+        rows.withUnsafeMutableBufferPointer { all in
+            var start = 0
+            while start < all.count {
+                var end = start + 1, isSorted = true
+                while end < all.count, all[end].order.isInGroup(of: all[start].order) {
+                    if all[end].order < all[end - 1].order { isSorted = false }
+                    end += 1
+                }
+                if !isSorted {
+                    var group = UnsafeMutableBufferPointer(rebasing: all[start..<end])
+                    group.sort { $0.order < $1.order }
+                }
+                groups.append(start..<end)
+                start = end
+            }
         }
-        let str = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
-        if len > 15 {
-            lastBytes.removeAll(keepingCapacity: true)
-            lastBytes.append(contentsOf: UnsafeBufferPointer(start: ptr, count: len))
-            lastString = str
+        if let last = rows.last, last.order.day >= DayKey.irregularBase {
+            // Those days' numbers don't say where they belong, but their text does.
+            let text = { (group: Range<Int>) in DayKey.string(fromDayNumber: rows[group.lowerBound].order.day) }
+            groups.removeAll { text($0).utf8.lexicographicallyPrecedes(since.utf8) }
+            groups.sort { a, b in
+                let x = rows[a.lowerBound].order, y = rows[b.lowerBound].order
+                return x.day == y.day ? x < y : text(a) < text(b)
+            }
+        } else {
+            groups.sort { rows[$0.lowerBound].order < rows[$1.lowerBound].order }
         }
-        return str
-    }
 
-    private static func prefixUpperBound(_ prefix: String) -> [UInt8]? {
-        var bytes = Array(prefix.utf8)
-        while let last = bytes.last, last == 0xFF {
-            bytes.removeLast()
+        var result: [Row] = [], lastDay: Int64?, day = ""
+        result.reserveCapacity(rows.count)
+        for group in groups {
+            for (order, value) in rows[group] {
+                if order.day != lastDay {
+                    day = DayKey.string(fromDayNumber: order.day)
+                    lastDay = order.day
+                }
+                result.append(make(day, order, value))
+            }
         }
-        guard !bytes.isEmpty else { return nil }
-        bytes[bytes.count - 1] += 1
-        return bytes
+        return result
     }
 
     // MARK: Internals
@@ -979,33 +914,6 @@ public actor UsageStore {
             size = Int64(st.st_size)
             mtime = Int64(st.st_mtimespec.tv_sec) * 1000 + Int64(st.st_mtimespec.tv_nsec / 1_000_000)
         }
-    }
-
-    private func loadResumableCursor(path: String) throws -> (offset: Int64, session: ClaudeLogParser.Session?)? {
-        try db.queryOne(
-            "SELECT offset, state FROM file_cursor WHERE path = ?",
-            bind: { SQLiteDB.bindText($0, 1, path) }
-        ) { stmt in
-            let offset = SQLiteDB.columnInt(stmt, 0)
-            let session = SQLiteDB.columnRawBytes(stmt, 1) { ClaudeLogParser.Session.decodeJSON($0) } ?? nil
-            return (offset, session)
-        }
-    }
-
-    private func loadResumableCursor(path: String, matching stamp: FileStamp) throws -> (offset: Int64, session: ClaudeLogParser.Session?)? {
-        try db.queryOne(
-            "SELECT inode, size, mtime, offset, state FROM file_cursor WHERE path = ?",
-            bind: { SQLiteDB.bindText($0, 1, path) }
-        ) { stmt -> (offset: Int64, session: ClaudeLogParser.Session?)? in
-            let oldStamp = FileStamp(
-                inode: SQLiteDB.columnInt(stmt, 0),
-                size: SQLiteDB.columnInt(stmt, 1),
-                mtime: SQLiteDB.columnInt(stmt, 2))
-            guard oldStamp.inode == stamp.inode, stamp.size > oldStamp.size || stamp == oldStamp else { return nil }
-            let offset = SQLiteDB.columnInt(stmt, 3)
-            let session = SQLiteDB.columnRawBytes(stmt, 4) { ClaudeLogParser.Session.decodeJSON($0) } ?? nil
-            return (offset, session)
-        } ?? nil
     }
 
     /// Recursively visits `*.jsonl` files using `getattrlistbulk(2)` in 64 KB chunks so each
@@ -1238,6 +1146,7 @@ public enum DayKey {
         var timeZoneIdentifier: String = ""
         var calendarIdentifier: Calendar.Identifier = .gregorian
         var day: String = ""
+        var number: Int64 = 0
         var hour: Int = 0
     }
 
@@ -1267,19 +1176,25 @@ public enum DayKey {
     }
 
     static func dayAndHour(for date: Date, calendar: Calendar = .current) -> (day: String, hour: Int) {
+        let moment = moment(for: date, calendar: calendar)
+        return (moment.day, moment.hour)
+    }
+
+    /// The local day a time falls on, as text and as a day number, and its hour.
+    static func moment(for date: Date, calendar: Calendar = .current) -> (day: String, number: Int64, hour: Int) {
         let t = date.timeIntervalSince1970
         guard t.isFinite, abs(t) < 1e15 else {
             let c = calendar.dateComponents([.year, .month, .day, .hour], from: date)
-            return (format(year: c.year!, month: c.month!, day: c.day!), c.hour!)
+            return (format(year: c.year!, month: c.month!, day: c.day!), dayNumber(year: c.year!, month: c.month!, day: c.day!), c.hour!)
         }
         let bucket = Int(floor(t / 3600.0)) & 63
         let tz = calendar.timeZone
         let tzID = tz.identifier
         let calID = calendar.identifier
-        if let hit = cache.withLock({ state -> (String, Int)? in
+        if let hit = cache.withLock({ state -> (String, Int64, Int)? in
             let e = state.slots[bucket]
             if t >= e.start && t < e.end && e.calendarIdentifier == calID && e.timeZoneIdentifier == tzID && e.timeZone == tz {
-                return (e.day, e.hour)
+                return (e.day, e.number, e.hour)
             }
             return nil
         }) {
@@ -1288,6 +1203,7 @@ public enum DayKey {
 
         let c = calendar.dateComponents([.year, .month, .day, .hour], from: date)
         let day = format(year: c.year!, month: c.month!, day: c.day!)
+        let number = dayNumber(year: c.year!, month: c.month!, day: c.day!)
         let hour = c.hour!
         if let interval = calendar.dateInterval(of: .hour, for: date) {
             let start = interval.start.timeIntervalSince1970
@@ -1296,11 +1212,92 @@ public enum DayKey {
                 cache.withLock { state in
                     state.slots[bucket] = HourCacheEntry(
                         start: start, end: end, timeZone: tz, timeZoneIdentifier: tzID,
-                        calendarIdentifier: calID, day: day, hour: hour)
+                        calendarIdentifier: calID, day: day, number: number, hour: hour)
                 }
             }
         }
-        return (day, hour)
+        return (day, number, hour)
+    }
+
+    // MARK: Day numbers
+
+    /// Days are saved as days since 1970-01-01. The keys come from the user's own calendar, though,
+    /// and one such as the Buddhist or Islamic has dates the Gregorian doesn't, like 2571-02-29. Those
+    /// are saved as this plus their digits, which no real day number reaches.
+    static let irregularBase: Int64 = 1 << 40
+
+    static func dayNumber(for date: Date, calendar: Calendar = .current) -> Int64 {
+        moment(for: date, calendar: calendar).number
+    }
+
+    /// nil if `string` isn't a key this makes. Otherwise `string(fromDayNumber:)` gives it back.
+    static func dayNumber(for string: String) -> Int64? {
+        var string = string
+        return string.withUTF8 { text in
+            let count = text.count
+            // A year is four digits, or more without leading zeros.
+            guard (10...14).contains(count), count == 10 || text[0] != 0x30, text[count - 6] == 0x2D, text[count - 3] == 0x2D else { return nil }
+            func number(_ range: Range<Int>) -> Int? {
+                var value = 0
+                for i in range {
+                    guard text[i] >= 0x30, text[i] <= 0x39 else { return nil }
+                    value = value * 10 + Int(text[i] - 0x30)
+                }
+                return value
+            }
+            guard let year = number(0..<count - 6), let month = number(count - 5..<count - 3), let day = number(count - 2..<count) else { return nil }
+            return dayNumber(year: year, month: month, day: day)
+        }
+    }
+
+    static func string(fromDayNumber number: Int64) -> String {
+        if number >= irregularBase {
+            let digits = Int(number - irregularBase)
+            return format(year: digits / 10_000, month: digits / 100 % 100, day: digits % 100)
+        }
+        // Howard Hinnant's civil_from_days: years run from March, in 400-year eras.
+        let z = number + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let dayOfEra = z - era * 146_097
+        let yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36_524 - dayOfEra / 146_096) / 365
+        let dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+        let shifted = (5 * dayOfYear + 2) / 153
+        let month = shifted < 10 ? shifted + 3 : shifted - 9
+        let year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0)
+        return format(year: Int(year), month: Int(month), day: Int(dayOfYear - (153 * shifted + 2) / 5 + 1))
+    }
+
+    private static func dayNumber(year: Int, month: Int, day: Int) -> Int64 {
+        let isLeap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let length = month == 2 ? (isLeap ? 29 : 28) : [4, 6, 9, 11].contains(month) ? 30 : 31
+        guard (0...9999).contains(year), (1...12).contains(month), (1...length).contains(day) else {
+            return irregularBase + Int64(year) * 10_000 + Int64(month) * 100 + Int64(day)
+        }
+        // days_from_civil
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yearOfEra = y - era * 400
+        let dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1
+        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        return Int64(era * 146_097 + dayOfEra - 719_468)
+    }
+
+    /// The first regular day whose key sorts at or after `since`, which can be any text: "0000" is
+    /// every day. One past the year 9999 if there is none.
+    static func firstDay(notBefore since: String) -> Int64 {
+        if let exact = dayNumber(for: since), exact < irregularBase { return exact }
+        var low = dayNumber(year: 0, month: 1, day: 1), high = dayNumber(year: 9999, month: 12, day: 31) + 1
+        while low < high {
+            let middle = low + (high - low) / 2
+            if string(fromDayNumber: middle).utf8.lexicographicallyPrecedes(since.utf8) { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// Where days from `key` on start among the regular and the irregular day numbers.
+    static func dayBounds(from key: String) -> (first: Int64, firstIrregular: Int64) {
+        let digits = key.utf8.reduce(Int64(0)) { $1 == 0x2D ? $0 : $0 &* 10 &+ Int64($1) &- 0x30 }
+        return (firstDay(notBefore: key), irregularBase + digits)
     }
 
     public static func string(for date: Date, calendar: Calendar = .current) -> String {

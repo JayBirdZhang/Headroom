@@ -5,14 +5,17 @@ import SQLite3
 final class SQLiteDB {
     private var db: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
+    static let busyTimeout: Int32 = 5000
 
-    init(path: String) throws {
+    /// `incrementalVacuum` makes a new database able to give freed pages back to the disk. SQLite only
+    /// takes it before anything is written, and switching to WAL writes the first page.
+    init(path: String, incrementalVacuum: Bool = false) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
         guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else {
             throw ProviderError.unexpected("Cannot open database at \(path)")
         }
         // The app, its history import child and the CLI share the file; wait out each other's writes.
-        sqlite3_busy_timeout(db, 5000)
+        sqlite3_busy_timeout(db, Self.busyTimeout)
         // Connection-local pragmas take no disk write lock. Only switch journal_mode when not already WAL
         // so read-only opens don't acquire an unnecessary write lock.
         try exec("PRAGMA synchronous=NORMAL; PRAGMA cache_size=-2000;")
@@ -20,13 +23,22 @@ final class SQLiteDB {
             SQLiteDB.columnText(stmt, 0)
         }
         if mode?.lowercased() != "wal" {
+            if incrementalVacuum, try queryOne("PRAGMA page_count", decode: { SQLiteDB.columnInt($0, 0) }) == 0 {
+                try exec("PRAGMA auto_vacuum=INCREMENTAL")
+            }
             try exec("PRAGMA journal_mode=WAL;")
         }
     }
 
     deinit {
-        for stmt in statements.values { sqlite3_finalize(stmt) }
+        finalizeStatements()
         sqlite3_close_v2(db)
+    }
+
+    /// Lets go of every cached statement. None may be in use.
+    func finalizeStatements() {
+        for stmt in statements.values { sqlite3_finalize(stmt) }
+        statements = [:]
     }
 
     func exec(_ sql: String) throws {
@@ -113,6 +125,20 @@ final class SQLiteDB {
     }
 
     var changes: Int { Int(sqlite3_changes(db)) }
+    var lastInsertedID: Int64 { sqlite3_last_insert_rowid(db) }
+
+    /// Several reads that see the database at one moment, whatever other processes write meanwhile.
+    func read<T>(_ body: () throws -> T) throws -> T {
+        try exec("BEGIN")
+        do {
+            let result = try body()
+            try exec("COMMIT")
+            return result
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
 
     func transaction<T>(_ body: () throws -> T) throws -> T {
         try exec("BEGIN IMMEDIATE")
@@ -200,11 +226,14 @@ final class SQLiteDB {
     }
 
     @inline(__always)
-    static func bindBytesAsText(_ stmt: OpaquePointer, _ idx: Int32, _ bytes: UnsafeBufferPointer<UInt8>) {
-        if let base = bytes.baseAddress {
-            sqlite3_bind_text(stmt, idx, UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self), Int32(bytes.count), SQLITE_TRANSIENT)
-        } else {
-            sqlite3_bind_text(stmt, idx, "", 0, SQLITE_TRANSIENT)
+    static func bindBlob(_ stmt: OpaquePointer, _ idx: Int32, _ bytes: [UInt8]) {
+        _ = bytes.withUnsafeBytes { buf in
+            // SQLite reads a null pointer as NULL rather than as no bytes.
+            if let base = buf.baseAddress {
+                sqlite3_bind_blob(stmt, idx, base, Int32(buf.count), SQLITE_TRANSIENT)
+            } else {
+                sqlite3_bind_zeroblob(stmt, idx, 0)
+            }
         }
     }
 
