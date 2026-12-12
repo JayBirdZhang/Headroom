@@ -1,13 +1,17 @@
 # Plan
 
 ## What it shows
-**Glance (hover the notch):** four weekly limits with a number and a visual: Claude, Gemini app,
-Antigravity's Gemini models, Antigravity's Claude models. Each marks where an even pace would be.
-Over pace is the only thing that changes colour.
+**Glance (hover the notch):** one headline sentence, then a level for each weekly limit drawn as 20
+blocks of 5% (Meters or Rows, chosen in Settings). Blocks are coloured by which models used the
+limit, estimated from this Mac's history, with a small mark where steady use would be. Red only
+means a limit runs out early. Click anywhere for the dashboard, or the gear for Settings.
 
-**Dashboard (click the glance):** one time-range control, then total cost at API prices, daily use
-stacked by model, each model's share, usage density by weekday and hour, and agent time, tool
-calls and lines added. Nothing else.
+**Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks
+stacked by model, a model list that filters everything, density by weekday and hour, and agent
+time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
+
+**Settings (the gear):** look (Meters or Rows), palette (Lagoon or Orchid), which limits to show,
+alerts, moving the pointer out from behind the notch, and open at login.
 
 ## Where numbers come from
 | | Limits | Tokens and cost |
@@ -16,8 +20,9 @@ calls and lines added. Nothing else.
 | Gemini app | gemini.google.com's own usage request, with the browser login | not available |
 | Antigravity | `agy -p /usage --output-format json` | conversation databases (desktop, CLI, T3 Code) |
 
-`agy` is asked only when someone opens the glance, and at most every 5 minutes. A collaborator on
-Google's CLI asks apps not to poll it in the background.
+While alerts are on, Claude is checked about every 20 minutes in the background. Antigravity is
+only checked when the glance opens, and at most every 5 minutes: asking it starts Google's `agy`
+CLI, and its maintainers ask apps not to run it unattended.
 
 ## Cost rules
 - Prices come from models.dev.
@@ -25,10 +30,3 @@ Google's CLI asks apps not to poll it in the background.
 - Advisor calls are in `message.usage.iterations` with `type: "advisor_message"` and their own
   `model`. They are not in the top-level counts, so they are added under that model.
 - Claude models used through Antigravity are priced from Anthropic's table.
-
-## Steps
-1. Core: cut unused providers, fix cost, add Antigravity's folders.
-2. Gemini app limits.
-3. Notch and glance.
-4. Dashboard.
-5. Measure, then trim.
