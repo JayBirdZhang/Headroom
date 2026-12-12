@@ -55,7 +55,7 @@ enum DashboardLoader {
     // MARK: Which models used a limit
 
     /// An estimate: the limits themselves only report one percentage. It weighs what ran on this
-    /// Mac during the five-hour window by each model's estimated hourly cost.
+    /// Mac during a limit's window by each model's estimated hourly cost. Keyed like the limits: "claude.session".
     static func parts(
         of snapshots: [ProviderID: ProviderSnapshot],
         now: Date = Date(), calendar: Calendar = .current
@@ -64,22 +64,21 @@ enum DashboardLoader {
         let prices = await PricingService().current()
         var result: [String: [Gauge.Part]] = [:]
         for source in LimitCache.sources where source.provider != .gemini {
-            guard let window = snapshots[source.provider]?.windows.first(where: { $0.id == "session" }),
-                  let range = sessionRange(of: window, now: now)
-            else { continue }
-            let since = DayKey.string(for: range.lowerBound, calendar: calendar)
+            let windows = (snapshots[source.provider]?.windows ?? []).filter { ["session", "weekly"].contains($0.id) }
+            guard let first = windows.compactMap({ Self.range(of: $0, now: now)?.lowerBound }).min() else { continue }
+            let since = DayKey.string(for: first, calendar: calendar)
             guard let rows = try? await store.daily(since: since, provider: source.provider),
-                  let stats = try? await store.stats(since: since)
+                  let stats = try? await store.stats(since: since).filter({ $0.provider == source.provider })
             else { continue }
-            let split = parts(
-                rows, stats: stats.filter { $0.provider == source.provider },
-                prices: prices, window: window, now: now, calendar: calendar)
-            if !split.isEmpty { result[source.id] = split }
+            for window in windows {
+                let split = parts(rows, stats: stats, prices: prices, window: window, now: now, calendar: calendar)
+                if !split.isEmpty { result["\(source.id).\(window.id)"] = split }
+            }
         }
         return result
     }
 
-    private static func sessionRange(of window: LimitWindow?, now: Date) -> Range<Date>? {
+    private static func range(of window: LimitWindow?, now: Date) -> Range<Date>? {
         guard let window, let resets = window.resetsAt, resets > now,
               let length = window.durationSeconds, length > 0
         else { return nil }
@@ -90,7 +89,7 @@ enum DashboardLoader {
         _ rows: [DailyUsage], stats: [DailyStat], prices: PriceTable,
         window: LimitWindow?, now: Date = Date(), calendar: Calendar = .current
     ) -> [Gauge.Part] {
-        guard let range = sessionRange(of: window, now: now) else { return [] }
+        guard let range = Self.range(of: window, now: now) else { return [] }
 
         struct DayHour: Hashable { var day: String; var hour: Int }
         var weights: [DayHour: Double] = [:]

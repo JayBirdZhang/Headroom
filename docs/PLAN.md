@@ -4,8 +4,8 @@
 **Glance (hover the notch):** one headline sentence, then each app's five-hour limit drawn as 20
 blocks of 5% or a ring of 40 lines (Meters or Rings, chosen in Settings). They are coloured by
 which models used the window, estimated from this Mac's history, with a small mark where steady use
-would be. The weekly limit is a thinner ring or column of segments beside it, and Antigravity has a
-second one for Claude's separate allowance. Red only means a limit runs out early or is used up. Click anywhere
+would be. Pointing at one turns it into the weekly limit; Antigravity's also names how much of
+Claude's separate allowance is used. Red only means a limit runs out early or is used up. Click anywhere
 for the dashboard, or the gear for Settings.
 
 **Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks

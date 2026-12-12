@@ -20,7 +20,7 @@ struct Limit: Equatable, Identifiable {
     var needsAttention: Bool { runsOutAt != nil || isUsedUp }
 }
 
-/// One graphic in the glance: the five-hour limit drawn large, the rest in small print below.
+/// One graphic in the glance: the five-hour limit, or the weekly one while it's pointed at.
 struct Gauge: Identifiable, Equatable {
     /// Part of the use, and the model that made it.
     struct Part: Equatable, Codable {
@@ -37,6 +37,8 @@ struct Gauge: Identifiable, Equatable {
     var others: [Limit] = []
     /// Which models used the five hours, as far as this Mac's history knows. Empty when it doesn't.
     var parts: [Part] = []
+    /// The same for the week.
+    var weekParts: [Part] = []
     var problem: String?
 
     var limits: [Limit] { [fiveHour, week] + others }
