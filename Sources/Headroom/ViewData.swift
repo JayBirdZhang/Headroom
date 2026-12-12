@@ -49,7 +49,7 @@ struct Headline: Equatable {
         if early.count == 1, let g = early.first, let out = g.runsOutAt {
             let gap = g.resetsAt.map { $0.timeIntervalSince(out) } ?? 0
             let days = Int((gap / 86400).rounded()), hours = max(Int((gap / 3600).rounded()), 1)
-            let ahead = days >= 1 ? "\(days) day\(days == 1 ? "" : "s")" : "\(hours) hour\(hours == 1 ? "" : "s")"
+            let ahead = gap >= 86400 ? "\(days) day\(days == 1 ? "" : "s")" : "\(hours) hour\(hours == 1 ? "" : "s")"
             return Headline(subject: g.fullName, warning: "runs out \(When.day(out, now: now, calendar: calendar)), \(ahead) early")
         }
         if early.count > 1 {
@@ -67,7 +67,7 @@ enum When {
         switch calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day {
         case 0: "today"
         case 1: "tomorrow"
-        default: date.formatted(.dateTime.weekday(.wide))
+        default: date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
         }
     }
 
