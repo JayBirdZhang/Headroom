@@ -21,4 +21,8 @@ Read `docs/PLAN.md` before you start.
 - Keep Settings small: an option must change something you can see and be worth a row.
 - Every parsing or pricing change comes with a test. `swift test` must pass.
 
-The data code started as a copy of Tinybar (MIT). Keep `LICENSE` as it is.
+Headroom is GPL-3.0-or-later (`LICENSE`). The data code started as a copy of Tinybar (MIT): keep its notice, and
+the others', in `THIRD_PARTY_NOTICES.md`, and add one for anything else you borrow.
+
+`Scripts/readme-images.sh` redraws the README's pictures with made-up data. It's the one way to run the app's
+binary here, because it reads no logins. Run it when a change shows in them.
