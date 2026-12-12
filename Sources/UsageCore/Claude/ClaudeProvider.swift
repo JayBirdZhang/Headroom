@@ -5,7 +5,7 @@ public struct ClaudeProvider: UsageProvider {
     public let id = ProviderID.claude
     private let session: URLSession
 
-    public init(session: URLSession = .usageChecker) {
+    public init(session: URLSession = .headroom) {
         self.session = session
     }
 

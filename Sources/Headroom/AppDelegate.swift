@@ -1,0 +1,104 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let model = UsageModel(isDemo: CommandLine.arguments.contains("--demo"))
+    private lazy var alerts = Alerts(model: model)
+    private var notch: NotchController?
+    private var dashboard: NSWindow?
+    private var settings: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = makeMainMenu()
+        _ = alerts
+        notch = NotchController(
+            model: model,
+            openDashboard: { [weak self] in self?.openDashboard() },
+            openSettings: { [weak self] in self?.openSettings() },
+            menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
+        if CommandLine.arguments.contains("--dashboard") { openDashboard() }
+        if CommandLine.arguments.contains("--settings") { openSettings() }
+    }
+
+    /// Opening the app again (Spotlight, Finder) shows the dashboard: there's no Dock or menu bar icon.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openDashboard()
+        return false
+    }
+
+    // MARK: Windows
+
+    @objc private func openDashboard() {
+        if dashboard == nil {
+            let window = makeWindow(DashboardRoot(model: model, openSettings: { [weak self] in self?.openSettings() }), title: "Headroom")
+            window.styleMask.insert([.miniaturizable, .fullSizeContentView])
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = NSColor(Surface.page)
+            dashboard = window
+        }
+        model.isDashboardOpen = true
+        model.openDashboard()
+        show(dashboard)
+    }
+
+    @objc private func openSettings() {
+        if settings == nil { settings = makeWindow(SettingsView(model: model, alerts: alerts), title: "Headroom Settings") }
+        show(settings)
+    }
+
+    private func makeWindow(_ view: some View, title: String) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = title
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        return window
+    }
+
+    private func show(_ window: NSWindow?) {
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// A window is thrown away when closed, so its memory is too.
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === settings { settings = nil; return }
+        dashboard = nil
+        model.isDashboardOpen = false
+    }
+
+    // MARK: Menus
+
+    /// On a right click in the notch.
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Headroom", action: #selector(NSApplication.terminate), keyEquivalent: "")
+        return menu
+    }
+
+    /// Never on show, as the app has no menu bar, but it's what makes the usual shortcuts work in its windows.
+    private func makeMainMenu() -> NSMenu {
+        let app = NSMenu()
+        app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        app.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        app.addItem(withTitle: "Quit Headroom", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Headroom", action: nil, keyEquivalent: "").submenu = app
+        return menu
+    }
+}
+
+struct DashboardRoot: View {
+    @Bindable var model: UsageModel
+    var openSettings: () -> Void
+
+    var body: some View {
+        DashboardView(data: model.dashboard, progress: model.importProgress, range: $model.range, openSettings: openSettings)
+    }
+}

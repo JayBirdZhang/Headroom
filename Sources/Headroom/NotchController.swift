@@ -18,14 +18,19 @@ final class NotchController {
     private static let linger = Duration.milliseconds(160)
     private static let closing = Duration.milliseconds(320)
 
-    init(model: UsageModel, openDashboard: @escaping () -> Void, menu: @escaping () -> NSMenu) {
+    init(model: UsageModel, openDashboard: @escaping () -> Void, openSettings: @escaping () -> Void, menu: @escaping () -> NSMenu) {
         self.model = model
         panel.sensor.onEnter = { [weak self] in self?.pointerEntered() }
         panel.sensor.onExit = { [weak self] in self?.pointerLeft() }
-        panel.sensor.onClick = { [weak self] in
+        panel.sensor.onMove = { [weak self] point in
+            guard let self, isShown else { return }
+            let hover = target(at: point)
+            if state.hover != hover { state.hover = hover }
+        }
+        panel.sensor.onClick = { [weak self] point in
             guard let self, isShown else { return }
             close()
-            openDashboard()
+            target(at: point) == .settings ? openSettings() : openDashboard()
         }
         panel.sensor.makeMenu = menu
         NotificationCenter.default.addObserver(
@@ -33,6 +38,14 @@ final class NotchController {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.placeClosed() } }
         placeClosed()
         panel.orderFrontRegardless()
+    }
+
+    /// The views never get the mouse, so this decides what a point in the panel means. The gear is the
+    /// one exception; a click anywhere else opens the dashboard.
+    private func target(at point: CGPoint) -> GlanceHover {
+        var gear = GlanceView.gear
+        gear.origin.x = panel.frame.width - GlanceShell.flare - gear.maxX
+        return gear.insetBy(dx: -4, dy: -6).contains(point) ? .settings : .dashboard
     }
 
     private func pointerEntered() {
@@ -58,10 +71,11 @@ final class NotchController {
     private func open() {
         guard let screen = Self.screen else { return }
         let notch = screen.notchSize
-        let size = CGSize(width: GlanceView.size.width + 2 * GlanceShell.flare, height: GlanceView.size.height + notch.height)
         if !isShown {
             isShown = true
             state.notch = notch
+            state.content = GlanceView.size(gauges: model.visibleGauges.count, layout: Preferences.shared.layout)
+            let size = CGSize(width: state.content.width + 2 * GlanceShell.flare, height: state.content.height + notch.height)
             panel.sensor.isHidden = false
             panel.setFrame(screen.topCentre(size), display: false)
             panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
@@ -70,11 +84,32 @@ final class NotchController {
         model.collectHistoryIfStale()
         // One turn of the run loop, so the first frame is the closed shape and the opening animates.
         DispatchQueue.main.async { self.state.isOpen = true }
+        if Preferences.shared.movesPointer, screen.hasNotch { revealPointer(on: screen) }
+    }
+
+    /// The pointer is invisible behind the notch, so it slides down just far enough to be seen.
+    /// Each step starts from where the pointer is, so moving it yourself still works.
+    private func revealPointer(on screen: NSScreen) {
+        let notch = screen.topCentre(screen.notchSize)
+        guard let top = NSScreen.screens.first?.frame.maxY else { return }
+        Task { [weak self] in
+            for _ in 0..<40 {
+                let at = NSEvent.mouseLocation
+                let left = at.y - (notch.minY - 4)
+                guard self?.state.isOpen == true, left > 0, at.x >= notch.minX, at.x <= notch.maxX else { break }
+                // Quartz measures from the top of the main display.
+                CGWarpMouseCursorPosition(CGPoint(x: at.x, y: top - at.y + max(left * 0.28, 1)))
+                // Without this macOS ignores the mouse for a quarter of a second after a warp.
+                CGAssociateMouseAndMouseCursorPosition(1)
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+        }
     }
 
     private func close() {
         pending?.cancel()
         state.isOpen = false
+        state.hover = .none
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.closing)
             guard !Task.isCancelled, let self else { return }
@@ -99,6 +134,9 @@ final class NotchController {
 final class GlanceState {
     var isOpen = false
     var notch = CGSize.zero
+    /// The glance's own size, fixed while it's open.
+    var content = CGSize.zero
+    var hover = GlanceHover.none
 }
 
 /// The black shape that grows out of the notch, with the glance inside.
@@ -110,9 +148,11 @@ struct GlanceShell: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let open = CGSize(width: GlanceView.size.width, height: GlanceView.size.height + state.notch.height)
+        let open = CGSize(width: state.content.width, height: state.content.height + state.notch.height)
         let size = state.isOpen ? open : state.notch
-        GlanceView(gauges: model.gauges, notchHeight: state.notch.height, isOpen: state.isOpen)
+        GlanceView(
+            gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
+            isOpen: state.isOpen, hover: state.hover)
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
             .background(.black)
@@ -170,7 +210,9 @@ private final class NotchPanel: NSPanel {
 private final class SensorView: NSView {
     var onEnter: () -> Void = {}
     var onExit: () -> Void = {}
-    var onClick: () -> Void = {}
+    /// Points are measured from the bottom left.
+    var onMove: (CGPoint) -> Void = { _ in }
+    var onClick: (CGPoint) -> Void = { _ in }
     var makeMenu: () -> NSMenu = { NSMenu() }
 
     override init(frame: NSRect) {
@@ -178,7 +220,7 @@ private final class SensorView: NSView {
         // Barely there, so the window server counts the window as something the pointer can be over.
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.withAlphaComponent(0.01).cgColor
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -195,7 +237,11 @@ private final class SensorView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onEnter() }
     override func mouseExited(with event: NSEvent) { onExit() }
-    override func mouseUp(with event: NSEvent) { onClick() }
+    override func mouseMoved(with event: NSEvent) { onMove(event.locationInWindow) }
+    override func mouseUp(with event: NSEvent) {
+        // Letting go outside takes the click back, like any button.
+        if bounds.contains(event.locationInWindow) { onClick(event.locationInWindow) }
+    }
     override func menu(for event: NSEvent) -> NSMenu? { makeMenu() }
 }
 

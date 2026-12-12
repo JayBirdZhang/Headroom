@@ -1,4 +1,4 @@
-# Usage Checker
+# Headroom
 
 Placeholder name. A tiny macOS app that shows Claude, Gemini and Antigravity usage when you hover
 the notch. See `docs/PLAN.md`.

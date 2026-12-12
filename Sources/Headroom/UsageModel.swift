@@ -7,10 +7,20 @@ import UsageCore
 @MainActor @Observable
 final class UsageModel {
     private(set) var gauges: [Gauge] = []
+    var visibleGauges: [Gauge] { gauges.filter { !Preferences.shared.hiddenGauges.contains($0.id) } }
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
-    var range = DashboardRange.month { didSet { if range != oldValue { Task { await loadDashboard() } } } }
+    var range = DashboardRange(rawValue: UserDefaults.standard.integer(forKey: "range")) ?? .month {
+        didSet {
+            guard range != oldValue else { return }
+            if isDemo { dashboard = Snapshot.sampleDashboard(Date(), range: range); return }
+            UserDefaults.standard.set(range.rawValue, forKey: "range")
+            Task { await loadDashboard() }
+        }
+    }
+    /// Called with every fresh set of gauges, for alerts.
+    @ObservationIgnored var onReading: ([Gauge]) -> Void = { _ in }
 
     @ObservationIgnored private let isDemo: Bool
     @ObservationIgnored private var limits = LimitCache.load()
@@ -22,7 +32,7 @@ final class UsageModel {
         self.isDemo = isDemo
         if isDemo {
             gauges = Snapshot.sampleGauges(Date())
-            dashboard = Snapshot.sampleDashboard(Date())
+            dashboard = Snapshot.sampleDashboard(Date(), range: range)
         } else {
             gauges = limits.gauges()
         }
@@ -38,7 +48,7 @@ final class UsageModel {
 
     /// Asks only for readings that are old enough. Antigravity's takes about four seconds and starts
     /// Google's CLI, so it waits longest.
-    func refreshLimits() {
+    func refreshLimits(only: Set<ProviderID>? = nil) {
         guard !isDemo else { return }
         gauges = limits.gauges()
         var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
@@ -48,7 +58,7 @@ final class UsageModel {
             }, 120))
         }
         let now = Date()
-        for (provider, maxAge) in providers where !fetching.contains(provider.id) {
+        for (provider, maxAge) in providers where !fetching.contains(provider.id) && only?.contains(provider.id) != false {
             let id = provider.id
             if let last = limits.snapshots[id]?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
             if let wait = notBefore[id], now < wait { continue }
@@ -73,8 +83,19 @@ final class UsageModel {
                 }
                 limits.save()
                 gauges = limits.gauges()
+                onReading(gauges)
+                await estimateParts()
             }
         }
+    }
+
+    private func estimateParts() async {
+        let snapshots = limits.snapshots
+        let parts = await Task.detached(priority: .utility) { await DashboardLoader.parts(of: snapshots) }.value
+        guard parts != limits.parts else { return }
+        limits.parts = parts
+        limits.save()
+        gauges = limits.gauges()
     }
 
     /// Gemini has no login of its own to read, only the browser's, so the user turns it on (ADR 0005).
@@ -104,11 +125,12 @@ final class UsageModel {
 
     // MARK: History
 
-    /// Claude Code deletes old logs, so history is also collected now and then without the dashboard.
+    /// Reading only what's new takes a few hundredths of a second. It keeps the model colours in the
+    /// glance current, and saves history before Claude Code deletes its old logs.
     func collectHistoryIfStale() {
         guard !isDemo, importing == nil else { return }
         let last = UserDefaults.standard.object(forKey: "historyReadAt") as? Date
-        guard last.map({ Date().timeIntervalSince($0) > 12 * 3600 }) ?? true else { return }
+        guard last.map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
         readHistory()
     }
 
@@ -127,7 +149,9 @@ final class UsageModel {
             if succeeded { UserDefaults.standard.set(Date(), forKey: "historyReadAt") }
             importProgress = nil
             importing = nil
-            if succeeded, isDashboardOpen { await loadDashboard() }
+            guard succeeded else { return }
+            await estimateParts()
+            if isDashboardOpen { await loadDashboard() }
         }
     }
 
@@ -146,10 +170,32 @@ final class UsageModel {
 /// The last readings, kept on disk so the glance has numbers the moment it opens.
 /// Percentages and reset times only: no logins.
 struct LimitCache: Codable {
+    /// One weekly limit the glance can show.
+    struct Source: Identifiable {
+        var id: String
+        var provider: ProviderID
+        var weekly: String
+        var session: String
+        var name: String
+        var place: String?
+        var isClaude: Bool
+    }
+
+    static let sources = [
+        Source(id: "claude-weekly", provider: .claude, weekly: "weekly", session: "session", name: "Claude", isClaude: true),
+        Source(id: "gemini-weekly", provider: .gemini, weekly: "weekly", session: "session", name: "Gemini", isClaude: false),
+        Source(id: "antigravity-weekly", provider: .antigravity, weekly: "weekly", session: "session",
+               name: "Gemini", place: "Antigravity", isClaude: false),
+        Source(id: "antigravity-third-party-weekly", provider: .antigravity, weekly: "third-party-weekly", session: "third-party-session",
+               name: "Claude", place: "Antigravity", isClaude: true),
+    ]
+
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
     var problems: [ProviderID: String] = [:]
     var usesGemini = false
     var geminiAccount: GeminiAppProvider.Account?
+    /// Optional so that a file from an older version still loads.
+    var parts: [String: [Gauge.Part]]?
 
     private static let url = Paths.appSupport.appendingPathComponent("limits.json")
 
@@ -163,22 +209,14 @@ struct LimitCache: Codable {
     }
 
     func gauges(now: Date = Date()) -> [Gauge] {
-        [
-            gauge(.claude, "weekly", "session", name: "Claude", hue: .claude, now: now),
-            gauge(.gemini, "weekly", "session", name: "Gemini", hue: .gemini, now: now),
-            gauge(.antigravity, "weekly", "session", name: "Gemini", group: "Antigravity", hue: .gemini, now: now),
-            gauge(.antigravity, "third-party-weekly", "third-party-session", name: "Claude", group: "Antigravity", hue: .claude, now: now),
-        ]
+        // A limit nobody connected isn't something to look at.
+        Self.sources.filter { $0.provider != .gemini || usesGemini }.map { gauge($0, now: now) }
     }
 
-    private func gauge(
-        _ provider: ProviderID, _ weekly: String, _ session: String,
-        name: String, group: String? = nil, hue: Gauge.Hue, now: Date
-    ) -> Gauge {
-        var gauge = Gauge(id: "\(provider.rawValue)-\(weekly)", name: name, group: group, hue: hue, problem: problems[provider])
-        if provider == .gemini, !usesGemini { gauge.problem = "Not connected"; return gauge }
-        guard let snapshot = snapshots[provider],
-              let window = snapshot.windows.first(where: { $0.id == weekly }),
+    private func gauge(_ source: Source, now: Date) -> Gauge {
+        var gauge = Gauge(id: source.id, name: source.name, place: source.place, problem: problems[source.provider])
+        guard let snapshot = snapshots[source.provider],
+              let window = snapshot.windows.first(where: { $0.id == source.weekly }),
               // After a reset the old number is simply wrong, so show none until the next reading.
               window.resetsAt.map({ $0 > now }) ?? true
         else { return gauge }
@@ -186,6 +224,7 @@ struct LimitCache: Codable {
         if now.timeIntervalSince(snapshot.fetchedAt) < 1800 { gauge.problem = nil }
         gauge.used = window.usedPercent / 100
         gauge.resetsAt = window.resetsAt
+        gauge.parts = parts?[source.id] ?? []
         if let resets = window.resetsAt, let length = window.durationSeconds.map(TimeInterval.init), length > 0 {
             let pace = 1 - resets.timeIntervalSince(snapshot.fetchedAt) / length
             if (0...1).contains(pace) { gauge.pace = pace }
@@ -195,7 +234,7 @@ struct LimitCache: Codable {
             }
         }
         // The week may be fine while the five-hour limit has stopped you for now.
-        if let short = snapshot.windows.first(where: { $0.id == session }), short.remainingPercent <= 0,
+        if let short = snapshot.windows.first(where: { $0.id == source.session }), short.remainingPercent <= 0,
            let back = short.resetsAt, back > now {
             gauge.blockedUntil = back
         }

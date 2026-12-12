@@ -5,7 +5,7 @@ public enum Paths {
 
     public static var appSupport: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("Usage Checker", isDirectory: true)
+        let dir = base.appendingPathComponent("Headroom", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -10,7 +10,7 @@ enum HistoryImport {
         guard CommandLine.arguments.contains(flag) else { return }
         Task.detached(priority: .utility) {
             do {
-                let path = ProcessInfo.processInfo.environment["USAGE_CHECKER_DB"].map { URL(fileURLWithPath: $0) }
+                let path = ProcessInfo.processInfo.environment["HEADROOM_DB"].map { URL(fileURLWithPath: $0) }
                 let store = try path.map { try UsageStore(path: $0) } ?? UsageStore()
                 let report: @Sendable (UsageStore.IngestProgress) -> Void = { p in
                     print("\(p.filesDone)/\(p.filesTotal)")

@@ -13,7 +13,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         }
     }
 
-    /// The CLI Usage Checker reads through, where there is one.
+    /// The CLI Headroom reads through, where there is one.
     public var cliCommand: String? {
         switch self {
         case .claude: "claude"
@@ -22,7 +22,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         }
     }
 
-    /// What the user does to renew an expired login. Usage Checker never does it for them (ADR 0001).
+    /// What the user does to renew an expired login. Headroom never does it for them (ADR 0001).
     public var loginHint: String {
         switch self {
         case .claude, .antigravity: "run `\(cliCommand!)` once to refresh"
@@ -145,7 +145,7 @@ public struct ProviderSnapshot: Codable, Sendable, Hashable {
 
 public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
     case notConfigured
-    /// The login expired or was revoked. Usage Checker never refreshes it (ADR 0001).
+    /// The login expired or was revoked. Headroom never refreshes it (ADR 0001).
     case loginExpired
     case rateLimited(retryAfter: TimeInterval?)
     case network(String)
@@ -169,7 +169,7 @@ public protocol UsageProvider: Sendable {
     func fetch() async throws -> ProviderSnapshot
 }
 
-/// Token counts in the shape Usage Checker prices them.
+/// Token counts in the shape Headroom prices them.
 public struct TokenCounts: Sendable, Hashable, Codable {
     /// Uncached input tokens.
     public var input: Int64 = 0
