@@ -1,7 +1,12 @@
+import AppKit
+import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import UsageCore
 @testable import Headroom
+
+private typealias Gauge = Headroom.Gauge
 
 private func gmt(_ zone: String = "GMT") -> Calendar {
     var calendar = Calendar(identifier: .gregorian)
@@ -549,4 +554,269 @@ private func cache(
     // With two in trouble, the one that runs out first.
     #expect(status(week("a", used: 0.8, out: soon), week("c", used: 0.5, out: later)).text.hasPrefix("Runs out"))
     #expect(status(week("a", used: 0.8, out: later), week("c", used: 0.5, out: soon)).text.hasPrefix("Claude runs out"))
+}
+
+private func rgbaBytes(of image: CGImage) -> [UInt8] {
+    let width = image.width, height = image.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    bytes.withUnsafeMutableBytes { ptr in
+        guard let ctx = CGContext(
+            data: ptr.baseAddress,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    return bytes
+}
+
+private struct PixelDiff {
+    var mae: Double
+    var maxDiff: Int
+    var tileMAE: Double
+    var tileMaxDiff: Int
+    var backgroundMAE: Double
+    var textMAE: Double
+}
+
+private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeight: CGFloat, scale: Int) -> PixelDiff {
+    let a = rgbaBytes(of: appKit)
+    let b = rgbaBytes(of: swiftUI)
+    let width = appKit.width, height = appKit.height
+    var totalAbs = 0, maxDiff = 0
+    var tileAbs = 0, tileCount = 0, tileMax = 0
+    var textAbs = 0, textCount = 0
+    var bgAbs = 0, bgCount = 0
+
+    let contentTopY = Int(notchHeight) * scale
+    let tileTopY = (Int(notchHeight) + 3) * scale
+    let tileBottomY = (Int(notchHeight) + 35) * scale
+    let textRightX = 180 * scale
+    let tileLeftX = 198 * scale
+    let tileRightX = 256 * scale
+
+    for y in 0..<height {
+        for x in 0..<width {
+            let idx = (y * width + x) * 4
+            var pixelMax = 0
+            var pixelAbs = 0
+            for c in 0..<4 {
+                let d = abs(Int(a[idx + c]) - Int(b[idx + c]))
+                pixelAbs += d
+                if d > pixelMax { pixelMax = d }
+            }
+            totalAbs += pixelAbs
+            if pixelMax > maxDiff { maxDiff = pixelMax }
+
+            if y >= tileTopY && y < tileBottomY && x >= tileLeftX && x < tileRightX {
+                tileAbs += pixelAbs
+                tileCount += 4
+                if pixelMax > tileMax { tileMax = pixelMax }
+            } else if y >= contentTopY && x >= 24 * scale && x < textRightX {
+                textAbs += pixelAbs
+                textCount += 4
+            } else {
+                bgAbs += pixelAbs
+                bgCount += 4
+            }
+        }
+    }
+
+    return PixelDiff(
+        mae: Double(totalAbs) / Double(max(a.count, 1)),
+        maxDiff: maxDiff,
+        tileMAE: Double(tileAbs) / Double(max(tileCount, 1)),
+        tileMaxDiff: tileMax,
+        backgroundMAE: Double(bgAbs) / Double(max(bgCount, 1)),
+        textMAE: Double(textAbs) / Double(max(textCount, 1)))
+}
+
+@MainActor @Test func greetingPanelViewMatchesSwiftUIGreetingPixels() throws {
+    let preferences = Preferences.shared
+    preferences.isTemporary = true
+    let savedTexture = preferences.texture
+    let savedPalette = preferences.palette
+    defer {
+        preferences.texture = savedTexture
+        preferences.palette = savedPalette
+    }
+
+    let now = parseISODate("2026-12-11T12:00:00Z")!
+    let gauges = Snapshot.sampleGauges(now)
+    let notch = CGSize(width: 185, height: 32)
+    let panelSize = CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
+    let scale: CGFloat = 2
+
+    for texture in [Texture.solid, .dither] {
+        preferences.texture = texture
+        preferences.palette = .catppuccin
+
+        let state = GlanceState()
+        state.notch = notch
+        state.content = Greeting.size
+        state.isGreeting = true
+        state.isOpen = true
+
+        var swiftUIImage: CGImage?
+        NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+            let view = GlanceShell(model: UsageModel(showing: gauges), state: state)
+                .frame(width: panelSize.width, height: panelSize.height)
+                .environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = scale
+            swiftUIImage = renderer.cgImage
+        }
+        let expected = try #require(swiftUIImage)
+
+        let appKitView = GreetingPanelView(gauges: gauges, notch: notch, texture: texture, backingScale: scale)
+        appKitView.setOpen(true, animated: false)
+        let actual = try #require(appKitView.renderCGImage(scale: scale))
+
+        #expect(actual.width == expected.width)
+        #expect(actual.height == expected.height)
+
+        let diff = compareGreetingPixels(appKit: actual, swiftUI: expected, notchHeight: notch.height, scale: Int(scale))
+        print("[\(texture)] MAE=\(String(format: "%.4f", diff.mae)) maxDiff=\(diff.maxDiff) tileMAE=\(String(format: "%.4f", diff.tileMAE)) tileMax=\(diff.tileMaxDiff) textMAE=\(String(format: "%.4f", diff.textMAE)) bgMAE=\(String(format: "%.4f", diff.backgroundMAE))")
+
+        #expect(diff.mae < 0.25, "[\(texture)] overall MAE \(diff.mae) exceeded 0.25/255")
+        #expect(diff.textMAE < 0.2, "[\(texture)] text MAE \(diff.textMAE) exceeded 0.2/255")
+        #expect(diff.tileMAE < 1.0, "[\(texture)] tile MAE \(diff.tileMAE) exceeded 1.0/255")
+        #expect(diff.backgroundMAE < 0.1, "[\(texture)] background MAE \(diff.backgroundMAE) exceeded 0.1/255")
+
+        // Verify exact byte-for-byte interior colors on lit and unlit tiles across all 3 gauges.
+        let aBytes = rgbaBytes(of: actual), bBytes = rgbaBytes(of: expected)
+        for (colX, rowY) in [(418, 126), (418, 78), (454, 126), (454, 106), (490, 126), (490, 78)] {
+            let idx = (rowY * expected.width + colX) * 4
+            #expect(Array(aBytes[idx..<idx + 4]) == Array(bBytes[idx..<idx + 4]))
+        }
+
+        // Accessibility exposes combined greeting label.
+        #expect(appKitView.isAccessibilityElement())
+        #expect(appKitView.accessibilityLabel() == "Headroom is on, Point at the notch")
+    }
+
+    // Makers palette gives Gemini (with no model parts) its own neon accent, matching Gauge.colors(week: false).
+    preferences.texture = .solid
+    preferences.palette = .makers
+    let state = GlanceState()
+    state.notch = notch
+    state.content = Greeting.size
+    state.isGreeting = true
+    state.isOpen = true
+    var makersExpected: CGImage?
+    NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+        let renderer = ImageRenderer(content: GlanceShell(model: UsageModel(showing: gauges), state: state)
+            .frame(width: panelSize.width, height: panelSize.height)
+            .environment(\.colorScheme, .dark))
+        renderer.scale = scale
+        makersExpected = renderer.cgImage
+    }
+    let makersView = GreetingPanelView(gauges: gauges, notch: notch, texture: .solid, backingScale: scale)
+    makersView.setOpen(true, animated: false)
+    let makersActual = try #require(makersView.renderCGImage(scale: scale))
+    let makersDiff = compareGreetingPixels(appKit: makersActual, swiftUI: try #require(makersExpected), notchHeight: notch.height, scale: Int(scale))
+    #expect(makersDiff.mae < 0.25)
+
+    // Empty gauges render cleanly without crashing.
+    let emptyView = GreetingPanelView(gauges: [], notch: notch, texture: .dither, backingScale: scale)
+    emptyView.setOpen(true, animated: false)
+    #expect(emptyView.renderCGImage(scale: scale) != nil)
+    emptyView.setOpen(false, animated: false)
+    #expect(!emptyView.isOpen)
+}
+
+@Test func notchShapeCGPathMatchesSwiftUIPath() {
+    let cases: [(CGRect, CGFloat, CGFloat)] = [
+        (CGRect(x: 0, y: 0, width: 280, height: 78), 8, 22),
+        (CGRect(x: 39.5, y: 0, width: 201, height: 32), 8, 10),
+        (CGRect(x: 0, y: 0, width: 536, height: 289), 8, 30),
+    ]
+    for (rect, flare, radius) in cases {
+        let swiftPath = NotchShape(flare: flare, radius: radius).path(in: rect).cgPath
+        let cgPath = NotchShape.cgPath(in: rect, flare: flare, radius: radius)
+        #expect(swiftPath.boundingBoxOfPath == cgPath.boundingBoxOfPath)
+        #expect(swiftPath == cgPath)
+    }
+}
+
+@MainActor @Test func notchControllerGreetingLifecycleAndHandoff() async throws {
+    let preferences = Preferences.shared
+    preferences.isTemporary = true
+    let savedTexture = preferences.texture
+    defer { preferences.texture = savedTexture }
+
+    #expect(NotchController.usesAppKitGreeting(for: .solid))
+    #expect(NotchController.usesAppKitGreeting(for: .dither))
+    if #available(macOS 26, *) {
+        #expect(!NotchController.usesAppKitGreeting(for: .glass))
+        #expect(!NotchController.usesAppKitGreeting(for: .fade))
+    }
+
+    // Only run live screen-dependent controller transitions if a screen is present.
+    guard !NSScreen.screens.isEmpty else { return }
+
+    let model = UsageModel(showing: Snapshot.sampleGauges(Date()))
+
+    // 1. Normal greeting lifecycle on .solid: greet -> open -> auto-close, never hosting SwiftUI.
+    preferences.texture = .solid
+    let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, menu: { NSMenu() }, present: false)
+    controller.greet(duration: .milliseconds(60))
+    #expect(controller.isShowingPanel)
+    #expect(controller.isShowingGreeting)
+    #expect(controller.isShowingAppKitGreeting)
+    #expect(!controller.isHostingSwiftUI)
+
+    try await Task.sleep(for: .milliseconds(25))
+    #expect(controller.isOpen)
+    #expect(!controller.isHostingSwiftUI)
+
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(!controller.isShowingPanel)
+    #expect(!controller.isShowingGreeting)
+    #expect(!controller.isShowingAppKitGreeting)
+    #expect(!controller.isHostingSwiftUI)
+    #expect(!controller.isOpen)
+
+    // 2. Handoff: pointer arrives during AppKit greeting -> cleanly hands off to SwiftUI Glance.
+    preferences.texture = .dither
+    controller.greet(duration: .milliseconds(2000))
+    try await Task.sleep(for: .milliseconds(25))
+    #expect(controller.isShowingAppKitGreeting)
+    #expect(!controller.isHostingSwiftUI)
+    #expect(controller.isOpen)
+
+    controller.open()
+    #expect(controller.isShowingPanel)
+    #expect(!controller.isShowingAppKitGreeting)
+    #expect(controller.isHostingSwiftUI)
+
+    try await Task.sleep(for: .milliseconds(25))
+    #expect(!controller.isShowingGreeting)
+    #expect(controller.isOpen)
+    #expect(controller.isHostingSwiftUI)
+
+    controller.close()
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(!controller.isShowingPanel)
+    #expect(!controller.isHostingSwiftUI)
+    #expect(!controller.isShowingGreeting)
+
+    // 3. Pointer arrives while AppKit greeting is closing -> replaces with SwiftUI Glance cleanly.
+    preferences.texture = .solid
+    controller.greet(duration: .milliseconds(2000))
+    try await Task.sleep(for: .milliseconds(25))
+    controller.close()
+    #expect(controller.isShowingAppKitGreeting && !controller.isOpen)
+    controller.open()
+    #expect(controller.isHostingSwiftUI && !controller.isShowingAppKitGreeting && !controller.isShowingGreeting)
+    try await Task.sleep(for: .milliseconds(25))
+    #expect(controller.isOpen && controller.isHostingSwiftUI)
+    controller.close()
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(!controller.isShowingPanel && !controller.isHostingSwiftUI)
 }

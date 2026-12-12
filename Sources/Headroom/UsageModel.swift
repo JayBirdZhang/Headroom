@@ -23,7 +23,7 @@ final class UsageModel {
     @ObservationIgnored var onReading: ([Gauge]) -> Void = { _ in }
 
     @ObservationIgnored private let isDemo: Bool
-    @ObservationIgnored private var limits = LimitCache.load()
+    @ObservationIgnored private var limits = LimitCache()
     @ObservationIgnored private var fetching: Set<ProviderID> = []
     @ObservationIgnored private var notBefore: [ProviderID: Date] = [:]
     @ObservationIgnored private var importing: Task<Void, Never>?
@@ -34,6 +34,7 @@ final class UsageModel {
             gauges = Snapshot.sampleGauges(Date())
             dashboard = Snapshot.sampleDashboard(Date(), range: range)
         } else {
+            limits = LimitCache.load()
             gauges = limits.gauges()
             // Ready before the first glance.
             Task { await estimateParts() }
