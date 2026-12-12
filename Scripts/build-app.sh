@@ -20,6 +20,8 @@ cp "$BIN" "$APP/Contents/MacOS/Headroom"
 strip "$APP/Contents/MacOS/Headroom"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp "${ICON:-Resources/AppIcon.icns}" "$APP/Contents/Resources/AppIcon.icns"
+# The licenses ask to travel with every copy.
+cp LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
 # So Finder notices a new icon.
 touch "$APP"
