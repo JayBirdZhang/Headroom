@@ -54,24 +54,82 @@ enum DashboardLoader {
 
     // MARK: Which models used a limit
 
-    /// An estimate: the limits themselves only report one percentage. It knows what ran on this Mac,
-    /// by whole days, and weighs models by cost, which is roughly how they count towards a limit.
-    static func parts(of snapshots: [ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]] {
+    /// An estimate: the limits themselves only report one percentage. It weighs what ran on this
+    /// Mac during the five-hour window by each model's estimated hourly cost.
+    static func parts(
+        of snapshots: [ProviderID: ProviderSnapshot],
+        now: Date = Date(), calendar: Calendar = .current
+    ) async -> [String: [Gauge.Part]] {
         guard let store = openStore() else { return [:] }
         let prices = await PricingService().current()
         var result: [String: [Gauge.Part]] = [:]
         for source in LimitCache.sources where source.provider != .gemini {
             guard let window = snapshots[source.provider]?.windows.first(where: { $0.id == "session" }),
-                  let resets = window.resetsAt, let length = window.durationSeconds,
-                  let rows = try? await store.daily(since: DayKey.string(for: resets.addingTimeInterval(-Double(length))), provider: source.provider)
+                  let range = sessionRange(of: window, now: now)
             else { continue }
-            result[source.id] = parts(rows.filter { source.provider == .claude || !$0.model.contains("claude") }, prices: prices)
+            let since = DayKey.string(for: range.lowerBound, calendar: calendar)
+            guard let rows = try? await store.daily(since: since, provider: source.provider),
+                  let stats = try? await store.stats(since: since)
+            else { continue }
+            let split = parts(
+                rows, stats: stats.filter { $0.provider == source.provider },
+                prices: prices, window: window, now: now, calendar: calendar)
+            if !split.isEmpty { result[source.id] = split }
         }
         return result
     }
 
-    static func parts(_ rows: [DailyUsage], prices: PriceTable) -> [Gauge.Part] {
-        let costs = rows.reduce(into: [ModelFamily: Double]()) { $0[ModelFamily(model: $1.model), default: 0] += prices.cost($1) ?? 0 }
+    private static func sessionRange(of window: LimitWindow?, now: Date) -> Range<Date>? {
+        guard let window, let resets = window.resetsAt, resets > now,
+              let length = window.durationSeconds, length > 0
+        else { return nil }
+        return resets.addingTimeInterval(-TimeInterval(length))..<resets
+    }
+
+    static func parts(
+        _ rows: [DailyUsage], stats: [DailyStat], prices: PriceTable,
+        window: LimitWindow?, now: Date = Date(), calendar: Calendar = .current
+    ) -> [Gauge.Part] {
+        guard let range = sessionRange(of: window, now: now) else { return [] }
+
+        struct DayHour: Hashable { var day: String; var hour: Int }
+        var weights: [DayHour: Double] = [:]
+        var cursor = calendar.dateInterval(of: .hour, for: range.lowerBound)?.start ?? range.lowerBound
+        while cursor < range.upperBound {
+            let interval = calendar.dateInterval(of: .hour, for: cursor)
+            let next = interval.map { $0.end > cursor ? $0.end : cursor.addingTimeInterval(3600) } ?? cursor.addingTimeInterval(3600)
+            let from = max(cursor, range.lowerBound)
+            let fraction = next.timeIntervalSince(from) / next.timeIntervalSince(cursor)
+            let slot = DayHour(day: DayKey.string(for: cursor, calendar: calendar), hour: calendar.component(.hour, from: cursor))
+            weights[slot] = min((weights[slot] ?? 0) + fraction, 1)
+            cursor = next
+        }
+
+        struct ModelDay: Hashable { var day: String; var provider: ProviderID; var model: String }
+        var hourTokens: [ModelDay: [Int: Double]] = [:]
+        for stat in stats where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
+            guard let hour = Int(stat.key.dropFirst(StatKey.hourTokensPrefix.count)), (0..<24).contains(hour) else { continue }
+            let key = ModelDay(day: stat.day, provider: stat.provider, model: stat.model)
+            hourTokens[key, default: [:]][hour, default: 0] += Double(stat.value)
+        }
+
+        var costs: [ModelFamily: Double] = [:]
+        for row in rows {
+            if row.provider == .antigravity, row.model.lowercased().contains("claude") { continue }
+            guard let cost = prices.cost(row), cost > 0 else { continue }
+            guard let byHour = hourTokens[ModelDay(day: row.day, provider: row.provider, model: row.model)] else { continue }
+            let dayTotal = byHour.values.reduce(0, +)
+            guard dayTotal > 0 else { continue }
+            var windowTokens = 0.0
+            for (hour, tokens) in byHour {
+                if let weight = weights[DayHour(day: row.day, hour: hour)] {
+                    windowTokens += tokens * weight
+                }
+            }
+            guard windowTokens > 0 else { continue }
+            costs[ModelFamily(model: row.model), default: 0] += cost * windowTokens / dayTotal
+        }
+
         let total = costs.values.reduce(0, +)
         guard total > 0 else { return [] }
         // Under 2% is less than a pixel.

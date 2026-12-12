@@ -65,7 +65,7 @@ final class Alerts {
     /// The weekly limits to warn about, each with the reset that marks this week as done. A five-hour
     /// limit is over before a warning would help.
     nonisolated static func due(_ gauges: [Gauge], sent: [String: Date], hidden: Set<String> = []) -> [(Limit, Date)] {
-        gauges.filter { !hidden.contains($0.id) }.flatMap(\.limits).compactMap { limit in
+        gauges.filter { !hidden.contains($0.id) && $0.problem == nil }.flatMap(\.limits).compactMap { limit in
             guard limit.window == .week, limit.runsOutAt != nil, let resets = limit.resetsAt, (limit.used ?? 0) >= minimumUsed else { return nil }
             // The same reset comes back a second or so different in every reading.
             if let last = sent[limit.id], abs(last.timeIntervalSince(resets)) < 86400 { return nil }
@@ -76,7 +76,7 @@ final class Alerts {
     nonisolated static func text(for limit: Limit, now: Date = Date(), calendar: Calendar = .current) -> (title: String, body: String) {
         let out = limit.runsOutAt.map { When.day($0, now: now, calendar: calendar) } ?? "early"
         let used = Int(((limit.used ?? 0) * 100).rounded())
-        let reset = limit.resetsAt.map { " It resets \(When.hour($0))." } ?? ""
+        let reset = limit.resetsAt.map { " It resets \(When.hour($0, calendar: calendar))." } ?? ""
         return ("\(limit.name) runs out \(out)", "\(used)% of the weekly limit is used.\(reset)")
     }
 }
