@@ -22,7 +22,7 @@ public enum UsageRange: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// What the popover's Usage section renders for one range.
+/// Usage summary for one range.
 public struct UsageSummary: Sendable {
     public struct Line: Sendable, Identifiable {
         public var id: String
@@ -30,7 +30,7 @@ public struct UsageSummary: Sendable {
         public var tokens: Int64
         /// Theoretical Cost; nil when any part of it is unpriced.
         public var cost: Double?
-        /// Tokens per Provider, so a project used from several subscriptions can show the split.
+        /// Tokens per Provider.
         public var byProvider: [ProviderID: Int64]
 
         public init(name: String, tokens: Int64, cost: Double?, byProvider: [ProviderID: Int64] = [:], id: String? = nil) {
@@ -55,7 +55,6 @@ public struct UsageSummary: Sendable {
     /// True when some tokens have no known price (cost excludes them).
     public var hasUnpriced: Bool
     public var models: [Line]
-    public var projects: [Line]
     public var days: [DayBar]
 
     public static func build(
@@ -71,8 +70,6 @@ public struct UsageSummary: Sendable {
         var priced = false
         var unpriced = false
         var models: [String: Acc] = [:]
-        var projects: [String: Acc] = [:]
-        let aliases = Self.projectAliases(rows.map(\.project))
         var bars: [String: Int64] = [:]
 
         for r in rows {
@@ -80,39 +77,26 @@ public struct UsageSummary: Sendable {
             let c = prices.cost(r)
             total += t
             if let c { cost += c; priced = true }
-            unpriced = unpriced || c == nil || r.hasUnpriced
+            unpriced = unpriced || c == nil
 
-            models[r.model, default: Acc()].add(r.provider, t, r.hasUnpriced ? nil : c)
-
-            projects[aliases[r.project] ?? r.project, default: Acc()].add(r.provider, t, r.hasUnpriced ? nil : c)
-
+            models[r.model, default: Acc()].add(r.provider, t, c)
             bars["\(r.day)|\(r.provider.rawValue)", default: 0] += t
         }
 
-        func lines(_ d: [String: Acc], name: (String) -> String) -> [Line] {
-            d.map { Line(name: name($0.key), tokens: $0.value.tokens, cost: $0.value.cost, byProvider: $0.value.byProvider, id: $0.key) }
-                .sorted { ($0.cost ?? -1, $0.tokens) > ($1.cost ?? -1, $1.tokens) }
-        }
+        let lines = models.map {
+            Line(name: $0.key, tokens: $0.value.tokens, cost: $0.value.cost, byProvider: $0.value.byProvider, id: $0.key)
+        }.sorted { ($0.cost ?? -1, $0.tokens) > ($1.cost ?? -1, $1.tokens) }
 
         return UsageSummary(
             range: range,
             totalTokens: total,
             cost: priced ? cost : nil,
             hasUnpriced: unpriced,
-            models: lines(models) { $0 },
-            projects: lines(projects) { ProjectResolver.displayName($0) },
+            models: lines,
             days: bars.map { key, tokens in
                 let parts = key.split(separator: "|")
-                return DayBar(day: String(parts[0]), provider: ProviderID(rawValue: String(parts[1])) ?? .codex, tokens: tokens)
+                return DayBar(day: String(parts[0]), provider: ProviderID(rawValue: String(parts[1])) ?? .claude, tokens: tokens)
             }.sorted { $0.day < $1.day })
-    }
-
-    /// A deleted path's bare name can match one live root, never two distinct repositories.
-    static func projectAliases(_ paths: [String]) -> [String: String] {
-        let roots = Set(paths.filter { $0.hasPrefix("/") })
-        return Dictionary(grouping: roots, by: ProjectResolver.displayName).compactMapValues {
-            $0.count == 1 ? $0.first : nil
-        }
     }
 
     private struct Acc {

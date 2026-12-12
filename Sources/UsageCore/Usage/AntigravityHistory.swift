@@ -1,11 +1,13 @@
 import Foundation
 import SQLite3
 
-/// Antigravity CLI conversations, one SQLite database each (SPEC §9, ADR 0017).
-public enum GeminiHistory {
-    /// The default state folder's conversations, then those of added folders agy keeps its state in.
-    public static func conversationsRoots(added: [URL] = AddedLoginFolders.urls()) -> [URL] {
-        LogFolderKind.antigravity.logRoots(added: added)
+/// Antigravity conversations, one SQLite database each (ADR 0017).
+public enum AntigravityHistory {
+    /// Existing Antigravity conversation folders.
+    public static func conversationsRoots(home: URL = Paths.home) -> [URL] {
+        let dir = home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
+        return [dir.resolvingSymlinksInPath()]
     }
 
     /// The conversation database a changed path belongs to: `<id>.db` itself or its WAL.
@@ -41,9 +43,6 @@ public enum GeminiHistory {
             guard SQLiteDB.hasTable("gen_metadata", in: handle), SQLiteDB.hasTable("steps", in: handle),
                   let indexes = SQLiteDB.rows(handle, "SELECT idx FROM gen_metadata WHERE idx >= ? ORDER BY idx", [.int(start)])
             else { return nil }
-            let cwd = SQLiteDB.blob(handle, "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
-                .flatMap { Proto($0)?.message(1)?.string(1) }
-                .flatMap { URL(string: $0)?.path }
             var reading = Reading(rows: [], next: start)
             for row in indexes {
                 // One still streaming is read again next time. One that never finished is passed
@@ -58,7 +57,7 @@ public enum GeminiHistory {
                 guard !tokens.isZero else { continue }
                 reading.rows.append(Row(
                     key: usage.string(7).flatMap { $0.isEmpty ? nil : $0 } ?? "\(fallbackKey):\(index)",
-                    record: UsageRecord(timestamp: completed, model: model, cwd: cwd, tokens: tokens)))
+                    record: UsageRecord(timestamp: completed, model: model, tokens: tokens)))
             }
             return reading
         }

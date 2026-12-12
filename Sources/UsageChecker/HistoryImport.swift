@@ -1,20 +1,13 @@
 import Foundation
 import UsageCore
 
-/// Runs heavy one-off reads of the whole history in a child copy of this executable.
+/// Runs the first full history import in a child copy of this executable.
 enum HistoryImport {
-    enum Job: String {
-        case importHistory = "--import-history"
-        case backfillStats = "--backfill-stats"
-        case backfillLongContext = "--backfill-long-context"
-        case importOpenCode = "--import-opencode"
-        case importLogFolders = "--import-log-folders"
-    }
+    private static let flag = "--import-history"
 
     /// Child side: ingest everything, printing "done/total" lines. Called before the app starts.
     static func runChildIfRequested() {
-        guard let job = [Job.importHistory, .backfillStats, .backfillLongContext, .importOpenCode, .importLogFolders].first(where: { CommandLine.arguments.contains($0.rawValue) })
-        else { return }
+        guard CommandLine.arguments.contains(flag) else { return }
         Task.detached(priority: .utility) {
             do {
                 let path = ProcessInfo.processInfo.environment["USAGE_CHECKER_DB"].map { URL(fileURLWithPath: $0) }
@@ -23,30 +16,9 @@ enum HistoryImport {
                     print("\(p.filesDone)/\(p.filesTotal)")
                     fflush(stdout)
                 }
-                switch job {
-                case .importHistory:
-                    if try await store.hasCompletedInitialImport() { exit(0) }
-                    // An older import may have stopped before setting its marker. Complete the
-                    // store's pending migrations before reading new bytes; each marks itself done.
-                    if !(try await store.hasCompletedStatsBackfill()) { _ = try await store.backfillStats(progress: report) }
-                    if !(try await store.hasCompletedLongContextBackfill()) { _ = try await store.backfillLongContext(progress: report) }
-                    let roots = UsageStore.logRoots
-                    _ = try await store.ingestAll(progress: report)
-                    // OpenCode's own job retries this: a bad database of theirs doesn't stop the rest.
-                    try? await store.importOpenCode()
-                    try await store.markLogRootsRead(roots)
-                    try await store.markInitialImportDone()
-                case .backfillStats:
-                    if !(try await store.hasCompletedStatsBackfill()) { _ = try await store.backfillStats(progress: report) }
-                case .backfillLongContext:
-                    if !(try await store.hasCompletedLongContextBackfill()) { _ = try await store.backfillLongContext(progress: report) }
-                case .importOpenCode:
-                    if !(try await store.hasCompletedOpenCodeImport()) { try await store.importOpenCode() }
-                case .importLogFolders:
-                    let roots = UsageStore.logRoots
-                    _ = try await store.ingestAll(progress: report)
-                    try await store.markLogRootsRead(roots)
-                }
+                if try await store.hasCompletedInitialImport() { exit(0) }
+                _ = try await store.ingestAll(progress: report)
+                try await store.markInitialImportDone()
                 exit(0)
             } catch {
                 exit(1)
@@ -55,13 +27,13 @@ enum HistoryImport {
         dispatchMain()
     }
 
-    /// Parent side. Failed jobs stay incomplete and can be retried on the next launch.
+    /// Parent side. Failed imports stay incomplete and can be retried on the next launch.
     @MainActor
-    static func run(_ job: Job, progress: @escaping @MainActor (Double) -> Void) async -> Bool {
+    static func run(progress: @escaping @MainActor (Double) -> Void) async -> Bool {
         guard let executable = Bundle.main.executableURL else { return false }
         let process = Process()
         process.executableURL = executable
-        process.arguments = [job.rawValue]
+        process.arguments = [flag]
         process.qualityOfService = .utility
         let out = Pipe()
         process.standardOutput = out
