@@ -31,9 +31,16 @@ public enum StatKey {
     /// Responses that ran several tool calls in parallel.
     public static let parallel = "parallel"
 
+    private static let hourKeys: [String] = (0..<24).map { hourPrefix + ($0 < 10 ? "0\($0)" : "\($0)") }
+    private static let hourTokenKeys: [String] = (0..<24).map { hourTokensPrefix + ($0 < 10 ? "0\($0)" : "\($0)") }
+
     public static func tool(_ name: String) -> String { toolPrefix + name }
-    public static func hour(_ h: Int) -> String { hourPrefix + String(format: "%02d", h) }
-    public static func hourTokens(_ h: Int) -> String { hourTokensPrefix + String(format: "%02d", h) }
+    public static func hour(_ h: Int) -> String {
+        (0..<24).contains(h) ? hourKeys[h] : hourPrefix + String(format: "%02d", h)
+    }
+    public static func hourTokens(_ h: Int) -> String {
+        (0..<24).contains(h) ? hourTokenKeys[h] : hourTokensPrefix + String(format: "%02d", h)
+    }
 
     /// Keys stored as maxima rather than sums.
     public static func isMaximum(_ key: String) -> Bool { key == contextMax }

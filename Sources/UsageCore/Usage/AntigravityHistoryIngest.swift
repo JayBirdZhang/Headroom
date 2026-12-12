@@ -39,9 +39,10 @@ extension UsageStore {
                     for row in reading.rows {
                         try db.run("INSERT OR IGNORE INTO antigravity_response (key) VALUES (?)", [.text(row.key)])
                         guard db.changes > 0 else { continue }
-                        try addTokens(day: DayKey.string(for: row.record.timestamp), provider: .antigravity,
+                        let (day, localHour) = DayKey.dayAndHour(for: row.record.timestamp)
+                        try addTokens(day: day, provider: .antigravity,
                                       model: row.record.model, row.record.tokens)
-                        let hour = StatKey.hourTokens(Calendar.current.component(.hour, from: row.record.timestamp))
+                        let hour = StatKey.hourTokens(localHour)
                         hours.add(StatEvent(timestamp: row.record.timestamp, values: [hour: row.record.tokens.total]),
                                   provider: .antigravity, model: row.record.model)
                         result.recordsAdded += 1
