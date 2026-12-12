@@ -25,7 +25,8 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current
   levels.
-- **The icon is the name.** The notch as a ceiling, a level below it, and the room between.
+- **The icon is a gauge.** It swings out of the corner in the five Makers colors. The blocks before the
+  needle are lit and the ones after it are dim, so it shows what's used and what's left.
 - **Detail on pointing.** A gauge turns from five hours to the week. A chart bar shows its unlit segments
   and puts its amount in the header.
 
@@ -43,5 +44,7 @@ These came from them directly, about the thing named:
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
 - Segmented bars, with segments a little thicker than the first version.
 - The hour grid after GitHub's contribution graph, and the same corners elsewhere.
+- An icon that clearly measures usage, in the palette's colors. The notch, bar, letter and doorway icons
+  were tried and dropped.
 - Plain black as the only background. Dither, full Glass and a glass fade were tried and dropped: the
   wallpaper showing through tinted the model colors and made text hard to read.
