@@ -229,6 +229,7 @@ struct GaugeColumn: View {
         let lit = limit.lit(of: MeterBlocks.count)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 5) { percent; window }
+                .fixedSize()
                 .frame(height: 20)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
