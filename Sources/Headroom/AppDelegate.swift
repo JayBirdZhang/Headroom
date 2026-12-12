@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--settings") { openSettings() }
     }
 
+    func applicationWillTerminate(_ notification: Notification) { model.cancelSignIn() }
+
     /// Opening the app again (Spotlight, Finder) shows the dashboard: there's no Dock or menu bar icon.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         openDashboard()

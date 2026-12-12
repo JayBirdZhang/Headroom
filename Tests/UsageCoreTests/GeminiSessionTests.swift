@@ -6,6 +6,8 @@ import Testing
 private final class Google: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var accepts: (String) -> Bool = { _ in false }
     nonisolated(unsafe) static var renewal: (status: Int, setCookie: String?) = (401, nil)
+    /// What gemini.google.com answers when it doesn't accept the cookies.
+    nonisolated(unsafe) static var refusal = 200
     nonisolated(unsafe) static var seen: [(host: String, cookie: String)] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -18,7 +20,7 @@ private final class Google: URLProtocol, @unchecked Sendable {
         let body = isRenewal ? "[]" : Self.accepts(cookie)
             ? #"[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"pools":[{"poolType":"GXU_WEEKLY","percentageUsed":0.25}]}}}}}]"# : "<html>Sign in</html>"
         let response = HTTPURLResponse(
-            url: request.url!, statusCode: isRenewal ? Self.renewal.status : 200, httpVersion: nil,
+            url: request.url!, statusCode: isRenewal ? Self.renewal.status : Self.accepts(cookie) ? 200 : Self.refusal, httpVersion: nil,
             headerFields: isRenewal ? Self.renewal.setCookie.map { ["Set-Cookie": $0] } : nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
@@ -96,10 +98,29 @@ private final class Google: URLProtocol, @unchecked Sendable {
         await #expect(throws: ProviderError.loginExpired) { try await provider.fetch() }
         try GeminiSession(email: nil, cookies: ["__Secure-1PSID": "login"]).save(to: file)
         Google.accepts = { _ in false }
-        for renewal in [(401, nil), (200, nil), (200, "__Secure-1PSIDTS=new; Domain=.google.com; Path=/")] as [(Int, String?)] {
+        for renewal in [(401, nil), (400, nil), (302, nil), (200, nil), (200, "__Secure-1PSIDTS=new; Domain=.google.com; Path=/")] as [(Int, String?)] {
             Google.renewal = renewal
-            await #expect(throws: ProviderError.loginExpired) { try await provider.fetch() }
+            for refusal in [200, 302, 401] {
+                Google.refusal = refusal
+                await #expect(throws: ProviderError.loginExpired) { try await provider.fetch() }
+            }
         }
+        Google.refusal = 200
         #expect(GeminiSession.load(from: file)?.cookies == ["__Secure-1PSID": "login"])
+    }
+
+    @Test func aRenewalNeverBringsBackALoginThatIsGone() throws {
+        let file = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let old = GeminiSession(email: "a@b.c", cookies: ["__Secure-1PSID": "a"])
+        let renewed = GeminiSession(email: "a@b.c", cookies: ["__Secure-1PSID": "a", "__Secure-1PSIDTS": "new"])
+        let other = GeminiSession(email: "x@y.z", cookies: ["__Secure-1PSID": "b"])
+        try old.save(to: file)
+        GeminiSession.forget(file)
+        renewed.save(to: file, replacing: old)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try other.save(to: file)
+        renewed.save(to: file, replacing: old)
+        #expect(GeminiSession.load(from: file) == other)
     }
 }

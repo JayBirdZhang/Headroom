@@ -68,7 +68,7 @@ struct Headline: Equatable {
             return Headline(subject: limit.name, warning: "is used up" + back(limit))
         }
         // Whatever stops you first.
-        if let limit = limits.filter({ $0.runsOutAt != nil }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = limit.runsOutAt {
+        if let limit = limits.filter({ ($0.runsOutAt ?? now) > now }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = limit.runsOutAt {
             let early = limit.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) before it resets" } ?? ""
             return Headline(subject: limit.name, warning: "runs out in \(When.length(out.timeIntervalSince(now)))\(early)")
         }

@@ -106,6 +106,9 @@ final class NotchController {
         pending?.cancel()
         session &+= 1
         let token = session
+        // First, because it also brings the saved readings up to date, and they decide the size.
+        model.refreshLimits()
+        model.collectHistoryIfStale()
         let size = GlanceView.size(for: model.visibleGauges)
         let handoffFromOpenGreeting = greetingView != nil && state.isOpen
         if handoffFromOpenGreeting {
@@ -119,13 +122,10 @@ final class NotchController {
             panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
             hasSwiftUIHost = true
             isShown = true
-        } else if !isShown || state.isGreeting || !hasSwiftUIHost {
+        } else {
             state.isGreeting = false
             showSwiftUI(size, notch: notch, on: screen)
         }
-        makeRoomForSentence(token)
-        model.refreshLimits()
-        model.collectHistoryIfStale()
         // One turn of the run loop, so the first frame is the closed shape (or greeting) and the opening animates.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.session == token else { return }
@@ -134,6 +134,7 @@ final class NotchController {
                 self.state.content = size
             }
             self.state.isOpen = true
+            self.makeRoomForSentence(token)
         }
         if presentsPanel, Preferences.shared.movesPointer, screen.hasNotch { revealPointer(on: screen) }
     }
@@ -145,17 +146,13 @@ final class NotchController {
     /// A reading that arrives while the glance is open can bring the first warning. The panel grows for
     /// it, but never shrinks under the pointer.
     private func makeRoomForSentence(_ token: Int) {
-        withObservationTracking { _ = model.visibleGauges } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self, self.session == token, self.state.isOpen, let screen = Self.screen else { return }
-                let size = GlanceView.size(for: self.model.visibleGauges)
-                if size.height > self.state.content.height {
-                    self.place(size, notch: self.state.notch, on: screen)
-                    self.state.content = size
-                }
-                self.makeRoomForSentence(token)
-            }
+        guard session == token, state.isOpen, let screen = Self.screen else { return }
+        let size = withObservationTracking { GlanceView.size(for: model.visibleGauges) } onChange: { [weak self] in
+            Task { @MainActor in self?.makeRoomForSentence(token) }
         }
+        guard size.height > state.content.height else { return }
+        place(size, notch: state.notch, on: screen)
+        state.content = size
     }
 
     private func showSwiftUI(_ content: CGSize, notch: CGSize, on screen: NSScreen) {

@@ -16,7 +16,8 @@ final class UsageModel {
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
     @ObservationIgnored private var isSigningInGemini = false
-    @ObservationIgnored private var geminiRound = 0
+    /// Goes up with every change of login, so a reading that started before it can be told apart.
+    @ObservationIgnored private var rounds: [ProviderID: Int] = [:]
     /// In-memory only: never logged, never saved, cleared as soon as sign-in ends.
     private(set) var antigravitySignInURL: URL?
     var range = DashboardRange(rawValue: UserDefaults.standard.integer(forKey: "range")) ?? .month {
@@ -34,6 +35,8 @@ final class UsageModel {
     @ObservationIgnored private var limits: LimitCache
     @ObservationIgnored private var fetching: Set<ProviderID> = []
     @ObservationIgnored private var notBefore: [ProviderID: Date] = [:]
+    /// Off in tests: an import reads this Mac's real logs.
+    @ObservationIgnored private var readsHistory = true
     @ObservationIgnored private var importing: Task<Void, Never>?
     @ObservationIgnored private var partsTask: Task<Void, Never>?
     @ObservationIgnored private var partsNeedsRerun = false
@@ -93,6 +96,7 @@ final class UsageModel {
         forgetGemini: @escaping () -> Void = {}
     ) {
         self.isDemo = false
+        self.readsHistory = false
         self.limits = limits
         self.notBefore = notBefore
         self.saveLimits = saveLimits
@@ -136,8 +140,9 @@ final class UsageModel {
     func refreshLimits(only: Set<ProviderID>? = nil, force: Bool = false) {
         guard !isDemo else { return }
         setGauges(limits.gauges())
+        let rounds = rounds
         let providers = makeProviders(limits) { account in
-            Task { @MainActor in self.limits.geminiAccount = account }
+            Task { @MainActor in if self.rounds[.gemini] == rounds[.gemini] { self.limits.geminiAccount = account } }
         }
         let now = Date()
         for (provider, maxAge) in providers where !fetching.contains(provider.id) && only?.contains(provider.id) != false {
@@ -147,14 +152,13 @@ final class UsageModel {
                 if let wait = notBefore[id], now < wait { continue }
             }
             fetching.insert(id)
-            let round = geminiRound
             Task {
                 let result = await Task.detached(priority: .userInitiated) { () -> Result<ProviderSnapshot, any Error> in
                     do { return .success(try await provider.fetch()) } catch { return .failure(error) }
                 }.value
                 fetching.remove(id)
                 // Read with a sign-in that has been replaced since.
-                if id == .gemini, round != geminiRound { return refreshLimits(only: [id]) }
+                if self.rounds[id] != rounds[id] { return refreshLimits(only: [id], force: id == .antigravity) }
                 switch result {
                 case let .success(snapshot):
                     limits.snapshots[id] = snapshot
@@ -198,6 +202,7 @@ final class UsageModel {
                 }
             }
             guard ok, let self else { return }
+            self.rounds[.antigravity, default: 0] += 1
             self.limits.problems[.antigravity] = nil
             self.notBefore[.antigravity] = nil
             self.syncSignIns()
@@ -237,27 +242,30 @@ final class UsageModel {
     /// Gemini has no login on this Mac to read, so the user makes one, or lends the browser's (ADR 0005).
     enum GeminiState: Equatable { case off, signedOut, signedIn(String?), browser }
 
-    /// Opens Google's sign-in page in a window of the app. True when the user would rather use the browser's login.
-    func signInGemini() async -> Bool {
-        guard !isDemo, !isSigningInGemini else { return false }
+    /// Opens Google's sign-in page in a window of the app.
+    func signInGemini() {
+        guard !isDemo, !isSigningInGemini else { return }
         isSigningInGemini = true
-        defer { isSigningInGemini = false }
-        switch await GeminiSignIn.run() {
-        case let .signedIn(session, snapshot):
-            do { try session.save() } catch { return false }
-            setGemini(on: true, email: session.email, snapshot: snapshot)
-        case .useBrowser: return true
-        case .cancelled: break
+        Task {
+            switch await GeminiSignIn.run() {
+            case let .signedIn(session, snapshot):
+                if (try? session.save()) != nil { setGemini(on: true, email: session.email, snapshot: snapshot) }
+            case .useBrowser: useBrowserForGemini()
+            case .cancelled: break
+            }
+            isSigningInGemini = false
         }
-        return false
     }
+
+    /// Google's CLI would go on waiting for a sign-in nobody can finish.
+    func cancelSignIn() { signInTask?.cancel() }
 
     func useBrowserForGemini() { setGemini(on: true, usesBrowser: true) }
     func turnOffGemini() { setGemini(on: false) }
 
     private func setGemini(on: Bool, usesBrowser: Bool = false, email: String? = nil, snapshot: ProviderSnapshot? = nil) {
         guard !isDemo else { return }
-        geminiRound += 1
+        rounds[.gemini, default: 0] += 1
         if snapshot == nil { forgetGemini() }
         limits.usesGemini = on
         limits.geminiUsesBrowser = usesBrowser
@@ -287,7 +295,7 @@ final class UsageModel {
     /// Reading only what's new takes a few hundredths of a second. It keeps the model colours in the
     /// glance current, and saves history before Claude Code deletes its old logs.
     func collectHistoryIfStale() {
-        guard !isDemo, importing == nil else { return }
+        guard !isDemo, readsHistory, importing == nil else { return }
         let last = UserDefaults.standard.object(forKey: "historyReadAt") as? Date
         guard last.map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
         readHistory()
@@ -402,7 +410,7 @@ struct LimitCache: Codable {
         if (0...1).contains(pace) { limit.pace = pace }
         // The first busy minutes of a window always look like trouble.
         if window.usedPercent >= (kind == .fiveHour ? 25 : 0), let out = window.runOutTime(asOf: snapshot.fetchedAt),
-           window.runsOutBeforeReset(out), window.usedPercent - pace * 100 > LimitWindow.onPaceMargin {
+           out > now, window.runsOutBeforeReset(out), window.usedPercent - pace * 100 > LimitWindow.onPaceMargin {
             limit.runsOutAt = out
         }
         return limit

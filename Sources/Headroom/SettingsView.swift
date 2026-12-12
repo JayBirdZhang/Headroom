@@ -9,7 +9,6 @@ struct SettingsView: View {
     var alerts: Alerts?
     @Bindable private var preferences = Preferences.shared
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var asksAboutGemini = false
     @State private var problem: String?
     @State private var pointed: Gauge.ID?
     @State private var copiedAntigravityLink = false
@@ -85,22 +84,11 @@ struct SettingsView: View {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
-        .alert("Read Gemini limits with your browser's login?", isPresented: $asksAboutGemini) {
-            Button("Continue") { model.useBrowserForGemini() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("""
-                Google has no other way to see them. The app reads the Google cookies your browser saved and sends them \
-                only to gemini.google.com, to ask for your limits. It never saves them.
-
-                macOS will ask for your browser's “Safe Storage” key next. Choose Always Allow, or Deny to leave Gemini off.
-                """)
-        }
     }
 
     private func shows(_ source: LimitCache.Source) -> Binding<Bool> {
         if source.provider == .gemini {
-            return Binding { model.gemini != .off } set: { on in if on { signInGemini() } else { model.turnOffGemini() } }
+            return Binding { model.gemini != .off } set: { on in if on { model.signInGemini() } else { model.turnOffGemini() } }
         }
         return Binding { !preferences.hiddenGauges.contains(source.id) } set: { on in
             if on { preferences.hiddenGauges.remove(source.id) } else { preferences.hiddenGauges.insert(source.id) }
@@ -162,17 +150,13 @@ struct SettingsView: View {
         } else if source.provider == .gemini {
             switch model.gemini {
             case .off: row(source.name, detail: "Asks you to sign in to Google", isOn: shows(source))
-            case .signedOut: actionRow(source.name, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, isOn: shows(source), action: signInGemini)
+            case .signedOut: actionRow(source.name, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, isOn: shows(source), action: model.signInGemini)
             case let .signedIn(email): row(source.name, detail: email, isOn: shows(source))
             case .browser: row(source.name, detail: "Uses your browser's Google login", isOn: shows(source))
             }
         } else {
             row(source.name, isOn: shows(source))
         }
-    }
-
-    private func signInGemini() {
-        Task { if await model.signInGemini() { asksAboutGemini = true } }
     }
 
     private func actionRow(
