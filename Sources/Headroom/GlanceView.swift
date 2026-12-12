@@ -237,7 +237,8 @@ private struct RingTicks: View, Animatable {
     static let count = 40
 
     var level: Double
-    /// Where the level ends up, which decides where one model's lines stop and the next one's start.
+    /// Where the level ends up. It decides where one model stops and the next starts, so colours hold
+    /// still while the level climbs.
     var lit: Int
     var pace: Double?
     var colors: [(Color, Double)]
@@ -257,7 +258,7 @@ private struct RingTicks: View, Animatable {
                 }
             }
             for i in 0..<Self.count {
-                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / Double(max(lit, 1))) : Surface.unlit
+                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / max(Double(lit), level, 1)) : Surface.unlit
                 context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 12, to: outer), with: .color(color),
                                lineWidth: 3)
             }
