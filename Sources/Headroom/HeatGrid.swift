@@ -59,7 +59,7 @@ struct HeatGrid: View {
                 }
             }
             .aspectRatio(CGSize(width: 24, height: 7.6), contentMode: .fit)
-            Text(caption).foregroundStyle(pointed == nil ? Surface.secondary : Surface.primary)
+            Text(caption).foregroundStyle(pointed == nil ? Surface.secondary : Surface.primary).switchesAtOnce()
         }
         .font(.system(size: 11))
         .foregroundStyle(Surface.secondary)

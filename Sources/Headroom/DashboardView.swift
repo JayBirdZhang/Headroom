@@ -88,7 +88,7 @@ struct DashboardView: View {
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 RollingText(measure.text(hour.map { measure.of(total, hour: $0) } ?? measure.of(total))).font(.figure(42))
-                Text(caption(data, day: day, hour: hour)).foregroundStyle(Surface.secondary)
+                Text(caption(data, day: day, hour: hour)).foregroundStyle(Surface.secondary).switchesAtOnce()
             }
             Spacer()
             Segments(options: Measure.allCases, chosen: $preferences.measure, name: \.name)
@@ -218,12 +218,18 @@ struct Stat: View {
                         Text("−" + removed.formatted()).foregroundStyle(Preferences.shared.palette.removed)
                     }
                     .font(.system(size: 11).monospacedDigit())
+                    .switchesAtOnce()
                 }
             }
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)
     }
+}
+
+extension View {
+    /// New words replace the old ones without a dissolve.
+    func switchesAtOnce() -> some View { transaction { $0.animation = nil } }
 }
 
 struct HoverButton: ButtonStyle {
