@@ -16,6 +16,14 @@ enum Snapshot {
                 .background(Color(hex: 0x8FA3AD))
             write(glance, to: folder.appendingPathComponent("\(name).png"), dark: true)
         }
+        let icon = ZStack {
+            RoundedRectangle(cornerRadius: 186, style: .continuous).fill(Color(hex: 0x111014))
+            Circle().fill(Palette.claudeOnBlack.opacity(0.2)).frame(width: 560)
+            Liquid(level: 0.56, phase: .pi).fill(Palette.claudeOnBlack.opacity(0.45)).frame(width: 560, height: 560).clipShape(Circle())
+            Liquid(level: 0.56, phase: 0).fill(Palette.claudeOnBlack).frame(width: 560, height: 560).clipShape(Circle())
+        }
+        .frame(width: 824, height: 824).padding(100)
+        write(icon, to: folder.appendingPathComponent("icon.png"), dark: true, scale: 1)
         let live = CommandLine.arguments.contains("--live")
         let data = live ? await DashboardLoader.load(.month) : sampleDashboard(now)
         for dark in [false, true] {
@@ -25,11 +33,11 @@ enum Snapshot {
         exit(0)
     }
 
-    private static func write(_ view: some View, to url: URL, dark: Bool) {
+    private static func write(_ view: some View, to url: URL, dark: Bool, scale: CGFloat = 2) {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
         appearance.performAsCurrentDrawingAppearance {
             let renderer = ImageRenderer(content: view.environment(\.colorScheme, dark ? .dark : .light))
-            renderer.scale = 2
+            renderer.scale = scale
             guard let image = renderer.cgImage else { return print("couldn't draw \(url.lastPathComponent)") }
             try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
         }
