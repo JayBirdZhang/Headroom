@@ -8,7 +8,7 @@ public struct ClaudeProvider: UsageProvider {
     private let allowBrowser: @Sendable () -> Bool
     private let folder: URL?
 
-    public init(session: URLSession = .tinybar, folder: URL? = nil, allowBrowser: @escaping @Sendable () -> Bool = { false }) {
+    public init(session: URLSession = .usageChecker, folder: URL? = nil, allowBrowser: @escaping @Sendable () -> Bool = { false }) {
         self.session = session
         self.folder = folder
         self.allowBrowser = allowBrowser

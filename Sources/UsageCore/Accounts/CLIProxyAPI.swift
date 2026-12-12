@@ -38,11 +38,11 @@ public struct ProxyLogin: Sendable, Hashable, Identifiable {
         expiresAt > now && previous == generation && until > now
     }
 
-    public var source: any UsageProvider { Source(login: self, session: .tinybar) }
+    public var source: any UsageProvider { Source(login: self, session: .usageChecker) }
 
     /// The generation read from disk for this request. A renewal can happen between discovery and fetch.
     public func fetchReading() async -> (outcome: Result<ProviderSnapshot, ProviderError>, generation: String?) {
-        await Source(login: self, session: .tinybar).fetchReading()
+        await Source(login: self, session: .usageChecker).fetchReading()
     }
 
     struct Source: UsageProvider {

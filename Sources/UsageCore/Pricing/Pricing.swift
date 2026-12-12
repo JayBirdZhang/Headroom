@@ -160,7 +160,7 @@ public actor PricingService {
     private var table: PriceTable?
     private var lastAttempt: Date?
 
-    public init(cacheURL: URL = Paths.appSupport.appendingPathComponent("prices.json"), session: URLSession = .tinybar) {
+    public init(cacheURL: URL = Paths.appSupport.appendingPathComponent("prices.json"), session: URLSession = .usageChecker) {
         self.cacheURL = cacheURL
         self.session = session
     }

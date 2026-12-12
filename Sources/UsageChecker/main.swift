@@ -2,6 +2,11 @@ import AppKit
 
 HistoryImport.runChildIfRequested()
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-app.run()
+MainActor.assumeIsolated {
+    Snapshot.runIfRequested()
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    withExtendedLifetime(delegate) { app.run() }
+}

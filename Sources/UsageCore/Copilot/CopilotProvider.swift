@@ -10,11 +10,11 @@ public struct CopilotProvider: UsageProvider {
 
     /// `isOptedIn`: the user turned Copilot on themselves, which is the consent for the sources
     /// auto-detection must not touch (see `CopilotLogins.find`).
-    public init(isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .tinybar) {
+    public init(isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .usageChecker) {
         self.init(logins: CopilotLogins(), isOptedIn: isOptedIn, session: session)
     }
 
-    init(logins: CopilotLogins, isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .tinybar) {
+    init(logins: CopilotLogins, isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .usageChecker) {
         self.logins = logins
         self.isOptedIn = isOptedIn
         self.session = session

@@ -114,7 +114,7 @@ public enum StatusFeed {
     public static func hasFeed(_ id: ProviderID) -> Bool { source(id) != nil }
 
     /// The Provider's open Incidents, worst first.
-    public static func fetch(_ id: ProviderID, session: URLSession = .tinybar) async throws -> [Incident] {
+    public static func fetch(_ id: ProviderID, session: URLSession = .usageChecker) async throws -> [Incident] {
         switch source(id) {
         case nil:
             return []

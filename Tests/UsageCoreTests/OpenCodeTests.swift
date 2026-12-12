@@ -541,7 +541,7 @@ private let oneResponse = TokenCounts(input: 1000, output: 340, cacheWrite: 0, c
     try fixture.setUp(Fixture.v1Tables)
     try fixture.addV1(try fixture.open(), id: "msg_a")
     let store = try fixture.store()
-    let tinybar = try SQLiteDB(path: fixture.storePath.path)
+    let usageChecker = try SQLiteDB(path: fixture.storePath.path)
     try tinybar.exec("CREATE TRIGGER fail_write BEFORE INSERT ON opencode_message BEGIN SELECT RAISE(ABORT, 'injected'); END;")
     await #expect(throws: (any Error).self) { try await store.ingestOpenCode(database: fixture.database) }
     try tinybar.exec("DROP TRIGGER fail_write")
@@ -575,7 +575,7 @@ private let oneResponse = TokenCounts(input: 1000, output: 340, cacheWrite: 0, c
     #expect(try await store.ingestOpenCode(database: fixture.database) == 1)
 
     // A store whose cursor is already past now, as after the clock was set back.
-    let tinybar = try SQLiteDB(path: fixture.storePath.path)
+    let usageChecker = try SQLiteDB(path: fixture.storePath.path)
     try tinybar.run("UPDATE meta SET value = '9223372036854775807' WHERE key = 'opencode_cursor'")
     let reopened = try fixture.store()
     try fixture.addV1(db, id: "later", updated: now, data: v1Row.replacingOccurrences(of: "1793560018784", with: "1793560900000"))
@@ -601,7 +601,7 @@ private let oneResponse = TokenCounts(input: 1000, output: 340, cacheWrite: 0, c
     let fixture = try Fixture()
     defer { fixture.remove() }
     let store = try fixture.store()
-    let tinybar = try SQLiteDB(path: fixture.storePath.path)
+    let usageChecker = try SQLiteDB(path: fixture.storePath.path)
     func notDoneYet() throws { try tinybar.exec("DELETE FROM meta WHERE key = 'opencode_import'") }
 
     // There's nothing to read without OpenCode.
