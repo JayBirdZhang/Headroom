@@ -82,7 +82,6 @@ final class GreetingPanelView: NSView {
 
     private let panelSize: CGSize
     private let notch: CGSize
-    private let texture: Texture
     private let specs: [GaugeSpec]
 
     private let maskedContainer = CALayer()
@@ -95,9 +94,8 @@ final class GreetingPanelView: NSView {
     private var renderedScale: CGFloat
     private(set) var isOpen = false
 
-    init(gauges: [Gauge], notch: CGSize, texture: Texture, backingScale: CGFloat = 2) {
+    init(gauges: [Gauge], notch: CGSize, backingScale: CGFloat = 2) {
         self.notch = notch
-        self.texture = texture
         self.panelSize = CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
         self.renderedScale = max(backingScale, 1)
         let palette = Preferences.shared.palette
@@ -166,26 +164,6 @@ final class GreetingPanelView: NSView {
         backgroundLayer.frame = bounds
         backgroundLayer.backgroundColor = Self.blackColor
         maskedContainer.addSublayer(backgroundLayer)
-
-        if texture == .dither, let dither = Dither.image(panelSize, quiet: notch.height) {
-            let layer = CALayer()
-            let targetWidth = Int((panelSize.width / Dither.dot).rounded(.up))
-            let tiledImage: CGImage
-            if dither.width < targetWidth, let ctx = Self.makeContext(width: targetWidth, height: dither.height) {
-                ctx.interpolationQuality = .none
-                ctx.draw(dither, in: CGRect(x: 0, y: 0, width: dither.width, height: dither.height), byTiling: true)
-                tiledImage = ctx.makeImage() ?? dither
-            } else {
-                tiledImage = dither
-            }
-            let h = CGFloat(tiledImage.height) * Dither.dot
-            layer.frame = CGRect(x: 0, y: panelSize.height - h, width: CGFloat(tiledImage.width) * Dither.dot, height: h)
-            layer.contents = tiledImage
-            layer.contentsScale = 1 / Dither.dot
-            layer.magnificationFilter = .nearest
-            layer.minificationFilter = .nearest
-            maskedContainer.addSublayer(layer)
-        }
 
         contentLayer.frame = bounds
         contentLayer.opacity = 0
@@ -319,39 +297,7 @@ final class GreetingPanelView: NSView {
     }
 
     private func renderForegroundImage(scale: CGFloat) -> CGImage? {
-        let pixelWidth = Int((panelSize.width * scale).rounded())
-        let pixelHeight = Int((panelSize.height * scale).rounded())
-        guard let textImage = renderTextOnly(pixelWidth: pixelWidth, pixelHeight: pixelHeight, scale: scale) else { return nil }
-        guard texture == .dither else { return textImage }
-
-        // Match `clearOfDots()`: `.compositingGroup().shadow(color: .black, radius: 2).shadow(color: .black, radius: 3)`.
-        // Bake the text + opaque tile silhouettes once so animations incur zero offscreen shadow passes.
-        guard let combinedCtx = Self.makeContext(width: pixelWidth, height: pixelHeight) else { return textImage }
-        let fullRect = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
-        combinedCtx.draw(textImage, in: fullRect)
-        combinedCtx.saveGState()
-        combinedCtx.scaleBy(x: scale, y: scale)
-        combinedCtx.setFillColor(Self.blackColor)
-        for column in tileRectsBottomUp() {
-            for rect in column {
-                combinedCtx.addPath(Self.tilePath(in: rect))
-                combinedCtx.fillPath()
-            }
-        }
-        combinedCtx.restoreGState()
-        guard let combined = combinedCtx.makeImage() else { return textImage }
-
-        guard let pass1 = Self.applyBlackShadow(to: combined, blur: 4 * scale) else { return textImage }
-        guard let pass2 = Self.applyBlackShadow(to: pass1, blur: 6 * scale) else { return pass1 }
-        return pass2
-    }
-
-    private static func applyBlackShadow(to image: CGImage, blur: CGFloat) -> CGImage? {
-        guard let ctx = makeContext(width: image.width, height: image.height) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        ctx.setShadow(offset: .zero, blur: blur, color: blackColor)
-        ctx.draw(image, in: rect)
-        return ctx.makeImage()
+        renderTextOnly(pixelWidth: Int((panelSize.width * scale).rounded()), pixelHeight: Int((panelSize.height * scale).rounded()), scale: scale)
     }
 
     private func renderTextOnly(pixelWidth: Int, pixelHeight: Int, scale: CGFloat) -> CGImage? {
@@ -366,7 +312,6 @@ final class GreetingPanelView: NSView {
 
         let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
         let subtitleFont = NSFont.systemFont(ofSize: 11, weight: .regular)
-        let secondaryAlpha: CGFloat = texture == .solid ? 0.65 : 0.78
 
         let titleLine = CTLineCreateWithAttributedString(NSAttributedString(string: Self.titleText, attributes: [
             .font: titleFont,
@@ -374,7 +319,7 @@ final class GreetingPanelView: NSView {
         ]))
         let subtitleLine = CTLineCreateWithAttributedString(NSAttributedString(string: Self.subtitleText, attributes: [
             .font: subtitleFont,
-            .foregroundColor: NSColor(cgColor: Self.whiteColor(alpha: secondaryAlpha))!,
+            .foregroundColor: NSColor(cgColor: Self.whiteColor(alpha: 0.65))!,
         ]))
 
         var a1: CGFloat = 0, d1: CGFloat = 0, l1: CGFloat = 0

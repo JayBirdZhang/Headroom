@@ -148,7 +148,7 @@ final class UsageModel {
     /// A few words for the glance, and how long to wait before trying again.
     private static func explain(_ error: any Error) -> (String, TimeInterval) {
         switch error as? ProviderError {
-        case .loginExpired, .notConfigured: ("Sign in", 60)
+        case .loginExpired, .notConfigured: (Gauge.signIn, 60)
         case let .rateLimited(after): ("Try later", max(after ?? 0, 300))
         case .network: ("Offline", 15)
         case .unexpected, nil: ("No reading", 120)

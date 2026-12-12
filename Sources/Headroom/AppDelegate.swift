@@ -19,6 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model: model,
             openDashboard: { [weak self] in self?.openDashboard() },
             openSettings: { [weak self] in self?.openSettings() },
+            quit: {
+                // Once the glance is back in the notch.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
+            },
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
         followBackground()
         notch?.greet()

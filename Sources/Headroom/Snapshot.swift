@@ -37,12 +37,12 @@ enum Snapshot {
             for palette in Palette.allCases {
                 preferences.layout = layout
                 preferences.palette = palette
-                for (name, gauges) in glances where palette == .catppuccin || name.hasSuffix("glance") {
+                for (name, gauges) in glances where palette == .makers || name.hasSuffix("glance") {
                     write(glance(gauges, layout: layout), to: folder, "\(name)-\(layout)-\(palette)")
                 }
             }
         }
-        preferences.palette = .catppuccin
+        preferences.palette = .makers
         write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
         for range in DashboardRange.allCases {
             let data = live ? liveData[range] : sampleDashboard(now, range: range)
@@ -50,7 +50,7 @@ enum Snapshot {
                 preferences.palette = palette
                 write(DashboardView(data: data, range: .constant(range)), to: folder, "\(live ? "live" : "dashboard")-\(range.rawValue)-\(palette)")
             }
-            preferences.palette = .catppuccin
+            preferences.palette = .makers
             let day = data?.days.lastIndex { $0.total().cost > 0 }
             write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)")
             write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "hours-\(range.rawValue)")
@@ -59,7 +59,7 @@ enum Snapshot {
             preferences.measure = .cost
             write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "only-\(range.rawValue)")
         }
-        preferences.palette = .catppuccin
+        preferences.palette = .makers
         preferences.layout = .rings
         writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings")
         for texture in Texture.available {
@@ -95,7 +95,7 @@ enum Snapshot {
     private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, backdrop: Color = Color(hex: 0x8FA3AD), isGreeting: Bool = false) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
-        state.content = isGreeting ? Greeting.size : GlanceView.size
+        state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges)
         state.isGreeting = isGreeting
         state.isOpen = true
         state.hover = .dashboard

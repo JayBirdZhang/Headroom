@@ -1564,7 +1564,7 @@ enum BenchGlance {
     }
 
     private static let notch = NSScreen.screens.first(where: \.hasNotch)?.notchSize ?? CGSize(width: 185, height: 32)
-    private static var openSize: CGSize { CGSize(width: GlanceView.size.width + 2 * GlanceShell.flare, height: GlanceView.size.height + notch.height) }
+    private static var openSize: CGSize { CGSize(width: GlanceView.width + 2 * GlanceShell.flare, height: GlanceView.sentenceHeight + notch.height) }
 
     private static func place(_ panel: Panel, _ size: CGSize, display: Bool) {
         let corner = BenchApp.corner
@@ -1580,7 +1580,7 @@ enum BenchGlance {
 
     static func show(_ model: UsageModel, _ state: GlanceState, in panel: Panel) {
         state.notch = notch
-        state.content = GlanceView.size
+        state.content = CGSize(width: GlanceView.width, height: GlanceView.sentenceHeight)
         place(panel, openSize, display: false)
         let host = NSHostingView(rootView: GlanceShell(model: model, state: state))
         host.frame = panel.sensor.bounds
@@ -1615,12 +1615,10 @@ enum BenchGlance {
         if framesSeen == 0 { report.note("window_visible", false) }
         let still = GlanceState()
         still.notch = notch
-        still.content = GlanceView.size
+        still.content = CGSize(width: GlanceView.width, height: GlanceView.sentenceHeight)
         still.isOpen = true
         Preferences.shared.texture = .solid
         await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), name: "offscreen_draw", count: 30)
-        Preferences.shared.texture = .dither
-        await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), name: "offscreen_draw_dither", count: 30)
         Preferences.shared.texture = .solid
         cold.report(to: report, prefix: "cold_")
         warm.report(to: report)
@@ -1800,8 +1798,6 @@ enum BenchDashboard {
         frames.stop()
         Preferences.shared.texture = .solid
         await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), name: "offscreen_draw", count: 20)
-        Preferences.shared.texture = .dither
-        await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), name: "offscreen_draw_dither", count: 20)
         Preferences.shared.texture = .solid
         var heatStep = 0
         await report.timeEach("offscreen_heat_hover", count: 24) {

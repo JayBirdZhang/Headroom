@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What opens when the pointer rests on the notch: a sentence with the answer, the five-hour limit of
-/// each app drawn large. Pointing at one turns it into that app's weekly limit.
+/// What opens when the pointer rests on the notch: the five-hour limit of each app drawn large, under a
+/// sentence when one of them needs attention. Pointing at one turns it into that app's weekly limit.
 struct GlanceView: View {
     var gauges: [Gauge]
     var layout: GlanceLayout
@@ -11,31 +11,46 @@ struct GlanceView: View {
     var hover = GlanceHover.none
     /// The gauge showing its week.
     var pointed: Gauge.ID?
+    /// Below the notch. Tall enough for the sentence or not, whatever the gauges say by now: they hold still while the glance is open.
+    var height = sentenceHeight
 
     static let padding: CGFloat = 20
+    static let width: CGFloat = 520
+    /// The height below the notch with a sentence and without one.
+    static let sentenceHeight: CGFloat = 257, plainHeight: CGFloat = 225
+
     /// The size below the notch.
-    static let size = CGSize(width: 520, height: 257)
+    static func size(for gauges: [Gauge]) -> CGSize {
+        CGSize(width: width, height: Headline.make(gauges).isEmpty ? plainHeight : sentenceHeight)
+    }
 
-    /// The gear, measured from the panel's bottom right corner. Everything else opens the dashboard.
-    static let gear = CGRect(x: 14, y: 12, width: 30, height: 28)
+    /// The two buttons, measured from the panel's bottom right corner.
+    static let power = CGRect(x: 14, y: 12, width: 30, height: 28)
+    static let gear = CGRect(x: 48, y: 12, width: 30, height: 28)
 
-    /// Which of `count` gauges is at a point measured from the top left, below the notch.
+    /// What a click does at a point measured from the bottom right corner. Everything but the two buttons opens the dashboard.
+    static func target(at point: CGPoint) -> GlanceHover {
+        if gear.insetBy(dx: -4, dy: -6).contains(point) { return .settings }
+        return power.insetBy(dx: -4, dy: -6).contains(point) ? .quit : .dashboard
+    }
+
+    /// Which of `count` gauges is at a point measured from the bottom left corner.
     static func gauge(at point: CGPoint, count: Int) -> Int? {
-        let wide = size.width - 2 * padding, x = point.x - padding
-        guard count > 0, x >= 0, x < wide, point.y > 50, point.y < size.height - gear.maxY else { return nil }
+        let wide = width - 2 * padding, x = point.x - padding
+        guard count > 0, x >= 0, x < wide, point.y > gear.maxY, point.y < 207 else { return nil }
         return Int(x / wide * CGFloat(count))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            headline.padding(.top, 22)
-            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen, pointed: pointed).padding(.top, 14)
+            if height > Self.plainHeight { headline.padding(.top, 22) }
+            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen, pointed: pointed).padding(.top, height > Self.plainHeight ? 14 : 22)
             Spacer(minLength: 0)
             footer
         }
         .padding(.horizontal, Self.padding)
         .padding(.top, notchHeight)
-        .frame(width: Self.size.width, height: Self.size.height + notchHeight, alignment: .topLeading)
+        .frame(width: Self.width, height: height + notchHeight, alignment: .topLeading)
     }
 
     private var headline: some View {
@@ -76,13 +91,12 @@ struct GlanceView: View {
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background(hover == .dashboard ? Surface.chosen : Surface.raised, in: .rect(cornerRadius: 8))
-            Image(systemName: "gearshape")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(hover == .settings ? 1 : 0.65))
-                .frame(width: Self.gear.width, height: Self.gear.height)
-                .background(Surface.chosen.opacity(hover == .settings ? 1 : 0), in: .rect(cornerRadius: 8))
-                .padding(.leading, -4)
-                .padding(.trailing, Self.gear.minX - Self.padding)
+            HStack(spacing: Self.gear.minX - Self.power.maxX) {
+                button("gearshape", .settings)
+                button("power", .quit)
+            }
+            .padding(.leading, -4)
+            .padding(.trailing, Self.power.minX - Self.padding)
         }
         .font(.system(size: 11))
         .foregroundStyle(Surface.secondary)
@@ -91,10 +105,18 @@ struct GlanceView: View {
         .padding(.bottom, Self.gear.minY)
         .animation(.easeOut(duration: 0.12), value: hover)
     }
+
+    private func button(_ symbol: String, _ target: GlanceHover) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.white.opacity(hover == target ? 1 : 0.65))
+            .frame(width: Self.gear.width, height: Self.gear.height)
+            .background(Surface.chosen.opacity(hover == target ? 1 : 0), in: .rect(cornerRadius: 8))
+    }
 }
 
 /// What a click would do right now.
-enum GlanceHover { case none, dashboard, settings }
+enum GlanceHover { case none, dashboard, settings, quit }
 
 extension Limit {
     var percent: String { used.map { $0 > 0 && $0 < 0.005 ? "<1%" : "\(Int(($0 * 100).rounded()))%" } ?? "–" }
@@ -107,33 +129,19 @@ extension Limit {
 }
 
 extension Gauge {
-    /// The moment that matters: when a limit runs out, or when it starts over.
-    func status(week isWeek: Bool) -> String {
+    /// The time left that matters: until a limit runs out, or until it starts over.
+    func status(week isWeek: Bool, now: Date = Date()) -> String {
         if let problem { return problem }
-        return status(isWeek ? week : fiveHour, week: isWeek)
-    }
-
-    private func status(_ limit: Limit, week isWeek: Bool) -> String {
+        let limit = isWeek ? week : fiveHour
         guard limit.used != nil else { return "Reading" }
-        func moment(_ date: Date) -> String { isWeek ? When.day(date) : "at \(When.time(date))" }
-        if limit.isUsedUp { return limit.resetsAt.map { "Back \(moment($0))" } ?? "Used up" }
-        if let out = limit.runsOutAt { return "Runs out \(isWeek ? When.day(out) : "around \(When.hour(out, day: false))")" }
-        return limit.resetsAt.map { "Resets \(moment($0))" } ?? "Not started"
+        if limit.isUsedUp { return limit.resetsAt.map { "Back in \(When.left(until: $0, now: now))" } ?? "Used up" }
+        if let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
+        return limit.resetsAt.map { "Resets in \(When.left(until: $0, now: now))" } ?? "Not started"
     }
 
     /// Claude inside Antigravity has a weekly limit of its own. It shows as one lit segment in
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
-
-    /// What to say about the week: Claude's limit instead of Antigravity's, but only if it's the one that's pressing.
-    var weekStatus: (text: String, isWarning: Bool) {
-        if problem == nil, let claude = claudeWeek, claude.needsAttention,
-           !week.needsAttention || (claude.runsOutAt ?? .distantPast) < (week.runsOutAt ?? .distantPast) {
-            let text = status(claude, week: true)
-            return ("Claude " + text.prefix(1).lowercased() + text.dropFirst(), true)
-        }
-        return (status(week: true), week.needsAttention)
-    }
 
     @MainActor func colors(week isWeek: Bool) -> [(Color, Double)] {
         let parts = isWeek ? weekParts : parts
@@ -191,8 +199,7 @@ struct GaugeColumn: View {
             .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                let status = isWeek ? gauge.weekStatus : (gauge.status(week: false), limit.needsAttention)
-                Text(status.0).font(.system(size: 11)).foregroundStyle(status.1 ? Surface.warning : Surface.secondary)
+                Text(gauge.status(week: isWeek)).font(.system(size: 11)).foregroundStyle(limit.needsAttention ? Surface.warning : Surface.secondary)
             }
             .padding(.top, 8)
         }
