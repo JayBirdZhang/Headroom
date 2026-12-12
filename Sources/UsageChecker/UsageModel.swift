@@ -28,6 +28,12 @@ final class UsageModel {
         }
     }
 
+    /// For snapshots.
+    init(showing gauges: [Gauge]) {
+        isDemo = true
+        self.gauges = gauges
+    }
+
     // MARK: Limits
 
     /// Asks only for readings that are old enough. Antigravity's takes about four seconds and starts

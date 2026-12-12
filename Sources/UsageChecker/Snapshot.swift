@@ -2,17 +2,22 @@ import AppKit
 import SwiftUI
 
 /// Developer tool: `UsageChecker --snapshot <folder>` draws the views with made-up data and quits.
-/// It reads no logins and no history, unless `--live` adds a dashboard from the saved totals.
+/// It reads no logins; `--live` draws the saved readings and totals instead.
 @MainActor
 enum Snapshot {
     static func runIfRequested() async {
         guard let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 else { return }
         let folder = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
         let now = Date()
-        for (name, gauges) in [("glance", sampleGauges(now)), ("glance-empty", emptyGauges), ("glance-full", fullGauges(now))] {
-            let glance = GlanceView(gauges: gauges, notchHeight: 32, isOpen: true)
-                .background(.black, in: .rect(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
-                .padding(.horizontal, 40).padding(.bottom, 30)
+        let live = CommandLine.arguments.contains("--live")
+        let glances = live ? [("live-glance", LimitCache.load().gauges())]
+            : [("glance", sampleGauges(now)), ("glance-empty", emptyGauges), ("glance-full", fullGauges(now))]
+        for (name, gauges) in glances {
+            let state = GlanceState()
+            state.notch = CGSize(width: 185, height: 32)
+            state.isOpen = true
+            let glance = GlanceShell(model: UsageModel(showing: gauges), state: state)
+                .frame(width: 500, height: 230)
                 .background(Color(hex: 0x8FA3AD))
             write(glance, to: folder.appendingPathComponent("\(name).png"), dark: true)
         }
@@ -24,7 +29,6 @@ enum Snapshot {
         }
         .frame(width: 824, height: 824).padding(100)
         write(icon, to: folder.appendingPathComponent("icon.png"), dark: true, scale: 1)
-        let live = CommandLine.arguments.contains("--live")
         let data = live ? await DashboardLoader.load(.month) : sampleDashboard(now)
         for dark in [false, true] {
             let view = DashboardView(data: data, range: .constant(.month))
