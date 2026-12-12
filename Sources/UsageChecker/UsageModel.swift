@@ -35,13 +35,12 @@ final class UsageModel {
     func refreshLimits() {
         guard !isDemo else { return }
         gauges = limits.gauges()
-        let providers: [(any UsageProvider, TimeInterval)] = [
-            (ClaudeProvider(), 60),
-            (GeminiAppProvider(known: limits.geminiAccount) { account in
+        var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
+        if limits.usesGemini {
+            providers.append((GeminiAppProvider(known: limits.geminiAccount) { account in
                 Task { @MainActor in self.limits.geminiAccount = account }
-            }, 120),
-            (AntigravityProvider(), 300),
-        ]
+            }, 120))
+        }
         let now = Date()
         for (provider, maxAge) in providers where !fetching.contains(provider.id) {
             let id = provider.id
@@ -58,6 +57,9 @@ final class UsageModel {
                     limits.snapshots[id] = snapshot
                     limits.problems[id] = nil
                     notBefore[id] = nil
+                case .failure(ProviderError.notConfigured) where id == .gemini:
+                    // No browser login, or the user said no to macOS's question. Don't ask again by ourselves.
+                    limits.usesGemini = false
                 case let .failure(error):
                     let (words, wait) = Self.explain(error)
                     limits.problems[id] = words
@@ -66,6 +68,21 @@ final class UsageModel {
                 limits.save()
                 gauges = limits.gauges()
             }
+        }
+    }
+
+    /// Gemini has no login of its own to read, only the browser's, so the user turns it on (ADR 0005).
+    var usesGemini: Bool {
+        get { limits.usesGemini }
+        set {
+            limits.usesGemini = newValue
+            limits.snapshots[.gemini] = nil
+            limits.problems[.gemini] = nil
+            limits.geminiAccount = nil
+            notBefore[.gemini] = nil
+            limits.save()
+            gauges = limits.gauges()
+            if newValue { refreshLimits() }
         }
     }
 
@@ -125,6 +142,7 @@ final class UsageModel {
 struct LimitCache: Codable {
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
     var problems: [ProviderID: String] = [:]
+    var usesGemini = false
     var geminiAccount: GeminiAppProvider.Account?
 
     private static let url = Paths.appSupport.appendingPathComponent("limits.json")
@@ -152,6 +170,7 @@ struct LimitCache: Codable {
         name: String, group: String? = nil, hue: Gauge.Hue, now: Date
     ) -> Gauge {
         var gauge = Gauge(id: "\(provider.rawValue)-\(weekly)", name: name, group: group, hue: hue, problem: problems[provider])
+        if provider == .gemini, !usesGemini { gauge.problem = "Not connected"; return gauge }
         guard let snapshot = snapshots[provider],
               let window = snapshot.windows.first(where: { $0.id == weekly }),
               // After a reset the old number is simply wrong, so show none until the next reading.
