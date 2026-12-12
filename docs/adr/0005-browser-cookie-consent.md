@@ -4,4 +4,4 @@ Reading a Chromium browser's cookies can trigger a macOS Keychain prompt for tha
 
 Safari is not supported because reading its cookies needs Full Disk Access.
 
-It is off until the user picks "Connect Gemini…". If macOS's question is declined, it turns itself off again and never asks on its own.
+It is off until the user turns on the Gemini switch in Settings. If macOS's question is declined, it turns itself off again and never asks on its own.
