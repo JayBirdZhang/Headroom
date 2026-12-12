@@ -74,7 +74,7 @@ final class NotchController {
         if !isShown {
             isShown = true
             state.notch = notch
-            state.content = GlanceView.size(gauges: model.visibleGauges.count, layout: Preferences.shared.layout)
+            state.content = GlanceView.size(model.visibleGauges)
             let size = CGSize(width: state.content.width + 2 * GlanceShell.flare, height: state.content.height + notch.height)
             panel.sensor.isHidden = false
             panel.setFrame(screen.topCentre(size), display: false)

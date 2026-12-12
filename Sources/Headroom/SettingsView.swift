@@ -39,7 +39,7 @@ struct SettingsView: View {
             Section {
                 ForEach(LimitCache.sources) { source in
                     Toggle(isOn: shows(source)) {
-                        Text(source.place.map { "\(source.name) in \($0)" } ?? source.name)
+                        Text(source.name)
                         if source.provider == .gemini { Text("Uses your browser's Google login, so macOS will ask you first") }
                     }
                 }

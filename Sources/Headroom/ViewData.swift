@@ -1,6 +1,26 @@
 import Foundation
 
-/// One meter in the glance.
+/// One reading of one limit.
+struct Limit: Equatable, Identifiable {
+    enum Window: String { case fiveHour, week }
+
+    var id: String
+    /// How a sentence names it: "Claude", "Claude in Antigravity".
+    var name: String
+    var window: Window
+    /// 0...1, nil while nothing has been read yet.
+    var used: Double?
+    /// Where an even pace would be by now, 0...1.
+    var pace: Double?
+    var resetsAt: Date?
+    /// Set only when it runs out before it resets.
+    var runsOutAt: Date?
+
+    var isUsedUp: Bool { (used ?? 0) >= 0.995 }
+    var needsAttention: Bool { runsOutAt != nil || isUsedUp }
+}
+
+/// One graphic in the glance: the five-hour limit drawn large, the rest in small print below.
 struct Gauge: Identifiable, Equatable {
     /// Part of the use, and the model that made it.
     struct Part: Equatable, Codable {
@@ -11,24 +31,15 @@ struct Gauge: Identifiable, Equatable {
 
     var id: String
     var name: String
-    /// Where the limit lives when it isn't the model maker's own app.
-    var place: String?
-    /// 0...1, nil while nothing has been read yet.
-    var used: Double?
-    /// Where an even pace would be by now, 0...1.
-    var pace: Double?
-    var resetsAt: Date?
-    /// Set only when the limit runs out before it resets.
-    var runsOutAt: Date?
-    /// Set while a shorter limit has run out, whatever the week looks like.
-    var blockedUntil: Date?
-    /// Which models used it, as far as this Mac's history knows. Empty when it doesn't.
+    var fiveHour: Limit
+    var week: Limit
+    /// Limits that share the app but not the allowance: Claude inside Antigravity.
+    var others: [Limit] = []
+    /// Which models used the five hours, as far as this Mac's history knows. Empty when it doesn't.
     var parts: [Part] = []
     var problem: String?
 
-    var fullName: String { place.map { "\(name) in \($0)" } ?? name }
-    var isUsedUp: Bool { (used ?? 0) >= 0.995 }
-    var needsAttention: Bool { runsOutAt != nil || blockedUntil != nil || isUsedUp }
+    var limits: [Limit] { [fiveHour, week] + others }
 }
 
 /// The glance's one sentence, so the meters never have to be decoded.
@@ -39,23 +50,20 @@ struct Headline: Equatable {
     var rest = ""
 
     static func make(_ gauges: [Gauge], now: Date = Date(), calendar: Calendar = .current) -> Headline {
-        if let g = gauges.first(where: { $0.blockedUntil != nil }), let back = g.blockedUntil {
-            return Headline(subject: g.fullName, warning: "is paused until \(When.time(back))")
+        let limits = gauges.flatMap(\.limits)
+        if let limit = limits.first(where: { $0.isUsedUp && $0.window == .fiveHour }) {
+            return Headline(subject: limit.name, warning: "is paused" + (limit.resetsAt.map { " until \(When.time($0))" } ?? ""))
         }
-        if let g = gauges.first(where: \.isUsedUp) {
-            return Headline(subject: g.fullName, warning: "is used up" + (g.resetsAt.map { " until \(When.day($0, now: now, calendar: calendar))" } ?? ""))
+        if let limit = limits.first(where: \.isUsedUp) {
+            return Headline(subject: limit.name, warning: "is used up" + (limit.resetsAt.map { " until \(When.day($0, now: now, calendar: calendar))" } ?? ""))
         }
-        let early = gauges.filter { $0.runsOutAt != nil }.sorted { $0.runsOutAt! < $1.runsOutAt! }
-        if early.count == 1, let g = early.first, let out = g.runsOutAt {
-            let gap = g.resetsAt.map { $0.timeIntervalSince(out) } ?? 0
-            let days = Int((gap / 86400).rounded()), hours = max(Int((gap / 3600).rounded()), 1)
-            let ahead = gap >= 86400 ? "\(days) day\(days == 1 ? "" : "s")" : "\(hours) hour\(hours == 1 ? "" : "s")"
-            return Headline(subject: g.fullName, warning: "runs out \(When.day(out, now: now, calendar: calendar)), \(ahead) early")
+        // Whatever stops you first.
+        if let limit = limits.filter({ $0.runsOutAt != nil }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = limit.runsOutAt {
+            let gap = limit.resetsAt.map { $0.timeIntervalSince(out) } ?? 0
+            let when = limit.window == .fiveHour ? "around \(When.hour(out, day: false))" : When.day(out, now: now, calendar: calendar)
+            return Headline(subject: limit.name, warning: "runs out \(when), \(When.length(gap)) early")
         }
-        if early.count > 1 {
-            return Headline(subject: early.count == 2 ? "\(early[0].fullName) and \(early[1].fullName)" : "\(early.count) limits", warning: "run out early")
-        }
-        if gauges.contains(where: { $0.used != nil }) { return Headline(rest: "Everything lasts until it resets") }
+        if limits.contains(where: { $0.used != nil }) { return Headline(rest: "Everything lasts until it resets") }
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
         return Headline(rest: gauges.allSatisfy { $0.problem != nil } ? "Couldn't read your limits" : "Reading your limits")
     }
@@ -74,9 +82,19 @@ enum When {
     static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
 
     /// "Mon 1 AM" or "Mon 01:00". A forecast isn't good to the minute, so it's rounded to the hour.
-    static func hour(_ date: Date) -> String {
+    static func hour(_ date: Date, day: Bool = true) -> String {
         let rounded = Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / 3600).rounded() * 3600)
-        return rounded.formatted(.dateTime.weekday(.abbreviated)) + " " + time(rounded).replacingOccurrences(of: ":00 ", with: " ")
+        return (day ? rounded.formatted(.dateTime.weekday(.abbreviated)) + " " : "") + time(rounded).replacingOccurrences(of: ":00 ", with: " ")
+    }
+
+    /// "3 days", "1 hour", "20 minutes".
+    static func length(_ seconds: TimeInterval) -> String {
+        let (count, unit) = switch seconds {
+        case 86400...: (Int((seconds / 86400).rounded()), "day")
+        case 3600...: (Int((seconds / 3600).rounded()), "hour")
+        default: (max(Int((seconds / 600).rounded()) * 10, 10), "minute")
+        }
+        return "\(count) \(unit)\(count == 1 ? "" : "s")"
     }
 }
 

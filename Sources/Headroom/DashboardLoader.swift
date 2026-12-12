@@ -61,11 +61,11 @@ enum DashboardLoader {
         let prices = await PricingService().current()
         var result: [String: [Gauge.Part]] = [:]
         for source in LimitCache.sources where source.provider != .gemini {
-            guard let window = snapshots[source.provider]?.windows.first(where: { $0.id == source.weekly }),
+            guard let window = snapshots[source.provider]?.windows.first(where: { $0.id == "session" }),
                   let resets = window.resetsAt, let length = window.durationSeconds,
                   let rows = try? await store.daily(since: DayKey.string(for: resets.addingTimeInterval(-Double(length))), provider: source.provider)
             else { continue }
-            result[source.id] = parts(rows.filter { source.provider == .claude || $0.model.contains("claude") == source.isClaude }, prices: prices)
+            result[source.id] = parts(rows.filter { source.provider == .claude || !$0.model.contains("claude") }, prices: prices)
         }
         return result
     }

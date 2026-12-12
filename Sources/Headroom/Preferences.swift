@@ -3,7 +3,7 @@ import Observation
 
 /// How the glance draws each limit.
 enum GlanceLayout: String, CaseIterable, Identifiable {
-    case meters, rings, rows
+    case meters, rings
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
 }

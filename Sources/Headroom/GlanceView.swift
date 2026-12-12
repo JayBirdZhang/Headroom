@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What opens when the pointer rests on the notch: a sentence with the answer, and a level for each
-/// weekly limit, standing up or lying down.
+/// What opens when the pointer rests on the notch: a sentence with the answer, the five-hour limit of
+/// each app drawn large, and its weekly limit in small print below.
 struct GlanceView: View {
     var gauges: [Gauge]
     var layout: GlanceLayout
@@ -11,22 +11,22 @@ struct GlanceView: View {
     var hover = GlanceHover.none
 
     private static let width: CGFloat = 520
-    private static let row: CGFloat = 40
     static let padding: CGFloat = 20
 
     /// The size below the notch.
-    static func size(gauges: Int, layout: GlanceLayout) -> CGSize {
-        CGSize(width: width, height: layout == .rows ? 106 + CGFloat(max(gauges, 1)) * row : 262)
+    static func size(_ gauges: [Gauge]) -> CGSize {
+        let lines = gauges.map { $0.smallPrint.count }.max() ?? 1
+        return CGSize(width: width, height: 254 + CGFloat(lines) * SmallPrint.height)
     }
 
     /// The gear, measured from the panel's bottom right corner. Everything else opens the dashboard.
     static let gear = CGRect(x: 14, y: 12, width: 30, height: 28)
 
     var body: some View {
-        let size = Self.size(gauges: gauges.count, layout: layout)
+        let size = Self.size(gauges)
         VStack(alignment: .leading, spacing: 0) {
             headline.padding(.top, 22)
-            levels.padding(.top, 14)
+            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen).padding(.top, 14)
             Spacer(minLength: 0)
             footer
         }
@@ -47,23 +47,6 @@ struct GlanceView: View {
             .frame(height: 18)
     }
 
-    @ViewBuilder private var levels: some View {
-        switch layout {
-        case .meters:
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(gauges) { MeterColumn(gauge: $0, isFilled: isOpen).frame(maxWidth: .infinity, alignment: .leading) }
-            }
-        case .rings:
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(gauges) { RingColumn(gauge: $0, isFilled: isOpen).frame(maxWidth: .infinity) }
-            }
-        case .rows:
-            VStack(spacing: 0) {
-                ForEach(gauges) { MeterRow(gauge: $0, isFilled: isOpen).frame(height: Self.row, alignment: .top) }
-            }
-        }
-    }
-
     private var footer: some View {
         let families = ModelFamily.allCases.filter { f in gauges.contains { $0.parts.contains { $0.family == f } } }
         return HStack(spacing: 9) {
@@ -74,8 +57,10 @@ struct GlanceView: View {
                 }
             }
             HStack(spacing: 4) {
-                if layout == .rings { Capsule().fill(.white).frame(width: 2, height: 10) }
-                else { PaceMark().fill(.white).frame(width: 5, height: 7).rotationEffect(.degrees(layout == .rows ? 90 : 0)) }
+                switch layout {
+                case .rings: Capsule().fill(.white).frame(width: 2, height: 10)
+                case .meters: PaceMark().fill(.white).frame(width: 5, height: 7)
+                }
                 Text("Steady use")
             }
             Spacer(minLength: 0)
@@ -108,23 +93,28 @@ struct GlanceView: View {
 /// What a click would do right now.
 enum GlanceHover { case none, dashboard, settings }
 
-extension Gauge {
+extension Limit {
     var percent: String { used.map { $0 > 0 && $0 < 0.005 ? "<1%" : "\(Int(($0 * 100).rounded()))%" } ?? "–" }
-
-    /// The day that matters for this limit: when it empties, or when it fills up again.
-    var status: String {
-        if let problem { return problem }
-        guard used != nil else { return "Reading" }
-        if let back = blockedUntil { return "Back at \(When.time(back))" }
-        if isUsedUp { return resetsAt.map { "Back \(When.hour($0))" } ?? "Used up" }
-        if let out = runsOutAt { return "Runs out \(When.hour(out))" }
-        return resetsAt.map { "Resets \(When.hour($0))" } ?? " "
-    }
 
     /// How many of `count` steps are on. Any use at all lights the first.
     func lit(of count: Int) -> Int {
         guard let used, used > 0 else { return 0 }
         return min(max(Int((used * Double(count)).rounded()), 1), count)
+    }
+}
+
+extension Gauge {
+    /// The moment that matters for the five hours: when they run out, or when they start over.
+    var status: String {
+        if let problem { return problem }
+        guard fiveHour.used != nil else { return "Reading" }
+        if fiveHour.isUsedUp { return fiveHour.resetsAt.map { "Back at \(When.time($0))" } ?? "Used up" }
+        if let out = fiveHour.runsOutAt { return "Runs out around \(When.hour(out, day: false))" }
+        return fiveHour.resetsAt.map { "Resets at \(When.time($0))" } ?? "Not started"
+    }
+
+    var smallPrint: [(label: String, limit: Limit)] {
+        [("Week", week)] + others.filter { $0.window == .week }.map { ("Claude, week", $0) }
     }
 
     @MainActor var colors: [(Color, Double)] {
@@ -135,79 +125,95 @@ extension Gauge {
     }
 }
 
-struct MeterColumn: View {
-    var gauge: Gauge
+struct GaugeRow: View {
+    var gauges: [Gauge]
+    var layout: GlanceLayout
     var isFilled: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(gauge.percent).font(.figure(18)).foregroundStyle(.white)
-                if gauge.used != nil { Text("used").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)) }
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(gauges) { GaugeColumn(gauge: $0, layout: layout, isFilled: isFilled).frame(maxWidth: .infinity) }
+        }
+    }
+}
+
+struct GaugeColumn: View {
+    var gauge: Gauge
+    var layout: GlanceLayout
+    var isFilled: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            switch layout {
+            case .rings:
+                let lit = gauge.fiveHour.lit(of: RingTicks.count)
+                RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: gauge.fiveHour.pace, colors: gauge.colors)
+                    .modifier(Filling(isFilled: isFilled, lit: lit))
+                    .overlay {
+                        VStack(spacing: 0) {
+                            Text(gauge.fiveHour.percent).font(.figure(19)).foregroundStyle(.white)
+                            Text("5 hours").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
+                        }
+                    }
+                    .frame(width: 112, height: 112)
+            case .meters:
+                let lit = gauge.fiveHour.lit(of: MeterBlocks.count)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(gauge.fiveHour.percent).font(.figure(18)).foregroundStyle(.white)
+                        Text("5 hours").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
+                    }
+                    .frame(height: 18)
+                    MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.fiveHour.pace, colors: gauge.colors)
+                        .modifier(Filling(isFilled: isFilled, lit: lit))
+                        .frame(width: Self.width + MeterBlocks.margin)
+                        .padding(.trailing, -MeterBlocks.margin)
+                }
+                .frame(width: Self.width, height: 112)
             }
-            .frame(height: 20)
-            Meter(gauge: gauge, isFilled: isFilled, axis: .vertical)
-                .frame(maxWidth: 150)
-                .frame(height: 20 * 3.5 + 19 * 1.5)
-                .padding(.trailing, 16)
-                .padding(.top, 6)
-            MeterLabel(gauge: gauge).padding(.top, 8)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.fullName)
-        .accessibilityValue("\(gauge.percent) used, \(gauge.status)")
-    }
-}
-
-struct MeterRow: View {
-    var gauge: Gauge
-    var isFilled: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            MeterLabel(gauge: gauge).frame(width: 132, alignment: .leading)
-            Meter(gauge: gauge, isFilled: isFilled, axis: .horizontal).frame(height: 26)
-            Text(gauge.percent).font(.figure(16)).foregroundStyle(.white)
-                .frame(width: 58, height: 20, alignment: .trailing)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.fullName)
-        .accessibilityValue("\(gauge.percent) used, \(gauge.status)")
-    }
-}
-
-/// Whose limit it is, over the day that matters.
-struct MeterLabel: View {
-    var gauge: Gauge
-    var alignment = HorizontalAlignment.leading
-
-    var body: some View {
-        VStack(alignment: alignment, spacing: 1) {
-            (Text(gauge.name).fontWeight(.semibold).foregroundStyle(.white)
-                + Text(gauge.place.map { " in \($0)" } ?? "").foregroundStyle(.white.opacity(0.65)))
-                .font(.system(size: 11))
-            Text(gauge.status).font(.system(size: 11))
-                .foregroundStyle(gauge.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65))
+            VStack(spacing: 1) {
+                Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                Text(gauge.status).font(.system(size: 11))
+                    .foregroundStyle(gauge.fiveHour.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65))
+            }
+            .padding(.top, 8)
+            VStack(spacing: 0) {
+                ForEach(gauge.smallPrint, id: \.limit.id) { SmallPrint(label: $0.label, limit: $0.limit) }
+            }
+            .frame(width: Self.width)
+            .padding(.top, 7)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .padding(.trailing, alignment == .leading ? 4 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(gauge.name)
+        .accessibilityValue((["\(gauge.fiveHour.percent) of five hours used, \(gauge.status)"] + gauge.smallPrint.map { "\($0.label) \($0.limit.percent)" }).joined(separator: ", "))
     }
+
+    static let width: CGFloat = 124
 }
 
-/// Twenty blocks, 5% each, switching on one after another. The models that used the limit share the
-/// other direction, so a nearly empty meter still shows all of them.
-struct Meter: View {
-    var gauge: Gauge
-    var isFilled: Bool
-    var axis: Axis
+/// A limit that only needs a line: its name, a thin bar and a number.
+struct SmallPrint: View {
+    static let height: CGFloat = 16
+    var label: String
+    var limit: Limit
 
     var body: some View {
-        MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.pace, colors: gauge.colors, axis: axis)
-            .modifier(Filling(isFilled: isFilled, lit: lit))
+        let ink = limit.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65)
+        HStack(spacing: 6) {
+            Text(label)
+            GeometryReader { geo in
+                Capsule().fill(.white.opacity(0.16)).overlay(alignment: .leading) {
+                    Capsule().fill(ink).frame(width: min(max(limit.used ?? 0, 0), 1) * geo.size.width)
+                }
+            }
+            .frame(height: 3)
+            Text(limit.percent).monospacedDigit()
+        }
+        .font(.system(size: 10.5))
+        .foregroundStyle(ink)
+        .frame(height: Self.height)
     }
-
-    private var lit: Int { gauge.lit(of: MeterBlocks.count) }
 }
 
 /// Every level gets there together, one step after another, in about the time the panel takes to open.
@@ -220,30 +226,6 @@ private struct Filling: ViewModifier {
         content
             .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.24), value: isFilled)
             .animation(reduceMotion ? nil : .linear(duration: 0.2), value: lit)
-    }
-}
-
-struct RingColumn: View {
-    var gauge: Gauge
-    var isFilled: Bool
-
-    var body: some View {
-        let lit = gauge.lit(of: RingTicks.count)
-        VStack(spacing: 9) {
-            RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: gauge.pace, colors: gauge.colors)
-                .modifier(Filling(isFilled: isFilled, lit: lit))
-                .overlay {
-                    VStack(spacing: -1) {
-                        Text(gauge.percent).font(.figure(19)).foregroundStyle(.white)
-                        if gauge.used != nil { Text("used").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)) }
-                    }
-                }
-                .frame(width: 118, height: 118)
-            MeterLabel(gauge: gauge, alignment: .center)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.fullName)
-        .accessibilityValue("\(gauge.percent) used, \(gauge.status)")
     }
 }
 
@@ -279,7 +261,7 @@ private struct RingTicks: View, Animatable {
             }
             if let pace {
                 // Between two lines, so it never hides one.
-                let turn = ((min(max(pace, 0), 1) * Double(Self.count)).rounded(.down) + 0.5) / Double(Self.count)
+                let turn = ((min(max(pace, 0), 0.999) * Double(Self.count)).rounded(.down) + 0.5) / Double(Self.count)
                 context.stroke(line(at: turn, from: outer - 16, to: outer + 2.5), with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
@@ -295,49 +277,41 @@ private struct RingTicks: View, Animatable {
     }
 }
 
+/// Twenty blocks, 5% each, switching on from the bottom. The models that used the limit sit side by
+/// side, so a nearly empty meter still shows all of them.
 private struct MeterBlocks: View, Animatable {
     static let count = 20
     private static let gap: CGFloat = 1.5
     /// Room beside the blocks for the pace mark.
-    private static let margin: CGFloat = 8
+    static let margin: CGFloat = 9
 
     var level: Double
     var pace: Double?
     var colors: [(Color, Double)]
-    var axis: Axis
     nonisolated var animatableData: Double {
         get { level }
         set { level = newValue }
     }
 
     var body: some View {
-        Canvas { context, canvas in
-            let isVertical = axis == .vertical
-            let long = isVertical ? canvas.height : canvas.width, wide = (isVertical ? canvas.width : canvas.height) - Self.margin
-            let step = (long + Self.gap) / CGFloat(Self.count)
-            /// A rectangle by how far along and across the meter it is.
-            func rect(_ along: CGFloat, _ length: CGFloat, _ across: CGFloat, _ width: CGFloat) -> CGRect {
-                isVertical ? CGRect(x: across, y: long - along - length, width: width, height: length)
-                    : CGRect(x: along, y: across, width: length, height: width)
-            }
+        Canvas { context, size in
+            let wide = size.width - Self.margin, step = (size.height + Self.gap) / CGFloat(Self.count)
             for i in 0..<Self.count {
-                let start = CGFloat(i) * step, length = step - Self.gap
+                let y = size.height - CGFloat(i + 1) * step + Self.gap, height = step - Self.gap
                 guard level >= Double(i) + 0.5 else {
-                    context.fill(Path(rect(start, length, 0, wide)), with: .color(.white.opacity(0.13)))
+                    context.fill(Path(CGRect(x: 0, y: y, width: wide, height: height)), with: .color(.white.opacity(0.14)))
                     continue
                 }
-                var across: CGFloat = 0
+                var x: CGFloat = 0
                 for (color, share) in colors {
-                    let width = wide * share, isLast = across + width > wide - 0.5
-                    context.fill(Path(rect(start, length, across, max(width - (isLast ? 0 : 1), 0.5))), with: .color(color))
-                    across += width
+                    let width = wide * share, isLast = x + width > wide - 0.5
+                    context.fill(Path(CGRect(x: x, y: y, width: max(width - (isLast ? 0 : 1), 0.5), height: height)), with: .color(color))
+                    x += width
                 }
             }
             if let pace {
-                let mark = PaceMark().path(in: CGRect(x: 0, y: 0, width: 5, height: 7))
-                let at = min(max(pace, 0), 1) * long
-                context.fill(isVertical ? mark.offsetBy(dx: wide + 3, dy: long - at - 3.5)
-                    : mark.applying(CGAffineTransform(rotationAngle: .pi / 2)).offsetBy(dx: at + 3.5, dy: wide + 3), with: .color(.white))
+                let y = size.height * (1 - min(max(pace, 0), 1))
+                context.fill(PaceMark().path(in: CGRect(x: wide + 3, y: min(max(y - 3.5, 0), size.height - 7), width: 5, height: 7)), with: .color(.white))
             }
         }
     }
