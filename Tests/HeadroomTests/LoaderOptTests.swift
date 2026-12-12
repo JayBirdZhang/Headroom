@@ -325,3 +325,26 @@ private let optTestPrices = PriceTable(prices: [
     let missing = await HistoryImport.run(executable: nil) { _ in }
     #expect(!missing)
 }
+
+@Test func modelFamilyASCIIFastPathMatchesReferencePrecedenceAndUnicode() {
+    let samples: [(String, ModelFamily)] = [
+        ("claude-opus-4-6", .opus),
+        ("CLAUDE-SONNET-5-5", .sonnet),
+        ("claude-fable-5-2", .fable),
+        ("gemini-4-neon", .neon),
+        ("gemini-4-carbon", .carbon),
+        ("claude-haiku-5-5", .other),
+        ("carbon-neon-fable-sonnet-opus", .opus),
+        ("carbon-neon-fable-sonnet", .sonnet),
+        ("carbon-neon-fable", .fable),
+        ("carbon-neon", .neon),
+        ("op", .other),
+        ("", .other),
+        ("claudé-OPUS", .opus),
+        ("claudé-carbon", .carbon),
+        ("claudé-unknown", .other),
+    ]
+    for (name, expected) in samples {
+        #expect(ModelFamily(model: name) == expected, "Mismatch for \(name)")
+    }
+}

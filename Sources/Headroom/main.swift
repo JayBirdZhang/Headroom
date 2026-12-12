@@ -1,9 +1,9 @@
 import AppKit
 
 HistoryImport.runChildIfRequested()
-await Snapshot.runIfRequested()
+Snapshot.runIfRequested()
 #if HEADROOM_BENCH
-await BenchDriver.runIfRequested()
+BenchDriver.runIfRequestedSync()
 #endif
 
 let app = NSApplication.shared

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 /// Watches the notch and opens the glance under it.
@@ -219,6 +220,7 @@ final class NotchController {
             state.isGreeting = false
             panel.sensor.show(nil)
             placeClosed()
+            malloc_zone_pressure_relief(nil, 0)
         }
     }
 

@@ -70,25 +70,113 @@ enum DashboardLoader {
         })
         let index = Dictionary(uniqueKeysWithValues: data.days.enumerated().map { (DayKey.string(for: $1.date, calendar: calendar), $0) })
 
-        for row in usage {
-            guard let i = index[row.day], !row.tokens.isZero else { continue }
-            let cost = prices.cost(row)
-            if cost == nil { data.hasUnpriced = true }
-            data.days[i].models[ModelFamily(model: row.model), default: Activity()]
-                .addUsage(cost: cost ?? 0, tokens: Double(row.tokens.total))
+        struct PriceKey: Hashable { var provider: ProviderID; var model: String }
+        var familyCache: [String: ModelFamily] = [:]
+        familyCache.reserveCapacity(16)
+        var priceCache: [PriceKey: ModelPrice?] = [:]
+        priceCache.reserveCapacity(16)
+
+        @inline(__always)
+        func family(for model: String) -> ModelFamily {
+            if let hit = familyCache[model] { return hit }
+            let f = ModelFamily(model: model)
+            familyCache[model] = f
+            return f
         }
-        for stat in withEveryHour(stats, usage: usage) {
-            guard let i = index[stat.day] else { continue }
+
+        // Track hourly token totals per (dayIndex, provider) and models that already have hours,
+        // avoiding withEveryHour's full-array copy and nested dictionaries.
+        let dayCount = data.days.count
+        let slotStride = 3 // claude=0, antigravity=1, gemini=2
+        @inline(__always)
+        func providerSlot(_ p: ProviderID) -> Int {
+            switch p {
+            case .claude: 0
+            case .antigravity: 1
+            case .gemini: 2
+            }
+        }
+        var busyMatrix = HourMatrix()
+        var busySlotToRow = [Int](repeating: -1, count: dayCount * slotStride)
+        var knownModels: [Int: Set<String>] = [:]
+        var nonZeroUsage: [(dayIndex: Int, providerSlot: Int, model: String, family: ModelFamily, totalTokens: Int64)] = []
+        nonZeroUsage.reserveCapacity(usage.count)
+
+        var lastDay = ""
+        var lastDayIdx: Int? = nil
+        @inline(__always)
+        func dayIndex(for day: String) -> Int? {
+            if day == lastDay { return lastDayIdx }
+            lastDay = day
+            let idx = index[day]
+            lastDayIdx = idx
+            return idx
+        }
+
+        for row in usage {
+            guard let i = dayIndex(for: row.day), !row.tokens.isZero else { continue }
+            let pk = PriceKey(provider: row.provider, model: row.model)
+            let modelPrice: ModelPrice?
+            if let cached = priceCache[pk] {
+                modelPrice = cached
+            } else {
+                let resolved = prices.price(provider: row.provider, model: row.model)
+                priceCache[pk] = resolved
+                modelPrice = resolved
+            }
+            let cost = modelPrice?.cost(row.tokens, long: row.long)
+            if cost == nil { data.hasUnpriced = true }
+            let fam = family(for: row.model)
+            data.days[i].models[fam, default: Activity()]
+                .addUsage(cost: cost ?? 0, tokens: Double(row.tokens.total))
+            nonZeroUsage.append((i, providerSlot(row.provider), row.model, fam, row.tokens.total))
+        }
+
+        lastDay = ""
+        lastDayIdx = nil
+        for stat in stats {
+            guard let i = dayIndex(for: stat.day) else { continue }
             if let hour = parseHourTokensKey(stat.key) {
-                data.days[i].models[ModelFamily(model: stat.model), default: Activity()].hours[hour] += Double(stat.value)
+                let fam = family(for: stat.model)
+                data.days[i].models[fam, default: Activity()].hours[hour] += Double(stat.value)
+                if stat.value > 0 {
+                    let slot = i * slotStride + providerSlot(stat.provider)
+                    let row = busySlotToRow[slot] >= 0 ? busySlotToRow[slot] : {
+                        let r = busyMatrix.appendRow()
+                        busySlotToRow[slot] = r
+                        return r
+                    }()
+                    busyMatrix.add(Double(stat.value), row: row, hour: hour)
+                    knownModels[slot, default: []].insert(stat.model)
+                }
             } else if stat.key.hasPrefix(StatKey.toolPrefix) {
-                data.days[i].models[ModelFamily(model: stat.model), default: Activity()].toolCalls += Int(stat.value)
+                let fam = family(for: stat.model)
+                data.days[i].models[fam, default: Activity()].toolCalls += Int(stat.value)
             } else if stat.key == StatKey.agentMillis {
-                data.days[i].models[ModelFamily(model: stat.model), default: Activity()].agentSeconds += Double(stat.value) / 1000
+                let fam = family(for: stat.model)
+                data.days[i].models[fam, default: Activity()].agentSeconds += Double(stat.value) / 1000
             } else if stat.key == StatKey.linesAdded {
-                data.days[i].models[ModelFamily(model: stat.model), default: Activity()].linesAdded += Int(stat.value)
+                let fam = family(for: stat.model)
+                data.days[i].models[fam, default: Activity()].linesAdded += Int(stat.value)
             } else if stat.key == StatKey.linesRemoved {
-                data.days[i].models[ModelFamily(model: stat.model), default: Activity()].linesRemoved += Int(stat.value)
+                let fam = family(for: stat.model)
+                data.days[i].models[fam, default: Activity()].linesRemoved += Int(stat.value)
+            }
+        }
+
+        // Spread models with tokens but no hourly stats (e.g. Claude advisor calls) across the hours
+        // their provider was busy that day, matching withEveryHour's rounding exactly.
+        for item in nonZeroUsage {
+            let slot = item.dayIndex * slotStride + item.providerSlot
+            let row = busySlotToRow[slot]
+            guard row >= 0 else { continue }
+            if knownModels[slot]?.contains(item.model) == true { continue }
+            let total = busyMatrix.sums[row]
+            guard total > 0 else { continue }
+            let tokensDouble = Double(item.totalTokens)
+            busyMatrix.forEachNonZeroHour(in: row) { h, hourValue in
+                let spread = Int64((tokensDouble * hourValue / total).rounded())
+                data.days[item.dayIndex].models[item.family, default: Activity()].hours[h] += Double(spread)
             }
         }
         return data
@@ -165,6 +253,16 @@ enum DashboardLoader {
             let i = row * 24 + hour
             values[i] = min(values[i] + fraction, 1)
             masks[row] |= (UInt32(1) << UInt32(hour))
+        }
+
+        func forEachNonZeroHour(in row: Int, _ body: (Int, Double) -> Void) {
+            var mask = masks[row]
+            let base = row * 24
+            while mask != 0 {
+                let h = mask.trailingZeroBitCount
+                body(h, values[base + h])
+                mask &= mask &- 1
+            }
         }
 
         func dot(row: Int, with other: HourMatrix, otherRow: Int) -> Double {

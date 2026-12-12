@@ -32,37 +32,31 @@ enum AntigravityCLI {
 
     // MARK: Report
 
-    struct Report: Decodable {
+    struct Report {
         var status: String?
         var response: String?
         var command: Command?
 
-        struct Command: Decodable {
+        struct Command {
             var name: String?
             var data: DataBlock?
         }
 
-        struct DataBlock: Decodable {
+        struct DataBlock {
             var groups: [Group]?
         }
 
-        struct Group: Decodable {
+        struct Group {
             var name: String
             var buckets: [Bucket]?
         }
 
-        struct Bucket: Decodable {
+        struct Bucket {
             var id: String?
             var name: String?
             var window: String?
             var remainingFraction: Double?
             var resetTime: String?
-
-            enum CodingKeys: String, CodingKey {
-                case id, name, window
-                case remainingFraction = "remaining_fraction"
-                case resetTime = "reset_time"
-            }
         }
     }
 

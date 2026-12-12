@@ -419,6 +419,7 @@ private func makeGauge(
     #expect(abs(parts[1].share - 0.5) < 1e-6)
 }
 
+@MainActor
 @Test func pointingFindsTheGaugeUnderThePointer() {
     let middle = GlanceView.size.height / 2, wide = GlanceView.size.width
     #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 3) == 0)
@@ -439,6 +440,7 @@ private func makeGauge(
     #expect(inPanel(80, fromTop: notch + 10) == nil && inPanel(80, fromTop: notch / 2) == nil)
 }
 
+@MainActor
 @Test func chartScaleUsesRoundAmountsAndWholeSegments() {
     #expect(Scale(peak: 0).lines.isEmpty)
     #expect(Scale(peak: 107).lines == [30, 60, 90, 120])

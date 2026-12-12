@@ -211,12 +211,16 @@ public enum BrowserCookies {
         guard let key = key(for: browser, readPassword: readPassword, cache: cache) else { return nil }
         let stripsHostHash = metaVersion >= 24
         var out: [String: String] = [:]
-        for row in rows {
-            if !row.value.isEmpty { out[row.name] = row.value; continue }
-            guard var plain = SafeStorage.decrypt(row.encrypted, key: key) else { continue }
-            // Newer Chromium prefixes the plaintext with SHA256(host_key).
-            if stripsHostHash, plain.count >= 32 { plain = plain.dropFirst(32) }
-            if let s = String(data: plain, encoding: .utf8) { out[row.name] = s }
+        out.reserveCapacity(rows.count)
+        let keyCount = key.count
+        key.withUnsafeBytes { keyBuf in
+            guard let keyPtr = keyBuf.baseAddress else { return }
+            for row in rows {
+                if !row.value.isEmpty { out[row.name] = row.value; continue }
+                if let s = SafeStorage.decryptUTF8(row.encrypted, keyPtr: keyPtr, keyCount: keyCount, stripPrefix: stripsHostHash ? 32 : 0) {
+                    out[row.name] = s
+                }
+            }
         }
         return out
     }
@@ -234,6 +238,8 @@ public enum BrowserCookies {
 /// Electron and Chromium use the same macOS Safe Storage envelope and key derivation.
 enum SafeStorage {
     private static let version = Data("v10".utf8)
+    private static let cbcIV: [UInt8] = Array(repeating: 0x20, count: kCCBlockSizeAES128)
+    private static let pbkdfSalt: [UInt8] = Array("saltysalt".utf8)
 
     fileprivate struct Identity: Hashable {
         let service: String
@@ -276,15 +282,33 @@ enum SafeStorage {
         }
     }
 
+    @inline(never)
+    static func decryptUTF8(_ envelope: Data, keyPtr: UnsafeRawPointer, keyCount: Int, stripPrefix: Int) -> String? {
+        guard validEnvelope(envelope) else { return nil }
+        let cipherLen = envelope.count - version.count
+        let outCap = cipherLen + kCCBlockSizeAES128
+        return envelope.withUnsafeBytes { envBuf -> String? in
+            guard let base = envBuf.baseAddress else { return nil }
+            return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: outCap) { outBuf -> String? in
+                guard let outPtr = outBuf.baseAddress else { return nil }
+                let len = decryptAES128CBCRaw(
+                    input: base + version.count, inputCount: cipherLen,
+                    key: keyPtr, keyCount: keyCount,
+                    out: outPtr, outCapacity: outCap)
+                guard len >= 0 else { return nil }
+                let start = (stripPrefix > 0 && len >= stripPrefix) ? stripPrefix : 0
+                return String(bytes: UnsafeBufferPointer(start: outPtr + start, count: len - start), encoding: .utf8)
+            }
+        }
+    }
+
     static func deriveKey(_ password: Data) -> Data? {
-        let pw = password.map { CChar(bitPattern: $0) }
-        let salt: [UInt8] = Array("saltysalt".utf8)
         var derived = [UInt8](repeating: 0, count: kCCKeySizeAES128)
-        let status = pw.withUnsafeBufferPointer { p in
+        let status: Int32 = password.withUnsafeBytes { p in
             CCKeyDerivationPBKDF(
                 CCPBKDFAlgorithm(kCCPBKDF2),
-                pw.isEmpty ? nil : p.baseAddress, pw.count,
-                salt, salt.count,
+                p.count == 0 ? nil : p.baseAddress?.assumingMemoryBound(to: CChar.self), p.count,
+                pbkdfSalt, pbkdfSalt.count,
                 CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003,
                 &derived, kCCKeySizeAES128)
         }
@@ -304,19 +328,38 @@ enum SafeStorage {
         return item as? Data
     }
 
-    static func aes128CBCDecrypt(_ data: Data, key: Data) -> Data? {
-        let input = [UInt8](data)
-        let keyBytes = [UInt8](key)
-        let iv = [UInt8](repeating: 0x20, count: kCCBlockSizeAES128)
-        var out = [UInt8](repeating: 0, count: input.count + kCCBlockSizeAES128)
+    @inline(never)
+    private static func decryptAES128CBCRaw(
+        input: UnsafeRawPointer, inputCount: Int,
+        key: UnsafeRawPointer, keyCount: Int,
+        out: UnsafeMutableRawPointer, outCapacity: Int
+    ) -> Int {
         var outLength = 0
         let status = CCCrypt(
             CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
-            keyBytes, keyBytes.count, iv,
-            input, input.count,
-            &out, out.count, &outLength)
-        guard status == kCCSuccess else { return nil }
-        return Data(out.prefix(outLength))
+            key, keyCount, cbcIV,
+            input, inputCount,
+            out, outCapacity, &outLength)
+        return status == kCCSuccess ? outLength : -1
+    }
+
+    static func aes128CBCDecrypt(_ data: Data, key: Data) -> Data? {
+        let outCap = data.count + kCCBlockSizeAES128
+        return data.withUnsafeBytes { inBuf -> Data? in
+            guard let inPtr = inBuf.baseAddress else { return nil }
+            return key.withUnsafeBytes { keyBuf -> Data? in
+                guard let keyPtr = keyBuf.baseAddress else { return nil }
+                return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: outCap) { outBuf -> Data? in
+                    guard let outPtr = outBuf.baseAddress else { return nil }
+                    let len = decryptAES128CBCRaw(
+                        input: inPtr, inputCount: inBuf.count,
+                        key: keyPtr, keyCount: keyBuf.count,
+                        out: outPtr, outCapacity: outCap)
+                    guard len >= 0 else { return nil }
+                    return Data(bytes: outPtr, count: len)
+                }
+            }
+        }
     }
 }
 

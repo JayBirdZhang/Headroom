@@ -92,6 +92,7 @@ struct JSONScanner {
     }
 
     /// Scans and validates a JSON string starting at `"`, advancing `pos` past the closing `"`.
+    @inline(never)
     mutating func scanString() -> RawString? {
         guard pos < count, base[pos] == 0x22 else { return nil }
         pos += 1
@@ -222,6 +223,7 @@ struct JSONScanner {
     }
 
     /// Decodes a previously validated `RawString` into a Swift `String`.
+    @inline(never)
     func decodeString(_ raw: RawString) -> String {
         let len = raw.end - raw.start
         if len == 0 { return "" }
@@ -543,6 +545,7 @@ struct JSONScanner {
     }
 
     /// Scans a JSON number as a finite `Double`, validating RFC 8259 syntax. Rejects booleans and non-numbers.
+    @inline(never)
     mutating func scanDouble(_ out: inout Double) -> Bool {
         let start = pos
         guard pos < count else { return false }
@@ -696,6 +699,7 @@ struct JSONScanner {
     }
 
     /// Validates and skips a JSON number without converting it.
+    @inline(never)
     mutating func skipNumber() -> Bool {
         let start = pos
         guard pos < count else { return false }
@@ -830,25 +834,143 @@ struct JSONScanner {
         }
     }
 
+    @inline(never)
     mutating func skipValue(depth: Int) -> Bool {
         skipWhitespace()
         guard pos < count else { return false }
-        switch base[pos] {
-        case 0x22: // '"'
-            return scanString() != nil
-        case 0x7B: // '{'
-            return scanObject(depth: depth + 1) { _, s in s.skipValue(depth: depth + 1) }
-        case 0x5B: // '['
-            return scanArray(depth: depth + 1) { _, s in s.skipValue(depth: depth + 1) }
-        case 0x74, 0x66: // 't' / 'f'
-            var b = false
-            return scanBool(&b)
-        case 0x6E: // 'n'
-            return scanNull()
-        case 0x2D, 0x30...0x39:
-            return skipNumber()
-        default:
-            return false
+        let b0 = base[pos]
+        if b0 != 0x7B && b0 != 0x5B {
+            switch b0 {
+            case 0x22: return scanString() != nil
+            case 0x74, 0x66:
+                var b = false
+                return scanBool(&b)
+            case 0x6E: return scanNull()
+            case 0x2D, 0x30...0x39: return skipNumber()
+            default: return false
+            }
+        }
+
+        // Iterative container skip with a 512-bit stack-allocated bitset (bit=1 for object, 0 for array).
+        var stack: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0, 0)
+        var level = 0
+        @inline(__always)
+        func setContainer(at idx: Int, isObject: Bool) {
+            let word = idx >> 6
+            let bit = UInt64(1) << UInt64(idx & 63)
+            withUnsafeMutableBytes(of: &stack) { raw in
+                let words = raw.bindMemory(to: UInt64.self)
+                if isObject { words[word] |= bit } else { words[word] &= ~bit }
+            }
+        }
+        @inline(__always)
+        func isObject(at idx: Int) -> Bool {
+            let word = idx >> 6
+            let bit = UInt64(1) << UInt64(idx & 63)
+            return withUnsafeBytes(of: stack) { raw in
+                (raw.bindMemory(to: UInt64.self)[word] & bit) != 0
+            }
+        }
+
+        guard depth + 1 < Self.maxDepth else { return false }
+        setContainer(at: 0, isObject: b0 == 0x7B)
+        level = 1
+        pos += 1
+
+        enum SkipState { case afterOpen, expectingValue, afterValue }
+        var state: SkipState = .afterOpen
+
+        while true {
+            switch state {
+            case .afterOpen:
+                skipWhitespace()
+                guard pos < count else { return false }
+                if isObject(at: level - 1) {
+                    if base[pos] == 0x7D { // '}'
+                        pos += 1
+                        level -= 1
+                        state = .afterValue
+                    } else {
+                        guard scanString() != nil else { return false }
+                        skipWhitespace()
+                        guard pos < count, base[pos] == 0x3A else { return false } // ':'
+                        pos += 1
+                        state = .expectingValue
+                    }
+                } else {
+                    if base[pos] == 0x5D { // ']'
+                        pos += 1
+                        level -= 1
+                        state = .afterValue
+                    } else {
+                        state = .expectingValue
+                    }
+                }
+            case .expectingValue:
+                skipWhitespace()
+                guard pos < count else { return false }
+                let b = base[pos]
+                switch b {
+                case 0x22: // '"'
+                    guard scanString() != nil else { return false }
+                    state = .afterValue
+                case 0x7B: // '{'
+                    guard depth + level + 1 < Self.maxDepth else { return false }
+                    setContainer(at: level, isObject: true)
+                    level += 1
+                    pos += 1
+                    state = .afterOpen
+                case 0x5B: // '['
+                    guard depth + level + 1 < Self.maxDepth else { return false }
+                    setContainer(at: level, isObject: false)
+                    level += 1
+                    pos += 1
+                    state = .afterOpen
+                case 0x74, 0x66: // 't' / 'f'
+                    var bv = false
+                    guard scanBool(&bv) else { return false }
+                    state = .afterValue
+                case 0x6E: // 'n'
+                    guard scanNull() else { return false }
+                    state = .afterValue
+                case 0x2D, 0x30...0x39:
+                    guard skipNumber() else { return false }
+                    state = .afterValue
+                default:
+                    return false
+                }
+            case .afterValue:
+                if level == 0 { return true }
+                skipWhitespace()
+                guard pos < count else { return false }
+                let sep = base[pos]
+                if isObject(at: level - 1) {
+                    if sep == 0x2C { // ','
+                        pos += 1
+                        skipWhitespace()
+                        guard scanString() != nil else { return false }
+                        skipWhitespace()
+                        guard pos < count, base[pos] == 0x3A else { return false } // ':'
+                        pos += 1
+                        state = .expectingValue
+                    } else if sep == 0x7D { // '}'
+                        pos += 1
+                        level -= 1
+                    } else {
+                        return false
+                    }
+                } else {
+                    if sep == 0x2C { // ','
+                        pos += 1
+                        state = .expectingValue
+                    } else if sep == 0x5D { // ']'
+                        pos += 1
+                        level -= 1
+                    } else {
+                        return false
+                    }
+                }
+            }
         }
     }
 

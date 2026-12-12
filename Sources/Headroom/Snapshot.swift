@@ -5,11 +5,28 @@ import SwiftUI
 /// It reads no logins; `--live` draws the saved readings and totals instead.
 @MainActor
 enum Snapshot {
-    static func runIfRequested() async {
+    static func runIfRequested() {
         guard let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 else { return }
         let folder = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
-        let now = Date()
         let live = CommandLine.arguments.contains("--live")
+        if live {
+            Task { @MainActor in
+                var liveData: [DashboardRange: DashboardData] = [:]
+                for range in DashboardRange.allCases {
+                    if let d = await DashboardLoader.load(range) { liveData[range] = d }
+                }
+                writeAll(to: folder, live: true, liveData: liveData)
+                exit(0)
+            }
+            RunLoop.main.run()
+        } else {
+            writeAll(to: folder, live: false, liveData: [:])
+            exit(0)
+        }
+    }
+
+    private static func writeAll(to folder: URL, live: Bool, liveData: [DashboardRange: DashboardData]) {
+        let now = Date()
         // A throwaway copy, so drawing never changes what the user chose.
         let preferences = Preferences.shared
         preferences.isTemporary = true
@@ -28,7 +45,7 @@ enum Snapshot {
         preferences.palette = .catppuccin
         write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
         for range in DashboardRange.allCases {
-            let data = live ? await DashboardLoader.load(range) : sampleDashboard(now, range: range)
+            let data = live ? liveData[range] : sampleDashboard(now, range: range)
             for palette in Palette.allCases {
                 preferences.palette = palette
                 write(DashboardView(data: data, range: .constant(range)), to: folder, "\(live ? "live" : "dashboard")-\(range.rawValue)-\(palette)")
@@ -73,7 +90,6 @@ enum Snapshot {
             }
             #endif
         }
-        exit(0)
     }
 
     private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, backdrop: Color = Color(hex: 0x8FA3AD), isGreeting: Bool = false) -> some View {
