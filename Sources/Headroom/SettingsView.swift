@@ -31,6 +31,11 @@ struct SettingsView: View {
                     Spacer()
                     Segments(options: Texture.available, chosen: $preferences.texture, name: \.name)
                 }
+                HStack {
+                    Text("Chart")
+                    Spacer()
+                    Segments(options: ChartStyle.allCases, chosen: $preferences.chart, name: \.name)
+                }
                 Text("Each color is a model. Your limits don't say which models used them, so the split is estimated from the work done on this Mac.")
                     .font(.system(size: 11)).foregroundStyle(Surface.secondary)
                     .fixedSize(horizontal: false, vertical: true)
