@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import UsageCore
@@ -11,6 +12,10 @@ final class UsageModel {
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
+    private(set) var antigravityNeedsSignIn = false
+    private(set) var isSigningInAntigravity = false
+    /// In-memory only: never logged, never saved, cleared as soon as sign-in ends.
+    private(set) var antigravitySignInURL: URL?
     var range = DashboardRange(rawValue: UserDefaults.standard.integer(forKey: "range")) ?? .month {
         didSet {
             guard range != oldValue else { return }
@@ -29,15 +34,27 @@ final class UsageModel {
     @ObservationIgnored private var importing: Task<Void, Never>?
     @ObservationIgnored private var partsTask: Task<Void, Never>?
     @ObservationIgnored private var partsNeedsRerun = false
+    @ObservationIgnored private var signInTask: Task<Void, Never>?
+    @ObservationIgnored private let saveLimits: (LimitCache) -> Void
+    @ObservationIgnored private let makeProviders: (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)]
+    @ObservationIgnored private let runAntigravitySignIn: @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool
+    @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private let loadParts: @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]]
 
     init(isDemo: Bool) {
         self.isDemo = isDemo
+        self.saveLimits = { $0.save() }
+        self.makeProviders = Self.defaultProviders
+        self.runAntigravitySignIn = { onURL in await AntigravityProvider.signIn(onURL: onURL) }
+        self.openURL = { NSWorkspace.shared.open($0) }
+        self.loadParts = { await DashboardLoader.parts(of: $0) }
         if isDemo {
             limits = LimitCache()
             setGauges(Snapshot.sampleGauges(Date()))
             dashboard = Snapshot.sampleDashboard(Date(), range: range)
         } else {
             limits = LimitCache.load()
+            syncAntigravityState()
             setGauges(limits.gauges())
             // Ready before the first glance, if saved readings exist.
             if !limits.snapshots.isEmpty {
@@ -50,7 +67,49 @@ final class UsageModel {
     init(showing gauges: [Gauge]) {
         isDemo = true
         limits = LimitCache()
+        saveLimits = { _ in }
+        makeProviders = { _, _ in [] }
+        runAntigravitySignIn = { _ in false }
+        openURL = { _ in }
+        loadParts = { _ in [:] }
         setGauges(gauges)
+    }
+
+    /// For tests: injects stubs so nothing touches disk, Keychain, `agy` or the real browser.
+    init(
+        limits: LimitCache,
+        notBefore: [ProviderID: Date] = [:],
+        saveLimits: @escaping (LimitCache) -> Void = { _ in },
+        makeProviders: @escaping (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)],
+        runAntigravitySignIn: @escaping @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool = { _ in false },
+        openURL: @escaping @MainActor (URL) -> Void = { _ in },
+        loadParts: @escaping @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]] = { _ in [:] }
+    ) {
+        self.isDemo = false
+        self.limits = limits
+        self.notBefore = notBefore
+        self.saveLimits = saveLimits
+        self.makeProviders = makeProviders
+        self.runAntigravitySignIn = runAntigravitySignIn
+        self.openURL = openURL
+        self.loadParts = loadParts
+        syncAntigravityState()
+        setGauges(limits.gauges())
+    }
+
+    private static func defaultProviders(
+        _ limits: LimitCache,
+        onGeminiAccount: @escaping @Sendable (GeminiAppProvider.Account) -> Void
+    ) -> [(any UsageProvider, TimeInterval)] {
+        var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
+        if limits.usesGemini {
+            providers.append((GeminiAppProvider(known: limits.geminiAccount, found: onGeminiAccount), 120))
+        }
+        return providers
+    }
+
+    private func syncAntigravityState() {
+        antigravityNeedsSignIn = limits.problems[.antigravity] == "Sign in"
     }
 
     func setGauges(_ next: [Gauge]) {
@@ -61,20 +120,19 @@ final class UsageModel {
 
     /// Asks only for readings that are old enough. Antigravity's takes about four seconds and starts
     /// Google's CLI, so it waits longest.
-    func refreshLimits(only: Set<ProviderID>? = nil) {
+    func refreshLimits(only: Set<ProviderID>? = nil, force: Bool = false) {
         guard !isDemo else { return }
         setGauges(limits.gauges())
-        var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
-        if limits.usesGemini {
-            providers.append((GeminiAppProvider(known: limits.geminiAccount) { account in
-                Task { @MainActor in self.limits.geminiAccount = account }
-            }, 120))
+        let providers = makeProviders(limits) { account in
+            Task { @MainActor in self.limits.geminiAccount = account }
         }
         let now = Date()
         for (provider, maxAge) in providers where !fetching.contains(provider.id) && only?.contains(provider.id) != false {
             let id = provider.id
-            if let last = limits.snapshots[id]?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
-            if let wait = notBefore[id], now < wait { continue }
+            if !force {
+                if let last = limits.snapshots[id]?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
+                if let wait = notBefore[id], now < wait { continue }
+            }
             fetching.insert(id)
             Task {
                 let result = await Task.detached(priority: .userInitiated) { () -> Result<ProviderSnapshot, any Error> in
@@ -94,11 +152,42 @@ final class UsageModel {
                     limits.problems[id] = words
                     notBefore[id] = Date().addingTimeInterval(wait)
                 }
-                limits.save()
+                syncAntigravityState()
+                saveLimits(limits)
                 setGauges(limits.gauges())
                 onReading(gauges)
                 await estimateParts()
             }
+        }
+    }
+
+    /// Runs `agy login` on user request, opens the sign-in link in the default browser while also
+    /// holding it in memory for "Copy link", and refreshes Antigravity immediately on success.
+    func signInAntigravity() {
+        guard !isDemo, !isSigningInAntigravity else { return }
+        isSigningInAntigravity = true
+        antigravitySignInURL = nil
+        let run = runAntigravitySignIn
+        signInTask = Task { [weak self] in
+            defer {
+                self?.antigravitySignInURL = nil
+                self?.isSigningInAntigravity = false
+                self?.signInTask = nil
+            }
+            let ok = await run { [weak self] url in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isSigningInAntigravity else { return }
+                    self.antigravitySignInURL = url
+                    self.openURL(url)
+                }
+            }
+            guard ok, let self else { return }
+            self.limits.problems[.antigravity] = nil
+            self.notBefore[.antigravity] = nil
+            self.syncAntigravityState()
+            self.saveLimits(self.limits)
+            self.setGauges(self.limits.gauges())
+            self.refreshLimits(only: [.antigravity], force: true)
         }
     }
 
@@ -114,12 +203,13 @@ final class UsageModel {
                 partsNeedsRerun = false
                 let snapshots = limits.snapshots
                 guard !snapshots.isEmpty else { break }
+                let load = loadParts
                 let parts = await Task.detached(priority: .utility) {
-                    await DashboardLoader.parts(of: snapshots)
+                    await load(snapshots)
                 }.value
                 if parts != limits.parts {
                     limits.parts = parts
-                    limits.save()
+                    saveLimits(limits)
                     setGauges(limits.gauges())
                 }
             } while partsNeedsRerun
@@ -139,7 +229,7 @@ final class UsageModel {
             limits.problems[.gemini] = nil
             limits.geminiAccount = nil
             notBefore[.gemini] = nil
-            limits.save()
+            saveLimits(limits)
             setGauges(limits.gauges())
             if newValue { refreshLimits() }
         }
