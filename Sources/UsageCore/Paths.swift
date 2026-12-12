@@ -74,6 +74,29 @@ public enum Paths {
         unique(claudeConfigDirs(home: home, env: env).map { $0.appendingPathComponent("projects", isDirectory: true) })
     }
 
+    /// Existing Antigravity conversation folders across CLI, desktop, ACP and T3 Code.
+    public static func antigravityConversationRoots(home: URL = Paths.home) -> [URL] {
+        var candidates = [
+            home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true),
+            home.appendingPathComponent(".gemini/antigravity/conversations", isDirectory: true),
+            home.appendingPathComponent(".gemini/antigravity-acp/conversations", isDirectory: true),
+        ]
+        let t3Base = home.appendingPathComponent(".t3/userdata/providers/antigravity", isDirectory: true)
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: t3Base.path) {
+            for entry in entries.sorted() {
+                candidates.append(
+                    t3Base.appendingPathComponent(entry, isDirectory: true)
+                        .appendingPathComponent("antigravity-acp/conversations", isDirectory: true))
+            }
+        }
+        return unique(candidates.filter(isDirectory).map { $0.resolvingSymlinksInPath() })
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
     /// One of each place, keeping the order. A link gives way to the folder it points at, since the
     /// log walk doesn't follow a link at its root.
     static func unique(_ urls: [URL]) -> [URL] {

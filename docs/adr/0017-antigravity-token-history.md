@@ -1,6 +1,6 @@
 # Count Antigravity tokens from conversation databases
 
-Antigravity keeps one SQLite database per conversation (`<id>.db`), and each holds the usage of every model request. We read them for token history under the Antigravity Provider and price Google models from models.dev's `google` table.
+Antigravity keeps one SQLite database per conversation (`<id>.db`) across its CLI (`~/.gemini/antigravity-cli/conversations`), desktop (`~/.gemini/antigravity/conversations`), ACP (`~/.gemini/antigravity-acp/conversations`) and T3 Code (`~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations`) folders. Each holds the usage of every model request. We read them all (whichever exist) for token history under the Antigravity Provider, pricing Google models from models.dev's `google` table and Claude models (`claude*`) from the `anthropic` table.
 
 Antigravity keeps these databases open in WAL mode, so each read is of a clone of the database and its WAL. A conversation is rewritten in place as it grows. A read is skipped while the database's and WAL's size and mtime are unchanged, and it starts at the first request that hadn't finished last time.
 
