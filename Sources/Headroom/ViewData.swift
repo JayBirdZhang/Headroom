@@ -50,22 +50,36 @@ struct Headline: Equatable {
     var rest = ""
 
     static func make(_ gauges: [Gauge], now: Date = Date(), calendar: Calendar = .current) -> Headline {
-        let limits = gauges.flatMap(\.limits)
+        if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
+        let active = gauges.filter { $0.problem == nil }
+        let limits = active.flatMap(\.limits)
         if let limit = limits.first(where: { $0.isUsedUp && $0.window == .fiveHour }) {
-            return Headline(subject: limit.name, warning: "is paused" + (limit.resetsAt.map { " until \(When.time($0))" } ?? ""))
+            return Headline(subject: limit.name, warning: "is paused" + (limit.resetsAt.map { " until \(When.time($0, calendar: calendar))" } ?? ""))
         }
         if let limit = limits.first(where: \.isUsedUp) {
             return Headline(subject: limit.name, warning: "is used up" + (limit.resetsAt.map { " until \(When.day($0, now: now, calendar: calendar))" } ?? ""))
         }
         // Whatever stops you first.
         if let limit = limits.filter({ $0.runsOutAt != nil }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = limit.runsOutAt {
-            let gap = limit.resetsAt.map { $0.timeIntervalSince(out) } ?? 0
-            let when = limit.window == .fiveHour ? "around \(When.hour(out, day: false))" : When.day(out, now: now, calendar: calendar)
-            return Headline(subject: limit.name, warning: "runs out \(when), \(When.length(gap)) early")
+            let when = limit.window == .fiveHour
+                ? "around \(When.hour(out, day: false, calendar: calendar))"
+                : When.day(out, now: now, calendar: calendar)
+            let early = limit.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) early" } ?? ""
+            return Headline(subject: limit.name, warning: "runs out \(when)\(early)")
         }
-        if limits.contains(where: { $0.used != nil }) { return Headline(rest: "Everything lasts until it resets") }
-        if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
-        return Headline(rest: gauges.allSatisfy { $0.problem != nil } ? "Couldn't read your limits" : "Reading your limits")
+        let read = active.filter { $0.limits.contains { $0.used != nil } }
+        if !read.isEmpty {
+            guard active.count == gauges.count else {
+                let rest = switch read.count {
+                case 1: "\(read[0].name) lasts until it resets"
+                case 2: "\(read[0].name) and \(read[1].name) last until they reset"
+                default: "Everything read lasts until it resets"
+                }
+                return Headline(rest: rest)
+            }
+            return Headline(rest: "Everything lasts until it resets")
+        }
+        return Headline(rest: active.isEmpty ? "Couldn't read your limits" : "Reading your limits")
     }
 }
 
@@ -79,19 +93,27 @@ enum When {
         }
     }
 
-    static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+    static func time(_ date: Date, calendar: Calendar = .current) -> String {
+        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+    }
 
     /// "Mon 1 AM" or "Mon 01:00". A forecast isn't good to the minute, so it's rounded to the hour.
-    static func hour(_ date: Date, day: Bool = true) -> String {
-        let rounded = Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / 3600).rounded() * 3600)
-        return (day ? rounded.formatted(.dateTime.weekday(.abbreviated)) + " " : "") + time(rounded).replacingOccurrences(of: ":00 ", with: " ")
+    static func hour(_ date: Date, day: Bool = true, calendar: Calendar = .current) -> String {
+        let offset = TimeInterval(calendar.timeZone.secondsFromGMT(for: date))
+        let rounded = Date(timeIntervalSinceReferenceDate: ((date.timeIntervalSinceReferenceDate + offset) / 3600).rounded() * 3600 - offset)
+        let prefix = day ? rounded.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.abbreviated)) + " " : ""
+        let clock = time(rounded, calendar: calendar)
+            .replacingOccurrences(of: ":00 ", with: " ")
+            .replacingOccurrences(of: ":00\u{202F}", with: " ")
+            .replacingOccurrences(of: ":00\u{00A0}", with: " ")
+        return prefix + clock
     }
 
     /// "3 days", "1 hour", "20 minutes".
     static func length(_ seconds: TimeInterval) -> String {
         let (count, unit) = switch seconds {
-        case 86400...: (Int((seconds / 86400).rounded()), "day")
-        case 3600...: (Int((seconds / 3600).rounded()), "hour")
+        case 84600...: (Int((seconds / 86400).rounded()), "day")
+        case 3300...: (Int((seconds / 3600).rounded()), "hour")
         default: (max(Int((seconds / 600).rounded()) * 10, 10), "minute")
         }
         return "\(count) \(unit)\(count == 1 ? "" : "s")"
@@ -108,6 +130,14 @@ struct Activity: Equatable {
     var linesRemoved = 0
     /// Tokens by hour of the day.
     var hours = Array(repeating: 0.0, count: 24)
+
+    /// Estimated cost for one hour, splitting `cost` in proportion to that hour's tokens.
+    func cost(atHour hour: Int) -> Double {
+        guard hours.indices.contains(hour) else { return 0 }
+        let total = hours.reduce(0, +)
+        guard total > 0 else { return 0 }
+        return cost * hours[hour] / total
+    }
 
     static func += (a: inout Activity, b: Activity) {
         a.cost += b.cost
