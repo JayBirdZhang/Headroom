@@ -66,8 +66,9 @@ struct GlanceView: View {
     }
 
     private var footer: some View {
-        let families = ModelFamily.allCases.filter { f in gauges.contains { ($0.parts + $0.weekParts).contains { $0.family == f } } }
-        return HStack(spacing: 9) {
+        // Grey is everything else, and there's no room to say so.
+        let families = ModelFamily.allCases.filter { f in f != .other && gauges.contains { ($0.parts + $0.weekParts).contains { $0.family == f } } }
+        return HStack(spacing: 8) {
             ForEach(families) { family in
                 HStack(spacing: 4) {
                     Tile().fill(Preferences.shared.palette.color(family)).frame(width: 8, height: 8)
@@ -82,12 +83,10 @@ struct GlanceView: View {
                 Text("Steady use")
             }
             Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                Text("Dashboard")
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
-            }
+            Text("Dashboard")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
+            .fixedSize()
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background(hover == .dashboard ? Surface.chosen : Surface.raised, in: .rect(cornerRadius: 8))
