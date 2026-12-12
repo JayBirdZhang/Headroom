@@ -136,6 +136,21 @@ enum BenchSandbox {
         guard let method = class_getInstanceMethod(FileManager.self, selector) else { fail("couldn't redirect temporary files") }
         let replacement: @convention(block) (AnyObject) -> NSURL = { _ in folder as NSURL }
         method_setImplementation(method, imp_implementationWithBlock(replacement))
+        // Atomic writes make their file in a folder of their own when macOS's sandbox is on.
+        let other = #selector(FileManager.url(for:in:appropriateFor:create:))
+        guard let method = class_getInstanceMethod(FileManager.self, other) else { fail("couldn't redirect atomic writes") }
+        typealias Original = @convention(c) (AnyObject, Selector, UInt, UInt, NSURL?, Bool, NSErrorPointer) -> NSURL?
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let redirect: @convention(block) (AnyObject, UInt, UInt, NSURL?, Bool, NSErrorPointer) -> NSURL? = { manager, directory, domain, near, create, error in
+            guard directory == FileManager.SearchPathDirectory.itemReplacementDirectory.rawValue else {
+                return original(manager, other, directory, domain, near, create, error)
+            }
+            // Its own each time, as it's removed after the write.
+            let made = folder.appendingPathComponent(UUID().uuidString)
+            try? FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+            return made as NSURL
+        }
+        method_setImplementation(method, imp_implementationWithBlock(redirect))
     }
 
     @MainActor
@@ -151,7 +166,7 @@ enum BenchSandbox {
         report.note("fixture_version", BenchFixtures.version)
         report.note("display_hz", NSScreen.screens.first?.maximumFramesPerSecond ?? 0)
         report.note("display_asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0)
-        report.note("screen_locked", (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false)
+        report.note("screen_locked", BenchApp.isLocked)
         report.note("reduce_motion", NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         // The launched app must never move the pointer. `Scripts/bench` passes this setting as an argument.
         report.note("pointer_setting_works", UserDefaults.standard.object(forKey: "movesPointer") as? Bool == false)
@@ -867,8 +882,7 @@ private final class BenchPriceServer: URLProtocol, @unchecked Sendable {
 
 /// Gives a clean home what the app would have by the time it's used.
 enum BenchPrepare {
-    /// Fresh prices and limit readings. Separate, because inside macOS's sandbox Foundation makes its
-    /// atomic writes through the system's temporary folder, which `Scripts/bench` doesn't allow.
+    /// Fresh prices and limit readings, written by the app's own code.
     static func seed(_ report: BenchReport) async {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [BenchPriceServer.self]
@@ -993,6 +1007,10 @@ enum BenchHistory {
         report.set("records_added_count", result.recordsAdded)
         report.set("files_scanned_count", result.filesScanned)
         report.set("db_size_bytes", size(of: path))
+        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.appendingPathComponent("fixture.json"))) as? [String: Any]
+        guard manifest?["scale"] as? Int == BenchOptions.int("scale", 0), manifest?["records"] as? Int == result.recordsAdded else {
+            BenchSandbox.fail("imported \(result.recordsAdded) records, but the fixture has \(manifest?["records"] ?? "none")")
+        }
 
         let all = try BenchPrepare.openStore(), daily = BenchCanon.daily(try await all.daily(since: "0000"))
         let stats = BenchCanon.stats(try await all.stats(since: "0000"))
@@ -1261,6 +1279,7 @@ enum BenchLimits {
 
 /// Starts the real app, as shipped, watches it from outside, and stops it by its process id.
 enum BenchProbe {
+    @MainActor
     static func run(_ report: BenchReport) {
         let executable = BenchOptions.url("app").appendingPathComponent("Contents/MacOS/Headroom").path
         let idle = BenchOptions.int("idle", 0)
@@ -1288,6 +1307,8 @@ enum BenchProbe {
             usleep(visible == nil ? 300 : 2000)
         }
         guard let visible, let usage = BenchMeter.reading(pid) else { fail("the app never showed its window") }
+        // Window memory differs a little with the display off. Both builds in a comparison take turns, so it evens out.
+        report.note("display_on", BenchApp.isDisplayOn)
         report.set("window_visible_ms", visible)
         // A little housekeeping follows about a second later. By then launching is long done.
         report.set("settled_ms", work.first { Double($0.cpu) >= Double(usage.cpu) * 0.95 }?.ms ?? .nan)
@@ -1398,10 +1419,13 @@ enum BenchApp {
         return CGPoint(x: frame.minX + 8, y: frame.minY + 8)
     }
 
+    static var isDisplayOn: Bool { CGDisplayIsAsleep(CGMainDisplayID()) == 0 && !isLocked }
+    static var isLocked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+
     /// A window nobody can see gets no frames, and its numbers would mean nothing.
     /// Asked more than once, as the display can fall asleep halfway.
     static func noteVisibility(_ report: BenchReport, _ window: NSWindow) {
-        sawEverything = sawEverything && window.occlusionState.contains(.visible) && CGDisplayIsAsleep(CGMainDisplayID()) == 0
+        sawEverything = sawEverything && window.occlusionState.contains(.visible) && isDisplayOn
         report.note("window_visible", sawEverything)
         report.note("display_hz", window.screen?.maximumFramesPerSecond ?? 0)
     }

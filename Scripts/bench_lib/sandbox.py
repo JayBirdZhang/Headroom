@@ -78,8 +78,7 @@ class Variant:
 
     def prepare(self):
         """Today's prices, limits and an imported 1x database."""
-        # The one command outside the guard: it only writes two small files into its own home.
-        self.run("seed", guarded=False)
+        self.run("seed")
         self.prices = self.prices_file.read_bytes()
         (self.folder / "db/ready.sqlite").unlink(missing_ok=True)
         self.run("database")
@@ -88,7 +87,7 @@ class Variant:
     def prices_file(self):
         return self.folder / "home/Library/Application Support/Headroom/prices.json"
 
-    def run(self, command, scale=1, db="ready", guarded=True, timeout=300, extra=(), **options):
+    def run(self, command, scale=1, db="ready", timeout=300, extra=(), **options):
         """One process, one sample. Returns its report."""
         home, out, pid_file = self.folder / "home", self.folder / "report.json", self.folder / "pid"
         for old in (out, pid_file):
@@ -105,15 +104,13 @@ class Variant:
             # The same dictionary order every time, so the same work every time.
             "SWIFT_DETERMINISTIC_HASHING": "1",
         }
-        options = {"bench": command, "root": BENCH, "out": out, "fixture": fixture(scale), "digest-dir": digests, "app": self.app, "pid-file": pid_file, **options}
+        options = {"bench": command, "root": BENCH, "out": out, "fixture": fixture(scale), "scale": scale, "digest-dir": digests, "app": self.app, "pid-file": pid_file, **options}
         words = [str(self.bench / "Contents/MacOS/Headroom")]
         for name, value in options.items():
             words += [f"--{name.replace('_', '-')}", str(value)]
-        if guarded:
-            profile = BENCH / "guard.sb"
-            profile.write_text(GUARD.format(root=ROOT, bench=BENCH))
-            words = ["/usr/bin/sandbox-exec", "-f", str(profile), *words]
-        process = subprocess.Popen([*words, *extra], env=env, cwd=self.folder, stdin=subprocess.DEVNULL,
+        profile = BENCH / "guard.sb"
+        profile.write_text(GUARD.format(root=ROOT, bench=BENCH))
+        process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), *words, *extra], env=env, cwd=self.folder, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
         try:
             _, errors = process.communicate(timeout=timeout)
@@ -153,4 +150,7 @@ def ensure_fixture(scale, variant, log):
     log(f"making {scale}x history")
     fixture(scale).mkdir(parents=True, exist_ok=True)
     variant.run("fixtures", scale=scale, timeout=600)
+    made = json.loads(manifest.read_text())
+    if made["scale"] != scale:
+        raise BenchError(f"asked for {scale}x history and got {made['scale']}x")
     return True

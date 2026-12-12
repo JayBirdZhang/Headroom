@@ -271,6 +271,9 @@ def bench(options):
             log("the display is asleep or locked, so glance, dashboard and memory numbers won't be valid")
     else:
         check = {}
+    drivers = {v.name: v.run("check")["driver"] for v in variants} if check else {}
+    if len(set(drivers.values())) > 1:
+        log(f"the two builds have different drivers {drivers}, so some numbers may not mean the same")
     for name in chosen:
         getattr(suite, name)()
     if hasattr(suite, "prepared") and any(v.prices_file.read_bytes() != v.prices for v in variants):
@@ -279,7 +282,7 @@ def bench(options):
     return {
         "meta": {
             "mode": "quick" if options.quick else "full", "started": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(started)),
-            "seconds": round(time.time() - started), "builds": manifests, "time_zone": ZONE, "check": check,
+            "seconds": round(time.time() - started), "builds": manifests, "time_zone": ZONE, "check": check, "drivers": drivers,
             "machine": {"model": output("sysctl", "-n", "hw.model"), "chip": output("sysctl", "-n", "machdep.cpu.brand_string"),
                         "memory_bytes": int(output("sysctl", "-n", "hw.memsize")), "macos": platform.mac_ver()[0],
                         "power": output("pmset", "-g", "batt").split("\n")[0], "swift": output("swift", "--version").split("\n")[0]},
