@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What opens when the pointer rests on the notch: a sentence with the answer, the five-hour limit of
-/// each app drawn large, and its weekly limit in small print below.
+/// each app drawn large, with its weekly limit as a thin line around or beside it.
 struct GlanceView: View {
     var gauges: [Gauge]
     var layout: GlanceLayout
@@ -10,29 +10,23 @@ struct GlanceView: View {
     var isOpen: Bool
     var hover = GlanceHover.none
 
-    private static let width: CGFloat = 520
     static let padding: CGFloat = 20
-
     /// The size below the notch.
-    static func size(_ gauges: [Gauge]) -> CGSize {
-        let lines = gauges.map { $0.smallPrint.count }.max() ?? 1
-        return CGSize(width: width, height: 254 + CGFloat(lines) * SmallPrint.height)
-    }
+    static let size = CGSize(width: 520, height: 258)
 
     /// The gear, measured from the panel's bottom right corner. Everything else opens the dashboard.
     static let gear = CGRect(x: 14, y: 12, width: 30, height: 28)
 
     var body: some View {
-        let size = Self.size(gauges)
         VStack(alignment: .leading, spacing: 0) {
             headline.padding(.top, 22)
-            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen).padding(.top, 14)
+            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen).padding(.top, 12)
             Spacer(minLength: 0)
             footer
         }
         .padding(.horizontal, Self.padding)
         .padding(.top, notchHeight)
-        .frame(width: size.width, height: size.height + notchHeight, alignment: .topLeading)
+        .frame(width: Self.size.width, height: Self.size.height + notchHeight, alignment: .topLeading)
     }
 
     private var headline: some View {
@@ -113,14 +107,19 @@ extension Gauge {
         return fiveHour.resetsAt.map { "Resets at \(When.time($0))" } ?? "Not started"
     }
 
-    var smallPrint: [(label: String, limit: Limit)] {
-        [("Week", week)] + others.filter { $0.window == .week }.map { ("Claude, week", $0) }
+    /// The weekly limits, each a thin line next to the big level. Claude inside Antigravity is one of
+    /// Antigravity's.
+    var weeks: [(label: String, limit: Limit)] {
+        [("Week", week)] + others.filter { $0.window == .week }.map { ("Claude", $0) }
     }
 
     @MainActor var colors: [(Color, Double)] {
         let total = parts.map(\.share).reduce(0, +)
         // Without history there's no model to name, so the level is plain white.
-        guard total > 0 else { return [(Color(hex: 0xD4D4D8), 1)] }
+        guard total > 0 else {
+            let palette = Preferences.shared.palette
+            return [(palette == .makers && id == "gemini" ? palette.onBlack(.neon) : Color(hex: 0xD4D4D8), 1)]
+        }
         return parts.map { (Preferences.shared.palette.onBlack($0.family), $0.share / total) }
     }
 }
@@ -142,90 +141,134 @@ struct GaugeColumn: View {
     var layout: GlanceLayout
     var isFilled: Bool
 
+    static let size: CGFloat = 124
+
     var body: some View {
         VStack(spacing: 0) {
-            switch layout {
-            case .rings:
-                let lit = gauge.fiveHour.lit(of: RingTicks.count)
-                RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: gauge.fiveHour.pace, colors: gauge.colors)
-                    .modifier(Filling(isFilled: isFilled, lit: lit))
-                    .overlay {
-                        VStack(spacing: 0) {
-                            Text(gauge.fiveHour.percent).font(.figure(19)).foregroundStyle(.white)
-                            Text("5 hours").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
-                        }
-                    }
-                    .frame(width: 112, height: 112)
-            case .meters:
-                let lit = gauge.fiveHour.lit(of: MeterBlocks.count)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(gauge.fiveHour.percent).font(.figure(18)).foregroundStyle(.white)
-                        Text("5 hours").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65))
-                    }
-                    .frame(height: 18)
-                    MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.fiveHour.pace, colors: gauge.colors)
-                        .modifier(Filling(isFilled: isFilled, lit: lit))
-                        .frame(width: Self.width + MeterBlocks.margin)
-                        .padding(.trailing, -MeterBlocks.margin)
+            Group {
+                switch layout {
+                case .rings: rings
+                case .meters: meters
                 }
-                .frame(width: Self.width, height: 112)
             }
+            .frame(width: layout == .rings ? Self.size : 138, height: Self.size)
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                 Text(gauge.status).font(.system(size: 11))
                     .foregroundStyle(gauge.fiveHour.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65))
             }
             .padding(.top, 8)
-            VStack(spacing: 0) {
-                ForEach(gauge.smallPrint, id: \.limit.id) { SmallPrint(label: $0.label, limit: $0.limit) }
-            }
-            .frame(width: Self.width)
-            .padding(.top, 7)
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(gauge.name)
-        .accessibilityValue((["\(gauge.fiveHour.percent) of five hours used, \(gauge.status)"] + gauge.smallPrint.map { "\($0.label) \($0.limit.percent)" }).joined(separator: ", "))
+        .accessibilityValue((["\(gauge.fiveHour.percent) of five hours used, \(gauge.status)"] + gauge.weeks.map { "\($0.label) \($0.limit.percent)" }).joined(separator: ", "))
     }
 
-    static let width: CGFloat = 124
-}
+    private var rings: some View {
+        let lit = gauge.fiveHour.lit(of: RingTicks.count)
+        return ZStack {
+            ForEach(Array(gauge.weeks.enumerated()), id: \.offset) { i, week in
+                ThinRing(level: isFilled ? week.limit.level : 0)
+                    .stroke(week.limit.ink, style: StrokeStyle(lineWidth: ThinRing.line, lineCap: .round))
+                    .background { Circle().stroke(.white.opacity(0.16), lineWidth: ThinRing.line) }
+                    .padding(ThinRing.line / 2 + CGFloat(i) * 5)
+                    .modifier(Filling(isFilled: isFilled, level: week.limit.level))
+            }
+            RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: gauge.fiveHour.pace, colors: gauge.colors)
+                .modifier(Filling(isFilled: isFilled, level: Double(lit)))
+                .padding(10.5)
+            VStack(spacing: 1) {
+                Text(gauge.fiveHour.percent).font(.figure(19)).foregroundStyle(.white)
+                    .minimumScaleFactor(0.7).frame(width: 58)
+                weekText
+            }
+        }
+    }
 
-/// A limit that only needs a line: its name, a thin bar and a number.
-struct SmallPrint: View {
-    static let height: CGFloat = 16
-    var label: String
-    var limit: Limit
-
-    var body: some View {
-        let ink = limit.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65)
-        HStack(spacing: 6) {
-            Text(label)
-            GeometryReader { geo in
-                Capsule().fill(.white.opacity(0.16)).overlay(alignment: .leading) {
-                    Capsule().fill(ink).frame(width: min(max(limit.used ?? 0, 0), 1) * geo.size.width)
+    private var meters: some View {
+        let lit = gauge.fiveHour.lit(of: MeterBlocks.count)
+        return VStack(spacing: 6) {
+            HStack(alignment: .bottom, spacing: 0) {
+                Text(gauge.fiveHour.percent).font(.figure(19)).foregroundStyle(.white).fixedSize()
+                Spacer(minLength: 0)
+                weekText.padding(.bottom, 3)
+            }
+            .frame(height: 24, alignment: .bottom)
+            // The pace mark sits outside, so the number lines up with the blocks.
+            .padding(.leading, MeterBlocks.margin)
+            HStack(spacing: 3) {
+                MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.fiveHour.pace, colors: gauge.colors)
+                    .modifier(Filling(isFilled: isFilled, level: Double(lit)))
+                    .padding(.trailing, 2)
+                ForEach(Array(gauge.weeks.enumerated()), id: \.offset) { _, week in
+                    ThinBar(level: isFilled ? week.limit.level : 0)
+                        .fill(week.limit.ink)
+                        .background(.white.opacity(0.16), in: .rect(cornerRadius: 1))
+                        .modifier(Filling(isFilled: isFilled, level: week.limit.level))
+                        .frame(width: 4)
                 }
             }
-            .frame(height: 3)
-            Text(limit.percent).monospacedDigit()
         }
-        .font(.system(size: 10.5))
-        .foregroundStyle(ink)
-        .frame(height: Self.height)
+        .padding(.trailing, MeterBlocks.margin)
+    }
+
+    private var weekText: some View {
+        VStack(alignment: layout == .rings ? .center : .trailing, spacing: 0) {
+            ForEach(Array(gauge.weeks.enumerated()), id: \.offset) { _, week in
+                Text("\(week.label) \(week.limit.percent)").foregroundStyle(week.limit.ink)
+            }
+        }
+        .font(.system(size: 10).monospacedDigit())
+        .fixedSize()
+    }
+}
+
+private extension Limit {
+    var level: Double { min(max(used ?? 0, 0), 1) }
+    var ink: Color { needsAttention ? Surface.warningOnBlack : .white.opacity(0.7) }
+}
+
+/// A weekly limit, around the five hours.
+private struct ThinRing: Shape {
+    static let line: CGFloat = 2.5
+    var level: Double
+    var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard level > 0 else { return Path() }
+        return Path { $0.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * level), clockwise: false) }
+    }
+}
+
+/// A weekly limit, beside the five hours.
+private struct ThinBar: Shape {
+    var level: Double
+    var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard level > 0 else { return Path() }
+        let height = max(rect.height * level, 1.5)
+        return Path(roundedRect: CGRect(x: rect.minX, y: rect.maxY - height, width: rect.width, height: height), cornerRadius: 1)
     }
 }
 
 /// Every level gets there together, one step after another, in about the time the panel takes to open.
 private struct Filling: ViewModifier {
     var isFilled: Bool
-    var lit: Int
+    var level: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.24), value: isFilled)
-            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: lit)
+            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: level)
     }
 }
 
@@ -246,7 +289,7 @@ private struct RingTicks: View, Animatable {
 
     var body: some View {
         Canvas { context, size in
-            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 4
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 2.5
             func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
                 let x = sin(turn * 2 * .pi), y = -cos(turn * 2 * .pi)
                 return Path {
@@ -256,13 +299,13 @@ private struct RingTicks: View, Animatable {
             }
             for i in 0..<Self.count {
                 let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / Double(max(lit, 1))) : .white.opacity(0.18)
-                context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 12, to: outer), with: .color(color),
+                context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 9, to: outer), with: .color(color),
                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
             }
             if let pace {
                 // Between two lines, so it never hides one.
                 let turn = ((min(max(pace, 0), 0.999) * Double(Self.count)).rounded(.down) + 0.5) / Double(Self.count)
-                context.stroke(line(at: turn, from: outer - 16, to: outer + 2.5), with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                context.stroke(line(at: turn, from: outer - 12.5, to: outer + 1.5), with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
     }
@@ -283,7 +326,7 @@ private struct MeterBlocks: View, Animatable {
     static let count = 20
     private static let gap: CGFloat = 1.5
     /// Room beside the blocks for the pace mark.
-    static let margin: CGFloat = 9
+    static let margin: CGFloat = 8
 
     var level: Double
     var pace: Double?
@@ -295,23 +338,23 @@ private struct MeterBlocks: View, Animatable {
 
     var body: some View {
         Canvas { context, size in
-            let wide = size.width - Self.margin, step = (size.height + Self.gap) / CGFloat(Self.count)
+            let left = Self.margin, wide = size.width - left, step = (size.height + Self.gap) / CGFloat(Self.count)
             for i in 0..<Self.count {
                 let y = size.height - CGFloat(i + 1) * step + Self.gap, height = step - Self.gap
                 guard level >= Double(i) + 0.5 else {
-                    context.fill(Path(CGRect(x: 0, y: y, width: wide, height: height)), with: .color(.white.opacity(0.14)))
+                    context.fill(Path(CGRect(x: left, y: y, width: wide, height: height)), with: .color(.white.opacity(0.14)))
                     continue
                 }
                 var x: CGFloat = 0
                 for (color, share) in colors {
                     let width = wide * share, isLast = x + width > wide - 0.5
-                    context.fill(Path(CGRect(x: x, y: y, width: max(width - (isLast ? 0 : 1), 0.5), height: height)), with: .color(color))
+                    context.fill(Path(CGRect(x: left + x, y: y, width: max(width - (isLast ? 0 : 1), 0.5), height: height)), with: .color(color))
                     x += width
                 }
             }
             if let pace {
                 let y = size.height * (1 - min(max(pace, 0), 1))
-                context.fill(PaceMark().path(in: CGRect(x: wide + 3, y: min(max(y - 3.5, 0), size.height - 7), width: 5, height: 7)), with: .color(.white))
+                context.fill(PaceMark().path(in: CGRect(x: 0, y: min(max(y - 3.5, 0), size.height - 7), width: 5, height: 7)), with: .color(.white))
             }
         }
     }
@@ -321,9 +364,9 @@ private struct MeterBlocks: View, Animatable {
 struct PaceMark: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.midY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.move(to: CGPoint(x: rect.maxX, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.closeSubpath()
         return p
     }

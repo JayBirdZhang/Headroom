@@ -13,33 +13,39 @@ enum Snapshot {
         // A throwaway copy, so drawing never changes what the user chose.
         let preferences = Preferences.shared
         preferences.isTemporary = true
+        preferences.measure = .cost
         let glances = live ? [("live-glance", LimitCache.load().gauges())]
             : [("glance", sampleGauges(now)), ("glance-empty", emptyGauges), ("glance-full", fullGauges(now))]
         for layout in GlanceLayout.allCases {
             for palette in Palette.allCases {
                 preferences.layout = layout
                 preferences.palette = palette
-                for (name, gauges) in glances where palette == .rosePine || name.hasSuffix("glance") {
+                for (name, gauges) in glances where palette == .catppuccin || name.hasSuffix("glance") {
                     write(glance(gauges, layout: layout), to: folder, "\(name)-\(layout)-\(palette)", dark: true)
                 }
             }
         }
         write(AppIcon(), to: folder, "icon", dark: true, scale: 1)
-        for range in live ? DashboardRange.allCases : [.month] {
+        for range in DashboardRange.allCases {
             let data = live ? await DashboardLoader.load(range) : sampleDashboard(now, range: range)
             for palette in Palette.allCases {
                 preferences.palette = palette
                 for dark in [false, true] {
-                    let name = "\(live ? "live-\(range.rawValue)" : "dashboard")-\(palette)-\(dark ? "dark" : "light")"
+                    let name = "\(live ? "live" : "dashboard")-\(range.rawValue)-\(palette)-\(dark ? "dark" : "light")"
                     write(DashboardView(data: data, range: .constant(range)), to: folder, name, dark: dark)
                 }
             }
-            preferences.palette = .rosePine
+            preferences.palette = .catppuccin
             let day = data?.days.lastIndex { $0.total().cost > 0 }
             write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)", dark: true)
-            write(DashboardView(data: data, range: .constant(range), openDay: day), to: folder, "hours-\(range.rawValue)", dark: true)
+            write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "hours-\(range.rawValue)", dark: true)
+            preferences.measure = .tokens
+            write(DashboardView(data: data, range: .constant(range)), to: folder, "tokens-\(range.rawValue)", dark: true)
+            preferences.measure = .cost
             write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "only-\(range.rawValue)", dark: true)
         }
+        preferences.palette = .catppuccin
+        preferences.layout = .rings
         for dark in [false, true] {
             writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings-\(dark ? "dark" : "light")", dark: dark)
         }
@@ -49,7 +55,7 @@ enum Snapshot {
     private static func glance(_ gauges: [Gauge], layout: GlanceLayout) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
-        state.content = GlanceView.size(gauges)
+        state.content = GlanceView.size
         state.isOpen = true
         state.hover = .dashboard
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
@@ -150,7 +156,7 @@ private struct AppIcon: View {
                 HStack(spacing: 28) {
                     ForEach(Array([ModelFamily.opus, .sonnet, .fable].enumerated()), id: \.offset) { i, family in
                         RoundedRectangle(cornerRadius: 8)
-                            .fill(row >= [1, 4, 3][i] ? Palette.rosePine.onBlack(family) : .white.opacity(0.1))
+                            .fill(row >= [1, 4, 3][i] ? Palette.catppuccin.onBlack(family) : .white.opacity(0.1))
                     }
                 }
             }

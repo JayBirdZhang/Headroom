@@ -8,6 +8,17 @@ enum GlanceLayout: String, CaseIterable, Identifiable {
     var name: String { rawValue.capitalized }
 }
 
+/// The dashboard counts money or tokens.
+enum Measure: String, CaseIterable, Identifiable {
+    case cost, tokens
+    var id: String { rawValue }
+    var name: String { rawValue.capitalized }
+
+    func of(_ activity: Activity) -> Double { self == .cost ? activity.cost : activity.tokens }
+    func of(_ activity: Activity, hour: Int) -> Double { self == .cost ? activity.cost(atHour: hour) : activity.hours[hour] }
+    func text(_ value: Double) -> String { self == .cost ? money(value) : count(value) }
+}
+
 /// Everything the Settings window can change, and nothing it can't.
 @MainActor @Observable
 final class Preferences {
@@ -15,6 +26,8 @@ final class Preferences {
 
     var palette: Palette { didSet { store?.set(palette.rawValue, forKey: "palette") } }
     var layout: GlanceLayout { didSet { store?.set(layout.rawValue, forKey: "layout") } }
+    /// What the dashboard counts.
+    var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
     /// Gauges the user doesn't want in the glance, by id.
     var hiddenGauges: Set<String> { didSet { store?.set(Array(hiddenGauges), forKey: "hiddenGauges") } }
     /// Slides the pointer out from behind the notch when the glance opens.
@@ -27,8 +40,9 @@ final class Preferences {
 
     init(store: UserDefaults = .standard) {
         self.store = store
-        palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .rosePine
+        palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .catppuccin
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
+        measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true
         sendsAlerts = store.bool(forKey: "sendsAlerts")

@@ -8,9 +8,11 @@ struct DashboardView: View {
     @Binding var range: DashboardRange
     var openSettings: () -> Void = {}
 
+    @Bindable private var preferences = Preferences.shared
     @State private var only: ModelFamily?
     @State private var pointedDay: Int?
     @State private var openDay: Int?
+    @State private var pointedHour: Int?
     @State private var pointedCell: HeatGrid.Cell?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -24,7 +26,7 @@ struct DashboardView: View {
     /// For snapshots, which have no pointer.
     init(
         data: DashboardData?, progress: Double? = nil, range: Binding<DashboardRange>, openSettings: @escaping () -> Void = {},
-        only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil
+        only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil
     ) {
         self.data = data
         self.progress = progress
@@ -33,6 +35,7 @@ struct DashboardView: View {
         _only = State(initialValue: only)
         _pointedDay = State(initialValue: pointedDay)
         _openDay = State(initialValue: openDay)
+        _pointedHour = State(initialValue: pointedHour)
     }
 
     var body: some View {
@@ -64,45 +67,57 @@ struct DashboardView: View {
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 28, trailing: 32))
         .frame(width: Self.width)
         .background(Surface.page)
+        .movesWindow()
         .animation(motion, value: data?.range)
         .animation(motion, value: only)
         .animation(motion, value: openDay)
         .animation(motion, value: pointedDay)
+        .animation(motion, value: preferences.measure)
         .onChange(of: data?.range) { openDay = nil; pointedDay = nil }
+        .onChange(of: openDay) { pointedHour = nil }
         .onExitCommand { if openDay != nil { openDay = nil } else { only = nil } }
     }
 
     // MARK: How much
 
+    private var measure: Measure { preferences.measure }
+
     private func header(_ data: DashboardData?, day: DashboardData.Day?) -> some View {
-        let cost = (day?.total(only) ?? data?.total(only))?.cost ?? 0
-        return HStack(alignment: .top) {
+        let total = day?.total(only) ?? data?.total(only) ?? Activity()
+        let hour = openDay == nil ? nil : pointedHour
+        return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                RollingText(money(cost)).font(.figure(42))
-                Text(caption(data, day: day))
-                    .foregroundStyle(Surface.secondary)
+                RollingText(measure.text(hour.map { measure.of(total, hour: $0) } ?? measure.of(total))).font(.figure(42))
+                Text(caption(data, day: day, hour: hour)).foregroundStyle(Surface.secondary)
             }
             Spacer()
-            RangePicker(range: $range)
+            Segments(options: Measure.allCases, chosen: $preferences.measure, name: \.name)
+            Segments(options: DashboardRange.allCases, chosen: $range, name: \.label)
             Button(action: openSettings) {
-                Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 30, height: 28).contentShape(.rect)
+                Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 32, height: 32).contentShape(.rect)
             }
             .buttonStyle(HoverButton())
             .accessibilityLabel("Settings")
         }
     }
 
-    private func caption(_ data: DashboardData?, day: DashboardData.Day?) -> String {
+    private func caption(_ data: DashboardData?, day: DashboardData.Day?, hour: Int?) -> String {
         guard let data else { return " " }
-        let what = only.map { "\($0.name) at API prices" } ?? "at API prices"
+        let unit = measure == .cost ? "at API prices" : "tokens"
+        let what = only.map { "\($0.name) \(unit)" } ?? unit
         guard let day else {
-            return "\(what), last \(data.range.label)" + (data.hasUnpriced ? ", without models that have no price" : "")
+            return "\(what), last \(data.range.label)" + (data.hasUnpriced && measure == .cost ? ", without models that have no price" : "")
         }
         var parts = [day.date.formatted(.dateTime.weekday(.wide).month(.wide).day())]
-        let active = data.days.map { $0.total(only).cost }.filter { $0 > 0 }
-        let cost = day.total(only).cost
-        if cost > 0, active.count > 1 {
-            let times = cost / (active.reduce(0, +) / Double(active.count))
+        if measure == .tokens { parts.insert(what, at: 0) }
+        if let hour {
+            parts.append("\(hourLabel(hour)) to \(hourLabel(hour + 1))" + (measure == .cost ? ", estimated" : ""))
+            return parts.joined(separator: ", ")
+        }
+        let active = data.days.map { measure.of($0.total(only)) }.filter { $0 > 0 }
+        let value = measure.of(day.total(only))
+        if value > 0, active.count > 1 {
+            let times = value / (active.reduce(0, +) / Double(active.count))
             parts.append("\(times.formatted(.number.precision(.fractionLength(times < 10 ? 1 : 0))))× a typical active day")
         }
         return parts.joined(separator: ", ")
@@ -114,32 +129,30 @@ struct DashboardView: View {
         if let openDay, data.days.indices.contains(openDay) {
             let day = data.days[openDay]
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 4) {
-                    Button { self.openDay = nil } label: {
-                        Label("All \(data.range.label)", systemImage: "chevron.left").padding(.horizontal, 8).frame(height: 24)
-                    }
-                    .buttonStyle(HoverButton())
-                    .padding(.leading, -8)
-                    Spacer()
-                    Text("Tokens by hour").foregroundStyle(Surface.secondary)
+                Button { self.openDay = nil } label: {
+                    Label("All \(data.range.label)", systemImage: "chevron.left").padding(.horizontal, 8).frame(height: 24)
                 }
-                BlockChart(
-                    values: (0..<24).map { h in day.models.compactMapValues { only == nil ? $0.hours[h] : nil }.merging(
-                        only.flatMap { f in day.models[f].map { [f: $0.hours[h]] } } ?? [:]) { $1 } },
-                    unit: .tokens, labels: [0: hourLabel(0), 6: hourLabel(6), 12: hourLabel(12), 18: hourLabel(18)],
-                    pointed: .constant(nil), open: { _ in })
+                .buttonStyle(HoverButton())
+                .padding(.leading, -8)
+                BarChart(
+                    values: (0..<24).map { h in shown(day).mapValues { measure.of($0, hour: h) } },
+                    measure: measure, labels: [0: hourLabel(0), 6: hourLabel(6), 12: hourLabel(12), 18: hourLabel(18)],
+                    name: hourLabel, pointed: $pointedHour)
             }
             .id("day \(openDay)")
             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
         } else {
-            BlockChart(
-                values: data.days.map { $0.models.filter { only == nil || $0.key == only }.mapValues(\.cost) },
-                unit: .money, labels: dateLabels(data), pointed: $pointedDay,
+            BarChart(
+                values: data.days.map { shown($0).mapValues(measure.of) }, measure: measure, labels: dateLabels(data),
+                name: { data.days[$0].date.formatted(data.range == .week ? .dateTime.weekday(.abbreviated) : .dateTime.month(.abbreviated).day()) },
+                pointed: $pointedDay,
                 open: { if data.days[$0].total(only).tokens > 0 { pointedDay = nil; openDay = $0 } })
                 .id("range \(data.range.rawValue)")
                 .transition(.opacity)
         }
     }
+
+    private func shown(_ day: DashboardData.Day) -> [ModelFamily: Activity] { day.models.filter { only == nil || $0.key == only } }
 
     private func dateLabels(_ data: DashboardData) -> [Int: String] {
         let last = data.days.count - 1
@@ -162,8 +175,7 @@ struct DashboardView: View {
         return VStack(alignment: .leading, spacing: 14) {
             Stat(value: minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m", label: "agent time")
             Stat(value: total.toolCalls.formatted(), label: "tool calls")
-            Stat(value: lines.formatted(), label: "lines changed",
-                 detail: lines > 0 ? "+\(total.linesAdded.formatted())  −\(total.linesRemoved.formatted())" : nil)
+            Stat(value: lines.formatted(), label: "lines changed", added: total.linesAdded, removed: total.linesRemoved)
         }
     }
 }
@@ -173,14 +185,17 @@ func money(_ value: Double) -> String {
     "$" + value.formatted(.number.precision(.fractionLength(value >= 100 ? 0 : 2)))
 }
 
-func tokens(_ value: Double) -> String {
+/// "1.2B", "45M", "820K".
+func count(_ value: Double) -> String {
     switch value {
-    case 1e9...: (value / 1e9).formatted(.number.precision(.fractionLength(1))) + "B tokens"
-    case 1e6...: (value / 1e6).formatted(.number.precision(.fractionLength(value < 1e7 ? 1 : 0))) + "M tokens"
-    case 1e3...: (value / 1e3).formatted(.number.precision(.fractionLength(0))) + "K tokens"
-    default: "\(Int(value)) tokens"
+    case 1e9...: (value / 1e9).formatted(.number.precision(.fractionLength(1))) + "B"
+    case 1e6...: (value / 1e6).formatted(.number.precision(.fractionLength(value < 1e7 ? 1 : 0))) + "M"
+    case 1e3...: (value / 1e3).formatted(.number.precision(.fractionLength(0))) + "K"
+    default: "\(Int(value))"
     }
 }
+
+func tokens(_ value: Double) -> String { count(value) + " tokens" }
 
 func hourLabel(_ hour: Int) -> String {
     When.time(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: Date())!).replacingOccurrences(of: ":00 ", with: " ")
@@ -189,16 +204,22 @@ func hourLabel(_ hour: Int) -> String {
 struct Stat: View {
     var value: String
     var label: String
-    var detail: String?
+    var added = 0
+    var removed = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             RollingText(value).font(.figure(20))
             HStack(spacing: 8) {
-                Text(label)
-                if let detail { Text(detail).monospacedDigit().font(.system(size: 11)) }
+                Text(label).foregroundStyle(Surface.secondary)
+                if added + removed > 0 {
+                    HStack(spacing: 6) {
+                        Text("+" + added.formatted()).foregroundStyle(Preferences.shared.palette.added)
+                        Text("−" + removed.formatted()).foregroundStyle(Preferences.shared.palette.removed)
+                    }
+                    .font(.system(size: 11).monospacedDigit())
+                }
             }
-            .foregroundStyle(Surface.secondary)
         }
         .lineLimit(1)
         .accessibilityElement(children: .combine)
@@ -219,30 +240,38 @@ struct HoverButton: ButtonStyle {
     }
 }
 
-struct RangePicker: View {
-    @Binding var range: DashboardRange
+/// A switch between a few words. The chosen one is marked by a tile that slides.
+struct Segments<Option: Hashable & Identifiable>: View {
+    var options: [Option]
+    @Binding var chosen: Option
+    var name: (Option) -> String
+    @State private var pointed: Option?
     @Namespace private var space
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(DashboardRange.allCases) { option in
-                Button { withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2)) { range = option } } label: {
-                    Text(option.label)
+            ForEach(options) { option in
+                Button { withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2)) { chosen = option } } label: {
+                    Text(name(option))
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(option == range ? Surface.primary : Surface.secondary)
+                        .foregroundStyle(option == chosen || option == pointed ? Surface.primary : Surface.secondary)
                         .padding(.horizontal, 12)
                         .frame(height: 28)
                         .background {
-                            if option == range {
-                                RoundedRectangle(cornerRadius: 8).fill(Surface.raised).matchedGeometryEffect(id: "chosen", in: space)
+                            if option == chosen {
+                                RoundedRectangle(cornerRadius: 7).fill(Surface.chosen).shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
+                                    .matchedGeometryEffect(id: "chosen", in: space)
                             }
                         }
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(option == range ? .isSelected : [])
+                .onHover { pointed = $0 ? option : pointed == option ? nil : pointed }
+                .accessibilityAddTraits(option == chosen ? .isSelected : [])
             }
         }
+        .padding(2)
+        .background(Surface.raised, in: .rect(cornerRadius: 9))
     }
 }
 
@@ -254,11 +283,12 @@ struct ModelList: View {
     @State private var pointed: ModelFamily?
 
     var body: some View {
-        let costs = data.families.map { f in (f, day.map { $0.models[f]?.cost ?? 0 } ?? data.days.reduce(0) { $0 + ($1.models[f]?.cost ?? 0) }) }
-        let total = max(costs.map(\.1).reduce(0, +), 0.000_1)
+        let measure = Preferences.shared.measure
+        let values = data.families.map { f in (f, measure.of(day?.total(f) ?? data.total(f))) }
+        let total = max(values.map(\.1).reduce(0, +), 0.000_1)
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(costs, id: \.0) { family, cost in
-                Button { only = only == family ? nil : family } label: { row(family, cost: cost, share: cost / total) }
+            ForEach(values, id: \.0) { family, value in
+                Button { only = only == family ? nil : family } label: { row(family, text: measure.text(value), share: value / total) }
                     .buttonStyle(.plain)
                     .onHover { pointed = $0 ? family : pointed == family ? nil : pointed }
                     .accessibilityAddTraits(only == family ? .isSelected : [])
@@ -274,19 +304,19 @@ struct ModelList: View {
         .padding(.top, -6)
     }
 
-    private func row(_ family: ModelFamily, cost: Double, share: Double) -> some View {
+    private func row(_ family: ModelFamily, text: String, share: Double) -> some View {
         let color = Preferences.shared.palette.color(family)
         return VStack(spacing: 6) {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
                 Text(family.name)
                 Spacer()
-                RollingText(money(cost)).monospacedDigit().foregroundStyle(Surface.secondary)
+                RollingText(text).monospacedDigit().foregroundStyle(Surface.secondary)
             }
             GeometryReader { geo in
                 RoundedRectangle(cornerRadius: 1.5).fill(Surface.unlit)
                     .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: cost > 0 ? max(geo.size.width * share, 2) : 0)
+                        RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: share > 0 ? max(geo.size.width * share, 2) : 0)
                     }
             }
             .frame(height: 4)
