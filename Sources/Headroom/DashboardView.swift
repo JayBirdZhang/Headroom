@@ -66,7 +66,7 @@ struct DashboardView: View {
         .foregroundStyle(Surface.primary)
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 28, trailing: 32))
         .frame(width: Self.width)
-        .background(Surface.page)
+        .background { Backdrop() }
         .movesWindow()
         .animation(motion, value: data?.range)
         .animation(motion, value: only)
@@ -275,6 +275,27 @@ struct Segments<Option: Hashable & Identifiable>: View {
     }
 }
 
+/// A share of a whole, as lit segments lying down.
+struct SegmentBar: View, Animatable {
+    static let count = 40
+    var share: Double
+    var color: Color
+    nonisolated var animatableData: Double {
+        get { share }
+        set { share = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let step = (size.width + 1.5) / CGFloat(Self.count)
+            let lit = share > 0 ? max(Int((share * Double(Self.count)).rounded()), 1) : 0
+            for i in 0..<Self.count {
+                context.fill(Path(CGRect(x: CGFloat(i) * step, y: 0, width: step - 1.5, height: size.height)), with: .color(i < lit ? color : Surface.unlit))
+            }
+        }
+    }
+}
+
 /// The key, the model split and the filter in one. Click a model to see only its work.
 struct ModelList: View {
     var data: DashboardData
@@ -308,18 +329,12 @@ struct ModelList: View {
         let color = Preferences.shared.palette.color(family)
         return VStack(spacing: 6) {
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
+                Rectangle().fill(color).frame(width: 9, height: 9)
                 Text(family.name)
                 Spacer()
                 RollingText(text).monospacedDigit().foregroundStyle(Surface.secondary)
             }
-            GeometryReader { geo in
-                RoundedRectangle(cornerRadius: 1.5).fill(Surface.unlit)
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: share > 0 ? max(geo.size.width * share, 2) : 0)
-                    }
-            }
-            .frame(height: 4)
+            SegmentBar(share: share, color: color).frame(height: 5)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

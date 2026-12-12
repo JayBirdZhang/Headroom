@@ -21,33 +21,36 @@ enum Snapshot {
                 preferences.layout = layout
                 preferences.palette = palette
                 for (name, gauges) in glances where palette == .catppuccin || name.hasSuffix("glance") {
-                    write(glance(gauges, layout: layout), to: folder, "\(name)-\(layout)-\(palette)", dark: true)
+                    write(glance(gauges, layout: layout), to: folder, "\(name)-\(layout)-\(palette)")
                 }
             }
         }
-        write(AppIcon(), to: folder, "icon", dark: true, scale: 1)
+        write(AppIcon(), to: folder, "icon", scale: 1)
         for range in DashboardRange.allCases {
             let data = live ? await DashboardLoader.load(range) : sampleDashboard(now, range: range)
             for palette in Palette.allCases {
                 preferences.palette = palette
-                for dark in [false, true] {
-                    let name = "\(live ? "live" : "dashboard")-\(range.rawValue)-\(palette)-\(dark ? "dark" : "light")"
-                    write(DashboardView(data: data, range: .constant(range)), to: folder, name, dark: dark)
-                }
+                write(DashboardView(data: data, range: .constant(range)), to: folder, "\(live ? "live" : "dashboard")-\(range.rawValue)-\(palette)")
             }
             preferences.palette = .catppuccin
             let day = data?.days.lastIndex { $0.total().cost > 0 }
-            write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)", dark: true)
-            write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "hours-\(range.rawValue)", dark: true)
+            write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)")
+            write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "hours-\(range.rawValue)")
             preferences.measure = .tokens
-            write(DashboardView(data: data, range: .constant(range)), to: folder, "tokens-\(range.rawValue)", dark: true)
+            write(DashboardView(data: data, range: .constant(range)), to: folder, "tokens-\(range.rawValue)")
             preferences.measure = .cost
-            write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "only-\(range.rawValue)", dark: true)
+            write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "only-\(range.rawValue)")
         }
         preferences.palette = .catppuccin
         preferences.layout = .rings
-        for dark in [false, true] {
-            writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings-\(dark ? "dark" : "light")", dark: dark)
+        writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings")
+        for texture in Texture.allCases {
+            preferences.texture = texture
+            for layout in GlanceLayout.allCases {
+                preferences.layout = layout
+                write(glance(sampleGauges(now), layout: layout), to: folder, "texture-\(texture)-\(layout)")
+            }
+            write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month)), to: folder, "texture-\(texture)-dashboard")
         }
         exit(0)
     }
@@ -63,9 +66,9 @@ enum Snapshot {
             .background(Color(hex: 0x8FA3AD))
     }
 
-    private static func write(_ view: some View, to folder: URL, _ name: String, dark: Bool, scale: CGFloat = 2) {
-        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
-            let renderer = ImageRenderer(content: view.environment(\.isSnapshot, true).environment(\.colorScheme, dark ? .dark : .light))
+    private static func write(_ view: some View, to folder: URL, _ name: String, scale: CGFloat = 2) {
+        NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+            let renderer = ImageRenderer(content: view.environment(\.isSnapshot, true).environment(\.colorScheme, .dark))
             renderer.scale = scale
             guard let image = renderer.cgImage else { return print("couldn't draw \(name)") }
             save(NSBitmapImageRep(cgImage: image), folder, name)
@@ -73,10 +76,10 @@ enum Snapshot {
     }
 
     /// Form controls are AppKit's, which only draws them in a window. This one never goes on screen.
-    private static func writeWindow(_ view: some View, to folder: URL, _ name: String, dark: Bool) {
+    private static func writeWindow(_ view: some View, to folder: URL, _ name: String) {
         let host = NSHostingView(rootView: view.environment(\.isSnapshot, true))
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
@@ -155,8 +158,8 @@ private struct AppIcon: View {
             ForEach(0..<7, id: \.self) { row in
                 HStack(spacing: 28) {
                     ForEach(Array([ModelFamily.opus, .sonnet, .fable].enumerated()), id: \.offset) { i, family in
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(row >= [1, 4, 3][i] ? Palette.catppuccin.onBlack(family) : .white.opacity(0.1))
+                        Rectangle()
+                            .fill(row >= [1, 4, 3][i] ? Palette.catppuccin.color(family) : .white.opacity(0.1))
                     }
                 }
             }

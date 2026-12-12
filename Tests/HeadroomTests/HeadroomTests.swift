@@ -368,32 +368,39 @@ private func makeGauge(
         [.opus: 12.3, .sonnet: 4.7, .fable: 0.2, .neon: 8.1, .carbon: 2.9, .other: 0.8],
     ]
     let block = 2.0
-    let byFamily = ModelFamily.allCases.map { Steps(values, family: $0, block: block) }
+    let ends = Steps(stacking: values, block: block), parts = ModelFamily.allCases.count
 
     for i in values.indices {
-        var cursor = 0.0
-        for levels in byFamily {
-            let from = levels.values[i * 2], to = levels.values[i * 2 + 1]
-            #expect(from == cursor)
-            #expect(to >= from)
-            cursor = to
-        }
+        let bar = ends.values[i * parts..<(i + 1) * parts]
+        #expect(Array(bar) == bar.sorted() && bar.allSatisfy { $0 == $0.rounded() })
         let total = values[i].values.reduce(0, +)
-        let expected = total > 0 ? max((total / block).rounded(), 1) : 0
-        #expect(cursor == expected)
-        if total > 0 { #expect(cursor >= 1) }
+        #expect(bar.last == (total > 0 ? max((total / block).rounded(), 1) : 0))
     }
 
-    let opus = byFamily[0]
-    #expect(opus + .zero == opus)
-    #expect(.zero + opus == opus)
-    #expect(opus - .zero == opus)
-    #expect((.zero - opus).values == opus.values.map { -$0 })
-    #expect((opus - opus).magnitudeSquared == 0)
+    #expect(ends + .zero == ends)
+    #expect(.zero + ends == ends)
+    #expect(ends - .zero == ends)
+    #expect((.zero - ends).values == ends.values.map { -$0 })
+    #expect((ends - ends).magnitudeSquared == 0)
 
-    let shorter = Steps(Array(values.prefix(2)), family: .opus, block: block)
-    #expect((opus + shorter).values.count == opus.values.count)
-    #expect((shorter - opus).values.count == opus.values.count)
+    let shorter = Steps(stacking: Array(values.prefix(2)), block: block)
+    #expect((ends + shorter).values.count == ends.values.count)
+    #expect((shorter - ends).values.count == ends.values.count)
+}
+
+@Test func chartScaleUsesRoundAmountsAndWholeSegments() {
+    #expect(Scale(peak: 0).lines.isEmpty)
+    #expect(Scale(peak: 107).lines == [30, 60, 90, 120])
+    #expect(Scale(peak: 100).lines == [25, 50, 75, 100])
+    for peak in [0.013, 0.55, 3, 7.2, 41, 99.99, 1234, 8.7e8] {
+        let scale = Scale(peak: peak)
+        #expect(scale.top >= peak * 0.999 && (1...4).contains(scale.lines.count))
+        #expect(scale.top < peak * 1.6)
+        // Every line falls between two segments.
+        #expect(Int(scale.rows) % scale.lines.count == 0)
+    }
+    #expect(BarChart.axis(0.4, measure: .cost) == "$0.40" && BarChart.axis(50, measure: .cost) == "$50")
+    #expect(BarChart.axis(2.5e6, measure: .tokens) == "2.5M" && BarChart.axis(1500, measure: .tokens) == "1.5K")
 }
 
 private func cache(

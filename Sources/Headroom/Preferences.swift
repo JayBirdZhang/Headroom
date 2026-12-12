@@ -26,6 +26,7 @@ final class Preferences {
 
     var palette: Palette { didSet { store?.set(palette.rawValue, forKey: "palette") } }
     var layout: GlanceLayout { didSet { store?.set(layout.rawValue, forKey: "layout") } }
+    var texture: Texture { didSet { store?.set(texture.rawValue, forKey: "texture") } }
     /// What the dashboard counts.
     var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
     /// Gauges the user doesn't want in the glance, by id.
@@ -42,6 +43,7 @@ final class Preferences {
         self.store = store
         palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .catppuccin
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
+        texture = store.string(forKey: "texture").flatMap(Texture.init) ?? .glass
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true

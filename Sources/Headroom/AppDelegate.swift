@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        // Always dark, like the notch it belongs to.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         _ = alerts
         notch = NotchController(
             model: model,
@@ -51,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The page runs up behind the title bar, and any empty spot on it moves the window.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.backgroundColor = NSColor(Surface.page)
+        window.backgroundColor = .black
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self

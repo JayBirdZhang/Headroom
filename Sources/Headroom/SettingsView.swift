@@ -25,6 +25,11 @@ struct SettingsView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 3), spacing: 8) {
                     ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
                 }
+                HStack {
+                    Text("Background")
+                    Spacer()
+                    Segments(options: Texture.allCases, chosen: $preferences.texture, name: \.name)
+                }
                 Text("Each color is a model. Your limits don't say which models used them, so the split is estimated from the work done on this Mac.")
                     .font(.system(size: 11)).foregroundStyle(Surface.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -42,14 +47,14 @@ struct SettingsView: View {
                 line
                 row("Open at login", isOn: $opensAtLogin)
             }
-            if let problem { Text(problem).foregroundStyle(preferences.palette.removed) }
+            if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
         .font(.system(size: 13))
         .foregroundStyle(Surface.primary)
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 24, trailing: 32))
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Surface.page)
+        .background { Backdrop() }
         .movesWindow()
         .onChange(of: preferences.sendsAlerts) { _, on in
             guard on else { alerts?.turnOff(); return }
@@ -98,7 +103,7 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 192)
         .background(.black, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.08)) }
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Surface.hairline) }
     }
 
     private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
@@ -123,7 +128,7 @@ struct SettingsView: View {
     }
 }
 
-/// A small switch in the chosen palette.
+/// A small switch. White when it's on, because colour only ever means a model.
 private struct Switch: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -132,10 +137,10 @@ private struct Switch: ToggleStyle {
             HStack(spacing: 12) {
                 configuration.label
                 Capsule()
-                    .fill(configuration.isOn ? Preferences.shared.palette.color(.opus) : Surface.off)
+                    .fill(configuration.isOn ? .white : Surface.chosen)
                     .frame(width: 34, height: 20)
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).padding(2)
+                        Circle().fill(configuration.isOn ? .black : Surface.secondary).padding(3)
                     }
                     .animation(reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.16), value: configuration.isOn)
             }
@@ -159,8 +164,7 @@ private struct PaletteCard: View {
                 HStack(spacing: 1.5) {
                     ForEach(ModelFamily.allCases.filter { $0 != .other }) { Rectangle().fill(palette.color($0)) }
                 }
-                .frame(height: 18)
-                .clipShape(.rect(cornerRadius: 4))
+                .frame(height: 16)
                 Text(palette.name).font(.system(size: 12, weight: .medium)).foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
             }
             .padding(12)
