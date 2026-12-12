@@ -25,8 +25,18 @@ struct BarChart: View {
     /// Room above the top line for half its label.
     private static let top: CGFloat = 7
 
+    private static func peakValue(in values: [[ModelFamily: Double]]) -> Double {
+        var peak = 0.0
+        for bar in values {
+            var sum = 0.0
+            for v in bar.values { sum += v }
+            if sum > peak { peak = sum }
+        }
+        return peak
+    }
+
     var body: some View {
-        let peak = values.map { $0.values.reduce(0, +) }.max() ?? 0
+        let peak = Self.peakValue(in: values)
         let scale = Scale(peak: peak)
         GeometryReader { geo in
             let plot = CGSize(width: geo.size.width - Self.side, height: geo.size.height - Self.top - Self.bottom)
@@ -124,17 +134,58 @@ extension Steps {
     /// The segment where each model ends in each bar: six running totals per bar. Bars round to whole
     /// segments as a whole, so the parts always add up. A bar that isn't empty has at least one.
     init(stacking bars: [[ModelFamily: Double]], block: Double) {
-        self.init(bars.flatMap { bar -> [Double] in
-            let total = bar.values.reduce(0, +), count = total > 0 ? max((total / block).rounded(), 1) : 0
-            guard total > 0 else { return ModelFamily.allCases.map { _ in 0 } }
-            // Whole segments first, then the rest to whoever is closest to another one.
-            let exact = ModelFamily.allCases.map { (bar[$0] ?? 0) / total * count }
-            var segments = exact.map { $0.rounded(.down) }
-            let spare = Int((count - segments.reduce(0, +)).rounded())
-            for i in exact.indices.sorted(by: { exact[$0] - segments[$0] > exact[$1] - segments[$1] }).prefix(spare) { segments[i] += 1 }
-            var sum = 0.0
-            return segments.map { (n: Double) -> Double in sum += n; return sum }
-        })
+        let families = ModelFamily.allCases
+        let parts = families.count
+        var result = [Double]()
+        result.reserveCapacity(bars.count * parts)
+
+        withUnsafeTemporaryAllocation(of: Double.self, capacity: parts) { remainders in
+            withUnsafeTemporaryAllocation(of: Double.self, capacity: parts) { segments in
+                withUnsafeTemporaryAllocation(of: Int.self, capacity: parts) { order in
+                    for bar in bars {
+                        var total = 0.0
+                        for value in bar.values { total += value }
+                        guard total > 0 else {
+                            for _ in 0..<parts { result.append(0) }
+                            continue
+                        }
+                        let count = max((total / block).rounded(), 1)
+                        var floorSum = 0.0
+                        for i in 0..<parts {
+                            let exact = (bar[families[i]] ?? 0) / total * count
+                            let whole = exact.rounded(.down)
+                            segments[i] = whole
+                            remainders[i] = exact - whole
+                            order[i] = i
+                            floorSum += whole
+                        }
+                        let spare = Int((count - floorSum).rounded())
+                        if spare > 0 {
+                            // Whole segments first, then the rest to whoever is closest to another one.
+                            for i in 1..<parts {
+                                let key = order[i]
+                                let keyRemainder = remainders[key]
+                                var j = i - 1
+                                while j >= 0 && remainders[order[j]] < keyRemainder {
+                                    order[j + 1] = order[j]
+                                    j -= 1
+                                }
+                                order[j + 1] = key
+                            }
+                            for k in 0..<min(spare, parts) {
+                                segments[order[k]] += 1
+                            }
+                        }
+                        var sum = 0.0
+                        for i in 0..<parts {
+                            sum += segments[i]
+                            result.append(sum)
+                        }
+                    }
+                }
+            }
+        }
+        self.init(result)
     }
 }
 
@@ -158,23 +209,26 @@ private struct Bars: View, Animatable {
             let parts = colors.count, bars = ends.values.count / parts
             guard bars > 0, rows > 0 else { return }
             let slot = size.width / CGFloat(bars), step = size.height / rows
+            let tileHeight = step - 1.5
+            let totalRows = Int(rows)
             for bar in 0..<bars {
-                let ends = ends.values[bar * parts..<(bar + 1) * parts].map { Int($0.rounded()) }
+                let base = bar * parts
                 // Each bar starts a little after the one before it and climbs at the same speed.
                 let reach = Int(((progress * 1.6 - 0.6 * Double(bar) / Double(bars)) * rows).rounded())
                 let x = slot * (CGFloat(bar) + 0.5) - width / 2
                 func segments(_ range: Range<Int>) -> Path {
                     Path { path in
-                        for i in range { path.addTile(CGRect(x: x, y: size.height - CGFloat(i + 1) * step + 0.75, width: width, height: step - 1.5)) }
+                        for i in range { path.addTile(CGRect(x: x, y: size.height - CGFloat(i + 1) * step + 0.75, width: width, height: tileHeight)) }
                     }
                 }
                 var from = 0
-                for (color, end) in zip(colors, ends) {
+                for part in 0..<parts {
+                    let end = Int(ends.values[base + part].rounded())
                     let to = min(end, reach)
-                    if to > from { context.fill(segments(from..<to), with: .color(color)) }
+                    if to > from { context.fill(segments(from..<to), with: .color(colors[part])) }
                     from = max(from, to)
                 }
-                if bar == pointed, from < Int(rows) { context.fill(segments(from..<Int(rows)), with: .color(unlit)) }
+                if bar == pointed, from < totalRows { context.fill(segments(from..<totalRows), with: .color(unlit)) }
             }
         }
     }
