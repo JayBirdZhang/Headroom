@@ -24,7 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
             },
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
-        followBackground()
         notch?.greet()
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
@@ -68,27 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return window
     }
 
-    /// Glass needs a window that lets the desktop through, now and whenever the choice changes.
-    private func fitWindowsToBackground() {
-        let isGlass = Preferences.shared.texture.isGlass
-        for window in [dashboard, settings].compactMap({ $0 }) where window.isOpaque == isGlass {
-            window.isOpaque = !isGlass
-            // Not quite clear, as Ghostty does it, to look like any other window at the edges.
-            window.backgroundColor = isGlass ? .white.withAlphaComponent(0.001) : .black
-        }
-    }
-
-    private func followBackground() {
-        withObservationTracking { _ = Preferences.shared.texture } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.fitWindowsToBackground()
-                self?.followBackground()
-            }
-        }
-    }
-
     private func show(_ window: NSWindow?) {
-        fitWindowsToBackground()
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -111,21 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
-        let background = NSMenu()
-        for texture in Texture.available {
-            let item = background.addItem(withTitle: texture.name, action: #selector(chooseBackground), keyEquivalent: "")
-            item.target = self
-            item.representedObject = texture.rawValue
-            item.state = texture == Preferences.shared.texture ? .on : .off
-        }
-        menu.addItem(withTitle: "Background", action: nil, keyEquivalent: "").submenu = background
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Headroom", action: #selector(NSApplication.terminate), keyEquivalent: "")
         return menu
-    }
-
-    @objc private func chooseBackground(_ item: NSMenuItem) {
-        if let texture = (item.representedObject as? String).flatMap(Texture.init) { Preferences.shared.texture = texture }
     }
 
     /// Never on show, as the app has no menu bar, but it's what makes the usual shortcuts work in its windows.

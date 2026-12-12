@@ -92,11 +92,6 @@ final class NotchController {
         }
     }
 
-    static func usesAppKitGreeting(for texture: Texture) -> Bool {
-        if #available(macOS 26, *) { return !texture.isGlass }
-        return true
-    }
-
     var isShowingPanel: Bool { isShown }
     var isShowingGreeting: Bool { state.isGreeting }
     var isShowingAppKitGreeting: Bool { greetingView != nil }
@@ -179,30 +174,21 @@ final class NotchController {
     func greet(duration: Duration = .milliseconds(2200)) {
         guard !isShown, let screen = Self.screen else { return }
         let notch = screen.notchSize
-        let texture = Preferences.shared.texture
         pending?.cancel()
         session &+= 1
         let token = session
         state.isGreeting = true
-        if Self.usesAppKitGreeting(for: texture) {
-            state.notch = notch
-            state.content = Greeting.size
-            place(Greeting.size, notch: notch, on: screen)
-            let view = GreetingPanelView(gauges: model.visibleGauges, notch: notch, backingScale: screen.backingScaleFactor)
-            greetingView = view
-            panel.sensor.show(view)
-            isShown = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.session == token else { return }
-                self.state.isOpen = true
-                self.greetingView?.setOpen(true, animated: true)
-            }
-        } else {
-            showSwiftUI(Greeting.size, notch: notch, on: screen)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.session == token else { return }
-                self.state.isOpen = true
-            }
+        state.notch = notch
+        state.content = Greeting.size
+        place(Greeting.size, notch: notch, on: screen)
+        let view = GreetingPanelView(gauges: model.visibleGauges, notch: notch, backingScale: screen.backingScaleFactor)
+        greetingView = view
+        panel.sensor.show(view)
+        isShown = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.session == token else { return }
+            self.state.isOpen = true
+            self.greetingView?.setOpen(true, animated: true)
         }
         pending = Task { [weak self] in
             try? await Task.sleep(for: duration)
@@ -307,7 +293,7 @@ struct GlanceShell: View {
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
             .clipShape(shape)
-            .background { Backdrop(shape: shape, quiet: state.notch.height, full: CGSize(width: open.width + 2 * Self.flare, height: open.height)) }
+            .background { shape.fill(.black) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(reduceMotion ? .easeOut(duration: 0.1) : .timingCurve(0.2, 0.9, 0.25, 1, duration: state.isOpen ? 0.2 : 0.15), value: state.isOpen)
             .animation(reduceMotion ? nil : .timingCurve(0.2, 0.9, 0.25, 1, duration: 0.2), value: state.isGreeting)

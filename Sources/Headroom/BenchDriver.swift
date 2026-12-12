@@ -133,7 +133,6 @@ enum BenchSandbox {
         preferences.isTemporary = true
         preferences.palette = .catppuccin
         preferences.layout = .meters
-        preferences.texture = .solid
         preferences.measure = .cost
         preferences.hiddenGauges = []
         preferences.movesPointer = false
@@ -1297,8 +1296,7 @@ enum BenchProbe {
         // Wait past the 2.2s launch greeting + 180ms close so idle measurements see only settled idle.
         let settleMs = BenchOptions.int("settle-ms", 3500)
         // Made-up data, and it must never move the pointer, even if the pointer already rests on the notch.
-        var words = [executable, "--demo", "-movesPointer", "<false/>"]
-        if let texture = BenchOptions.string("texture") { words += ["-texture", texture] }
+        let words = [executable, "--demo", "-movesPointer", "<false/>"]
         var arguments = words.map { strdup($0) } + [nil], pid: pid_t = 0
         defer { arguments.forEach { free($0) } }
         let started = BenchMeter.now()
@@ -1617,9 +1615,7 @@ enum BenchGlance {
         still.notch = notch
         still.content = CGSize(width: GlanceView.width, height: GlanceView.sentenceHeight)
         still.isOpen = true
-        Preferences.shared.texture = .solid
         await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), name: "offscreen_draw", count: 30)
-        Preferences.shared.texture = .solid
         cold.report(to: report, prefix: "cold_")
         warm.report(to: report)
         report.set("dwell_ms", dwell)
@@ -1796,9 +1792,7 @@ enum BenchDashboard {
         await close(window, model)
         await hover(report, data)
         frames.stop()
-        Preferences.shared.texture = .solid
         await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), name: "offscreen_draw", count: 20)
-        Preferences.shared.texture = .solid
         var heatStep = 0
         await report.timeEach("offscreen_heat_hover", count: 24) {
             let h = heatStep % 24; heatStep += 1

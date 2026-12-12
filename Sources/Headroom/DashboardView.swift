@@ -66,7 +66,7 @@ struct DashboardView: View {
         .foregroundStyle(Surface.primary)
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 28, trailing: 32))
         .frame(width: Self.width)
-        .windowBackdrop()
+        .background { Color.black.ignoresSafeArea() }
         .movesWindow()
         .animation(motion, value: data?.range)
         .animation(motion, value: only)
