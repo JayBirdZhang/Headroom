@@ -51,18 +51,23 @@ def fixture(scale):
     return BENCH / f"fixtures/{scale}x"
 
 
+LIVE = BENCH / "sandbox/live"
+
+
 class Variant:
-    """One build, with a home of its own. Both names are as long, so every path is too."""
+    """One build, with a home of its own. It's moved to `LIVE` for each run, so both builds run from the same
+    path with the same bundle id. With paths of their own, one was always 256 KB heavier at launch."""
 
     def __init__(self, name, app, binary):
         self.name = name
         self.folder = BENCH / "sandbox" / {"baseline": "base", "candidate": "cand"}[name]
         self.source = Path(app)
+        wipe(LIVE)
         wipe(self.folder)
         for part in ("home", "tmp", "db", "digests"):
             (self.folder / part).mkdir(parents=True)
-        self.app = self._install("app", app)
-        self.bench = self._install("bench", app, binary)
+        self._install("app", app)
+        self._install("bench", app, binary)
 
     def _install(self, part, app, binary=None):
         copy = self.folder / part / "Headroom.app"
@@ -71,10 +76,9 @@ class Variant:
             shutil.copy(binary, copy / "Contents/MacOS/Headroom")
         info = copy / "Contents/Info.plist"
         contents = plistlib.loads(info.read_bytes())
-        contents["CFBundleIdentifier"] = f"local.headroom.bench.{self.folder.name}.{part}"
+        contents["CFBundleIdentifier"] = f"local.headroom.bench.live.{part}"
         info.write_bytes(plistlib.dumps(contents))
         subprocess.run(["codesign", "--force", "--sign", "-", copy], check=True, capture_output=True)
-        return copy
 
     def prepare(self):
         """Today's prices, limits and an imported 1x database."""
@@ -87,30 +91,37 @@ class Variant:
     def prices_file(self):
         return self.folder / "home/Library/Application Support/Headroom/prices.json"
 
-    def run(self, command, scale=1, db="ready", timeout=300, extra=(), **options):
+    def run(self, command, **options):
         """One process, one sample. Returns its report."""
-        home, out, pid_file = self.folder / "home", self.folder / "report.json", self.folder / "pid"
+        self.folder.rename(LIVE)
+        try:
+            return self._run(command, **options)
+        finally:
+            LIVE.rename(self.folder)
+
+    def _run(self, command, scale=1, db="ready", timeout=300, extra=(), **options):
+        home, out, pid_file = LIVE / "home", LIVE / "report.json", LIVE / "pid"
         for old in (out, pid_file):
             old.unlink(missing_ok=True)
         gemini = home / ".gemini"
         gemini.unlink(missing_ok=True)
         gemini.symlink_to(fixture(scale) / "gemini")
-        digests = self.folder / f"digests/{command}-{scale}x"
+        digests = LIVE / f"digests/{command}-{scale}x"
         digests.mkdir(exist_ok=True)
         # Nothing is inherited: CLAUDE_CONFIG_DIR, for one, would lead to real history.
         env = {
             "HOME": str(home), "CFFIXED_USER_HOME": str(home), "PATH": "/usr/bin:/bin", "TZ": ZONE, "LANG": "en_US.UTF-8",
-            "CLAUDE_CONFIG_DIR": str(fixture(scale) / "claude"), "HEADROOM_DB": str(self.folder / f"db/{db}.sqlite"),
+            "CLAUDE_CONFIG_DIR": str(fixture(scale) / "claude"), "HEADROOM_DB": str(LIVE / f"db/{db}.sqlite"),
             # The same dictionary order every time, so the same work every time.
             "SWIFT_DETERMINISTIC_HASHING": "1",
         }
-        options = {"bench": command, "root": BENCH, "out": out, "fixture": fixture(scale), "scale": scale, "digest-dir": digests, "app": self.app, "pid-file": pid_file, **options}
-        words = [str(self.bench / "Contents/MacOS/Headroom")]
+        options = {"bench": command, "root": BENCH, "out": out, "fixture": fixture(scale), "scale": scale, "digest-dir": digests, "app": LIVE / "app/Headroom.app", "pid-file": pid_file, **options}
+        words = [str(LIVE / "bench/Headroom.app/Contents/MacOS/Headroom")]
         for name, value in options.items():
             words += [f"--{name.replace('_', '-')}", str(value)]
         profile = BENCH / "guard.sb"
         profile.write_text(GUARD.format(root=ROOT, bench=BENCH))
-        process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), *words, *extra], env=env, cwd=self.folder, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(profile), *words, *extra], env=env, cwd=LIVE, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
         try:
             _, errors = process.communicate(timeout=timeout)
@@ -132,7 +143,7 @@ class Variant:
         except (FileNotFoundError, ValueError):
             return
         path = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
-        if path.startswith(str(self.folder) + "/"):
+        if path.startswith(f"{LIVE}/"):
             os.kill(pid, signal.SIGKILL)
 
 
