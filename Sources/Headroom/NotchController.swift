@@ -27,6 +27,7 @@ final class NotchController {
         model: UsageModel,
         openDashboard: @escaping () -> Void,
         openSettings: @escaping () -> Void,
+        quit: @escaping () -> Void,
         menu: @escaping () -> NSMenu,
         present: Bool = true
     ) {
@@ -43,9 +44,13 @@ final class NotchController {
         }
         panel.sensor.onClick = { [weak self] point in
             guard let self, isShown else { return }
-            let isGear = !state.isGreeting && target(at: point) == .settings
+            let target = state.isGreeting ? .dashboard : target(at: point)
             close()
-            isGear ? openSettings() : openDashboard()
+            switch target {
+            case .settings: openSettings()
+            case .quit: quit()
+            case .dashboard, .none: openDashboard()
+            }
         }
         panel.sensor.makeMenu = menu
         NotificationCenter.default.addObserver(
@@ -55,12 +60,11 @@ final class NotchController {
         if present { panel.orderFrontRegardless() }
     }
 
-    /// The views never get the mouse, so this decides what a point in the panel means. The gear is the
-    /// one exception; a click anywhere else opens the dashboard.
+    /// The views never get the mouse, so this decides what a point in the panel means.
     private func target(at point: CGPoint) -> GlanceHover {
-        var gear = GlanceView.gear
-        gear.origin.x = panel.frame.width - GlanceShell.flare - gear.maxX
-        return gear.insetBy(dx: -4, dy: -6).contains(point) ? .settings : .dashboard
+        // Signing in happens in Settings, so that's where a gauge asking for it leads.
+        if let id = gauge(at: point), model.visibleGauges.first(where: { $0.id == id })?.needsSignIn == true { return .settings }
+        return GlanceView.target(at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: point.y))
     }
 
     private func gauge(at point: CGPoint) -> Gauge.ID? {
@@ -105,6 +109,7 @@ final class NotchController {
         pending?.cancel()
         session &+= 1
         let token = session
+        let size = GlanceView.size(for: model.visibleGauges)
         let handoffFromOpenGreeting = greetingView != nil && state.isOpen
         if handoffFromOpenGreeting {
             // Keep the greeting frame for one run-loop turn so SwiftUI morphs out of it with no jump.
@@ -112,15 +117,16 @@ final class NotchController {
             state.content = Greeting.size
             state.isGreeting = true
             state.isOpen = true
-            panel.setFrame(screen.topCentre(CGSize(width: GlanceView.size.width + 2 * GlanceShell.flare, height: GlanceView.size.height + notch.height)), display: false)
+            place(size, notch: notch, on: screen)
             greetingView = nil
             panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
             hasSwiftUIHost = true
             isShown = true
         } else if !isShown || state.isGreeting || !hasSwiftUIHost {
             state.isGreeting = false
-            showSwiftUI(GlanceView.size, notch: notch, on: screen)
+            showSwiftUI(size, notch: notch, on: screen)
         }
+        makeRoomForSentence(token)
         model.refreshLimits()
         model.collectHistoryIfStale()
         // One turn of the run loop, so the first frame is the closed shape (or greeting) and the opening animates.
@@ -128,17 +134,37 @@ final class NotchController {
             guard let self, self.session == token else { return }
             if handoffFromOpenGreeting {
                 self.state.isGreeting = false
-                self.state.content = GlanceView.size
+                self.state.content = size
             }
             self.state.isOpen = true
         }
         if presentsPanel, Preferences.shared.movesPointer, screen.hasNotch { revealPointer(on: screen) }
     }
 
+    private func place(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
+        panel.setFrame(screen.topCentre(CGSize(width: content.width + 2 * GlanceShell.flare, height: content.height + notch.height)), display: false)
+    }
+
+    /// A reading that arrives while the glance is open can bring the first warning. The panel grows for
+    /// it, but never shrinks under the pointer.
+    private func makeRoomForSentence(_ token: Int) {
+        withObservationTracking { _ = model.visibleGauges } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.session == token, self.state.isOpen, let screen = Self.screen else { return }
+                let size = GlanceView.size(for: self.model.visibleGauges)
+                if size.height > self.state.content.height {
+                    self.place(size, notch: self.state.notch, on: screen)
+                    self.state.content = size
+                }
+                self.makeRoomForSentence(token)
+            }
+        }
+    }
+
     private func showSwiftUI(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
         state.notch = notch
         state.content = content
-        panel.setFrame(screen.topCentre(CGSize(width: content.width + 2 * GlanceShell.flare, height: content.height + notch.height)), display: false)
+        place(content, notch: notch, on: screen)
         if !hasSwiftUIHost {
             greetingView = nil
             panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
@@ -159,8 +185,8 @@ final class NotchController {
         if Self.usesAppKitGreeting(for: texture) {
             state.notch = notch
             state.content = Greeting.size
-            panel.setFrame(screen.topCentre(CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)), display: false)
-            let view = GreetingPanelView(gauges: model.visibleGauges, notch: notch, texture: texture, backingScale: screen.backingScaleFactor)
+            place(Greeting.size, notch: notch, on: screen)
+            let view = GreetingPanelView(gauges: model.visibleGauges, notch: notch, backingScale: screen.backingScaleFactor)
             greetingView = view
             panel.sensor.show(view)
             isShown = true
@@ -254,7 +280,7 @@ struct GlanceShell: View {
 
     /// Which gauge is at a point measured from the open panel's bottom left.
     static func gauge(atPanel point: CGPoint, count: Int) -> Int? {
-        GlanceView.gauge(at: CGPoint(x: point.x - flare, y: GlanceView.size.height - point.y), count: count)
+        GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), count: count)
     }
 
     var model: UsageModel
@@ -273,17 +299,17 @@ struct GlanceShell: View {
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed)
+                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, height: state.content.height)
             }
         }
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
-            .clearOfDots()
             .clipShape(shape)
             .background { Backdrop(shape: shape, quiet: state.notch.height, full: CGSize(width: open.width + 2 * Self.flare, height: open.height)) }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(reduceMotion ? .easeOut(duration: 0.1) : .timingCurve(0.2, 0.9, 0.25, 1, duration: state.isOpen ? 0.2 : 0.15), value: state.isOpen)
             .animation(reduceMotion ? nil : .timingCurve(0.2, 0.9, 0.25, 1, duration: 0.2), value: state.isGreeting)
+            .animation(reduceMotion ? nil : .timingCurve(0.2, 0.9, 0.25, 1, duration: 0.2), value: state.content)
             .ignoresSafeArea()
     }
 }

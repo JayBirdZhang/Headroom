@@ -43,46 +43,36 @@ struct Gauge: Identifiable, Equatable {
     var problem: String?
 
     var limits: [Limit] { [fiveHour, week] + others }
+    var needsSignIn: Bool { problem == Self.signIn }
+    static let signIn = "Sign in"
 }
 
-/// The glance's one sentence, so the meters never have to be decoded.
+/// The glance's one sentence. It's there only when a limit is used up or will be too soon, so seeing it at all means something.
 struct Headline: Equatable {
     var subject = ""
     /// Drawn in the warning colour.
     var warning = ""
     var rest = ""
 
-    static func make(_ gauges: [Gauge], now: Date = Date(), calendar: Calendar = .current) -> Headline {
+    var isEmpty: Bool { self == Headline() }
+
+    static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
-        // A reading that can't be renewed still holds until its reset, so it can warn. It just can't promise.
-        let limits = gauges.flatMap(\.limits), active = gauges.filter { $0.problem == nil }
+        // Only each app's own limits: Claude inside Antigravity has its place in Antigravity's graphic.
+        let limits = gauges.flatMap { [$0.fiveHour, $0.week] }
+        func back(_ limit: Limit) -> String { limit.resetsAt.map { ", back in \(When.left(until: $0, now: now))" } ?? "" }
         if let limit = limits.first(where: { $0.isUsedUp && $0.window == .fiveHour }) {
-            return Headline(subject: limit.name, warning: "is paused" + (limit.resetsAt.map { " until \(When.time($0, calendar: calendar))" } ?? ""))
+            return Headline(subject: limit.name, warning: "is paused" + back(limit))
         }
         if let limit = limits.first(where: \.isUsedUp) {
-            return Headline(subject: limit.name, warning: "is used up" + (limit.resetsAt.map { " until \(When.day($0, now: now, calendar: calendar))" } ?? ""))
+            return Headline(subject: limit.name, warning: "is used up" + back(limit))
         }
         // Whatever stops you first.
         if let limit = limits.filter({ $0.runsOutAt != nil }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = limit.runsOutAt {
-            let when = limit.window == .fiveHour
-                ? "around \(When.hour(out, day: false, calendar: calendar))"
-                : When.day(out, now: now, calendar: calendar)
-            let early = limit.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) early" } ?? ""
-            return Headline(subject: limit.name, warning: "runs out \(when)\(early)")
+            let early = limit.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) before it resets" } ?? ""
+            return Headline(subject: limit.name, warning: "runs out in \(When.length(out.timeIntervalSince(now)))\(early)")
         }
-        let read = active.filter { $0.limits.contains { $0.used != nil } }
-        if !read.isEmpty {
-            guard active.count == gauges.count else {
-                let rest = switch read.count {
-                case 1: "\(read[0].name) lasts until it resets"
-                case 2: "\(read[0].name) and \(read[1].name) last until they reset"
-                default: "Everything read lasts until it resets"
-                }
-                return Headline(rest: rest)
-            }
-            return Headline(rest: "Everything lasts until it resets")
-        }
-        return Headline(rest: active.isEmpty ? "Couldn't read your limits" : "Reading your limits")
+        return Headline()
     }
 }
 
@@ -112,14 +102,25 @@ enum When {
         return prefix + clock
     }
 
-    /// "3 days", "1 hour", "20 minutes".
+    /// What's left until a moment that's known exactly: "45 min", "2 hr 10 min", "1 day 4 hr", "5 days".
+    static func left(until date: Date, now: Date = Date()) -> String {
+        let minutes = max(Int((date.timeIntervalSince(now) / 60).rounded()), 1)
+        if minutes < 60 { return "\(minutes) min" }
+        if minutes < 1440 { return "\(minutes / 60) hr" + (minutes % 60 > 0 ? " \(minutes % 60) min" : "") }
+        let hours = Int((Double(minutes) / 60).rounded())
+        if hours < 48 { return "1 day" + (hours > 24 ? " \(hours - 24) hr" : "") }
+        return "\(Int((Double(hours) / 24).rounded())) days"
+    }
+
+    /// A length that isn't known to the minute, such as a forecast: "3 days", "1 hr", "20 min".
     static func length(_ seconds: TimeInterval) -> String {
-        let (count, unit) = switch seconds {
-        case 84600...: (Int((seconds / 86400).rounded()), "day")
-        case 3300...: (Int((seconds / 3600).rounded()), "hour")
-        default: (max(Int((seconds / 600).rounded()) * 10, 10), "minute")
+        switch seconds {
+        case 84600...:
+            let days = Int((seconds / 86400).rounded())
+            return days == 1 ? "1 day" : "\(days) days"
+        case 3300...: return "\(Int((seconds / 3600).rounded())) hr"
+        default: return "\(max(Int((seconds / 600).rounded()) * 10, 10)) min"
         }
-        return "\(count) \(unit)\(count == 1 ? "" : "s")"
     }
 
     private struct CacheKey: Equatable, Sendable {

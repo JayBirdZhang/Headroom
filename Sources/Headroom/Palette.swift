@@ -3,10 +3,10 @@ import SwiftUI
 /// A colour for each model, and a quiet green and red for lines added and removed.
 ///
 /// Catppuccin and Tokyo Night are published palettes (credits in the README) and Apple is the system's
-/// own colours. In the first two some pairs look alike to colour-blind eyes, so the dashboard always
+/// own colours. In those two some pairs look alike to colour-blind eyes, so the dashboard always
 /// names the models too.
 enum Palette: String, CaseIterable, Identifiable {
-    case catppuccin, tokyoNight, lagoon, orchid, apple, makers
+    case makers, catppuccin, tokyoNight, lagoon, orchid, apple
 
     var id: String { rawValue }
     var name: String {

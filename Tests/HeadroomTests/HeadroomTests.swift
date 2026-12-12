@@ -239,76 +239,66 @@ private func makeGauge(
     #expect(ModelFamily(model: "gpt-x") == .other)
 }
 
-@Test func headlinePicksTheMostUrgentStory() {
-    let now = parseISODate("2026-12-11T12:00:00Z")!
-    let cal = gmt()
+@Test func headlineSpeaksUpOnlyWhenSomethingIsPressing() {
+    let now = parseISODate("2026-12-11T12:00:00Z")!, cal = gmt()
+    func limit(_ name: String, _ window: Limit.Window, _ used: Double, resets: Double, out: Double? = nil) -> Limit {
+        Limit(id: name, name: name, window: window, used: used, resetsAt: now + resets * 3600, runsOutAt: out.map { now + $0 * 3600 })
+    }
+    func headline(_ gauges: Gauge...) -> Headline { Headline.make(gauges, now: now) }
 
-    // Empty, loading, all problems (including a stale gauge with expired fiveHour.used == 0), and mixed states.
-    #expect(Headline.make([], now: now, calendar: cal) == Headline(rest: "No limits chosen in Settings"))
-    #expect(Headline.make([makeGauge()], now: now, calendar: cal) == Headline(rest: "Reading your limits"))
-    #expect(Headline.make([makeGauge(problem: "Offline")], now: now, calendar: cal) == Headline(rest: "Couldn't read your limits"))
-    #expect(
-        Headline.make([makeGauge(fiveHour: Limit(id: "c5", name: "Claude", window: .fiveHour, used: 0), problem: "Offline")], now: now, calendar: cal)
-            == Headline(rest: "Couldn't read your limits"))
-    #expect(
-        Headline.make([makeGauge(problem: "Sign in"), makeGauge(id: "antigravity", name: "Antigravity")], now: now, calendar: cal)
-            == Headline(rest: "Reading your limits"))
+    // Nothing to say while things are loading, unreadable or fine. Each gauge says that much itself.
+    #expect(headline() == Headline(rest: "No limits chosen in Settings"))
+    #expect(headline(makeGauge()).isEmpty)
+    #expect(headline(makeGauge(problem: "Offline")).isEmpty)
+    #expect(headline(makeGauge(fiveHour: limit("Claude", .fiveHour, 0.4, resets: 3)), makeGauge(id: "gemini", name: "Gemini", problem: "Sign in")).isEmpty)
 
-    let healthyClaude = makeGauge(fiveHour: Limit(id: "c5", name: "Claude", window: .fiveHour, used: 0.4, resetsAt: now + 3 * 3600))
-    let healthyGemini = makeGauge(id: "gemini", name: "Gemini", fiveHour: Limit(id: "g5", name: "Gemini", window: .fiveHour, used: 0.1, resetsAt: now + 4 * 3600))
-    let offlineAgy = makeGauge(id: "antigravity", name: "Antigravity", problem: "Offline")
-    #expect(Headline.make([healthyClaude], now: now, calendar: cal) == Headline(rest: "Everything lasts until it resets"))
-    #expect(Headline.make([healthyClaude, offlineAgy], now: now, calendar: cal) == Headline(rest: "Claude lasts until it resets"))
-    #expect(Headline.make([healthyClaude, healthyGemini, offlineAgy], now: now, calendar: cal) == Headline(rest: "Claude and Gemini last until they reset"))
+    // Claude inside Antigravity never takes the sentence.
+    let claudeInside = makeGauge(id: "antigravity", name: "Antigravity", others: [
+        limit("Claude in Antigravity", .week, 0.8, resets: 72, out: 1), limit("Claude in Antigravity", .fiveHour, 1, resets: 1),
+    ])
+    #expect(headline(claudeInside).isEmpty)
 
-    // Weekly runs out early: days, hours, minutes, and calendar-following weekday.
-    let earlyDays = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.7, resetsAt: now + 4 * 3600 + 3 * 86400, runsOutAt: now + 4 * 3600))
-    #expect(Headline.make([earlyDays], now: now, calendar: cal) == Headline(subject: "Claude", warning: "runs out today, 3 days early"))
+    // Whatever runs out first.
+    let week = makeGauge(week: limit("Claude", .week, 0.7, resets: 76, out: 4))
+    #expect(headline(week, claudeInside) == Headline(subject: "Claude", warning: "runs out in 4 hr, 3 days before it resets"))
+    let fiveHour = makeGauge(id: "gemini", name: "Gemini", fiveHour: limit("Gemini", .fiveHour, 0.7, resets: 3, out: 2))
+    #expect(headline(week, fiveHour) == Headline(subject: "Gemini", warning: "runs out in 2 hr, 1 hr before it resets"))
 
-    let earlyHours = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.8, resetsAt: now + 8 * 3600, runsOutAt: now + 2 * 3600))
-    #expect(Headline.make([earlyHours], now: now, calendar: cal) == Headline(subject: "Claude", warning: "runs out today, 6 hours early"))
+    // A week that's used up beats any forecast, and five hours that are used up beat the week.
+    let usedUp = makeGauge(id: "gemini", name: "Gemini", week: limit("Gemini", .week, 1, resets: 24))
+    #expect(headline(fiveHour, usedUp) == Headline(subject: "Gemini", warning: "is used up, back in 1 day"))
+    let paused = makeGauge(fiveHour: limit("Claude", .fiveHour, 1, resets: 0.7))
+    #expect(headline(fiveHour, usedUp, paused) == Headline(subject: "Claude", warning: "is paused, back in 42 min"))
 
+    // Alerts still name days and hours, in the calendar's own time zone.
     let sunday = parseISODate("2026-12-13T01:00:00Z")!
-    let earlySunday = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.8, resetsAt: sunday + 18 * 3600, runsOutAt: sunday))
-    #expect(Headline.make([earlySunday], now: now, calendar: cal).warning.hasSuffix("18 hours early"))
     #expect(When.day(sunday, now: now, calendar: cal) == sunday.formatted(Date.FormatStyle(calendar: cal, timeZone: cal.timeZone).weekday(.wide)))
+    let half = parseISODate("2026-12-11T14:35:00Z")!
+    #expect(When.hour(half, day: false, calendar: gmt("Asia/Kolkata")) != When.hour(half, day: false, calendar: cal))
+}
 
-    let earlyMinutes = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.9, resetsAt: now + 24 * 3600 + 30 * 60, runsOutAt: now + 24 * 3600))
-    #expect(Headline.make([earlyMinutes], now: now, calendar: cal) == Headline(subject: "Claude", warning: "runs out tomorrow, 30 minutes early"))
-    #expect(When.length(55 * 60) == "1 hour")
-    #expect(When.length(23.5 * 3600) == "1 day")
-    #expect(When.length(60) == "10 minutes")
+@Test func timeLeftReadsAtAGlance() {
+    let now = Date(timeIntervalSince1970: 0)
+    func left(_ minutes: Double) -> String { When.left(until: now + minutes * 60, now: now) }
+    #expect([-5, 0, 0.4, 45, 59.6].map(left) == ["1 min", "1 min", "1 min", "45 min", "1 hr"])
+    #expect([60, 130, 1439.4].map(left) == ["1 hr", "2 hr 10 min", "23 hr 59 min"])
+    #expect([1440, 1440 + 250, 2879].map(left) == ["1 day", "1 day 4 hr", "2 days"])
+    #expect([2880, 5 * 1440 - 60].map(left) == ["2 days", "5 days"])
+    #expect(When.length(55 * 60) == "1 hr" && When.length(23.5 * 3600) == "1 day" && When.length(60) == "10 min")
 
-    // Five-hour runs out early: "around <hour>, <length> early", and whichever limit runs out first wins.
-    let fiveHourOut = now + 2 * 3600 + 10 * 60
-    let fiveHourEarly = makeGauge(
-        id: "gemini", name: "Gemini",
-        fiveHour: Limit(id: "g5", name: "Gemini", window: .fiveHour, used: 0.7, resetsAt: fiveHourOut + 3600, runsOutAt: fiveHourOut))
-    let expectedHour = When.hour(fiveHourOut, day: false, calendar: cal)
-    #expect(Headline.make([earlyDays, fiveHourEarly], now: now, calendar: cal) == Headline(subject: "Gemini", warning: "runs out around \(expectedHour), 1 hour early"))
-    // Calendar timezone shifts When.hour, including non-whole-hour offsets like Asia/Kolkata.
-    let ist = gmt("Asia/Kolkata")
-    #expect(When.hour(parseISODate("2026-12-11T14:35:00Z")!, day: false, calendar: ist) != When.hour(parseISODate("2026-12-11T14:35:00Z")!, day: false, calendar: cal))
+    func status(_ used: Double, resets: Double?, out: Double? = nil) -> String {
+        makeGauge(fiveHour: Limit(id: "c", name: "Claude", window: .fiveHour, used: used, resetsAt: resets.map { now + $0 * 60 }, runsOutAt: out.map { now + $0 * 60 }))
+            .status(week: false, now: now)
+    }
+    #expect(status(0.4, resets: 60) == "Resets in 1 hr")
+    #expect(status(0.8, resets: 180, out: 70) == "Runs out in 1 hr")
+    #expect(status(1, resets: 25) == "Back in 25 min")
+    #expect(status(0, resets: nil) == "Not started")
+}
 
-    // Claude in Antigravity in `others` participates in earliest run-out and paused priority.
-    let agyClaudeEarlier = makeGauge(
-        id: "antigravity", name: "Antigravity",
-        others: [Limit(id: "antigravity.third-party-weekly", name: "Claude in Antigravity", window: .week, used: 0.8, resetsAt: now + 3 * 86400, runsOutAt: now + 3600)])
-    #expect(
-        Headline.make([fiveHourEarly, agyClaudeEarlier], now: now, calendar: cal)
-            == Headline(subject: "Claude in Antigravity", warning: "runs out today, 3 days early"))
-
-    // Used-up week beats any run-out forecast.
-    let usedUpWeek = makeGauge(id: "gemini", name: "Gemini", week: Limit(id: "gw", name: "Gemini", window: .week, used: 1.0, resetsAt: now + 86400))
-    #expect(Headline.make([fiveHourEarly, usedUpWeek], now: now, calendar: cal) == Headline(subject: "Gemini", warning: "is used up until tomorrow"))
-
-    // Used-up five-hour limit beats used-up week (including Claude in Antigravity).
-    let pausedResets = now + 3600
-    let pausedAgyClaude = makeGauge(
-        id: "antigravity", name: "Antigravity",
-        others: [Limit(id: "antigravity.third-party-session", name: "Claude in Antigravity", window: .fiveHour, used: 1.0, resetsAt: pausedResets)])
-    let paused = Headline.make([fiveHourEarly, usedUpWeek, pausedAgyClaude], now: now, calendar: cal)
-    #expect(paused == Headline(subject: "Claude in Antigravity", warning: "is paused until \(When.time(pausedResets, calendar: cal))"))
+@Test func savedBackgroundsThatAreGoneFallBackToTheNearestOne() {
+    #expect(Texture(saved: nil) == .solid && Texture(saved: "solid") == .solid && Texture(saved: "dither") == .solid)
+    #expect(Texture(saved: "glass") == Texture.available.last && Texture(saved: "fade") == Texture.available.last)
 }
 
 @Test func alertsFireOncePerWeekAndRespectGuards() throws {
@@ -421,23 +411,30 @@ private func makeGauge(
 
 @MainActor
 @Test func pointingFindsTheGaugeUnderThePointer() {
-    let middle = GlanceView.size.height / 2, wide = GlanceView.size.width
+    let middle: CGFloat = 120, wide = GlanceView.width
     #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 3) == 0)
     #expect(GlanceView.gauge(at: CGPoint(x: wide / 2, y: middle), count: 3) == 1)
     #expect(GlanceView.gauge(at: CGPoint(x: wide - GlanceView.padding - 1, y: middle), count: 3) == 2)
     // Not over the sentence, the buttons, the margins or an empty panel.
-    for point in [CGPoint(x: 80, y: 30), CGPoint(x: 80, y: GlanceView.size.height - 20), CGPoint(x: 5, y: middle), CGPoint(x: wide - 5, y: middle)] {
+    for point in [CGPoint(x: 80, y: GlanceView.sentenceHeight - 30), CGPoint(x: 80, y: 20), CGPoint(x: 5, y: middle), CGPoint(x: wide - 5, y: middle)] {
         #expect(GlanceView.gauge(at: point, count: 3) == nil)
     }
     #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 0) == nil)
 
-    // The panel measures from its bottom left, and has the notch on top and a curve at each side.
-    let notch: CGFloat = 32
-    func inPanel(_ x: CGFloat, fromTop y: CGFloat) -> Int? {
-        GlanceShell.gauge(atPanel: CGPoint(x: x + GlanceShell.flare, y: GlanceView.size.height + notch - y), count: 3)
+    // The panel has a curve at each side.
+    #expect(GlanceShell.gauge(atPanel: CGPoint(x: GlanceView.padding + GlanceShell.flare - 1, y: middle), count: 3) == nil)
+    #expect(GlanceShell.gauge(atPanel: CGPoint(x: GlanceView.padding + GlanceShell.flare, y: middle), count: 3) == 0)
+}
+
+@MainActor
+@Test func clicksInTheGlanceGoWhereTheyLook() {
+    func target(_ rect: CGRect) -> GlanceHover { GlanceView.target(at: CGPoint(x: rect.midX, y: rect.midY)) }
+    #expect(target(GlanceView.gear) == .settings && target(GlanceView.power) == .quit)
+    // Between the two, a near miss never quits.
+    #expect(GlanceView.target(at: CGPoint(x: (GlanceView.gear.minX + GlanceView.power.maxX) / 2, y: 26)) == .settings)
+    for point in [CGPoint(x: 100, y: 26), CGPoint(x: 26, y: 60), CGPoint(x: 300, y: 120)] {
+        #expect(GlanceView.target(at: point) == .dashboard)
     }
-    #expect(inPanel(80, fromTop: notch + middle) == 0 && inPanel(wide - 30, fromTop: notch + middle) == 2)
-    #expect(inPanel(80, fromTop: notch + 10) == nil && inPanel(80, fromTop: notch / 2) == nil)
 }
 
 @MainActor
@@ -539,25 +536,6 @@ private func cache(
     #expect(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" }?.problem == "Offline")
 }
 
-@MainActor @Test func claudeInsideAntigravityOnlySpeaksUpWhenItsPressing() {
-    let soon = Date(timeIntervalSinceNow: 2 * 86400), later = Date(timeIntervalSinceNow: 4 * 86400)
-    func week(_ id: String, used: Double, out: Date? = nil) -> Limit {
-        Limit(id: id, name: id, window: .week, used: used, resetsAt: Date(timeIntervalSinceNow: 6 * 86400), runsOutAt: out)
-    }
-    func status(_ own: Limit, _ claude: Limit) -> (text: String, isWarning: Bool) {
-        makeGauge(id: "antigravity", name: "Antigravity", week: own, others: [claude]).weekStatus
-    }
-    // A calm Claude limit stays in the graphic.
-    let calm = status(week("a", used: 0.1), week("c", used: 0.5))
-    #expect(!calm.isWarning && calm.text.hasPrefix("Resets"))
-    let pressing = status(week("a", used: 0.1), week("c", used: 0.5, out: soon))
-    #expect(pressing.isWarning && pressing.text.hasPrefix("Claude runs out"))
-    #expect(status(week("a", used: 1), week("c", used: 1)).text.hasPrefix("Back"))
-    // With two in trouble, the one that runs out first.
-    #expect(status(week("a", used: 0.8, out: soon), week("c", used: 0.5, out: later)).text.hasPrefix("Runs out"))
-    #expect(status(week("a", used: 0.8, out: later), week("c", used: 0.5, out: soon)).text.hasPrefix("Claude runs out"))
-}
-
 private func rgbaBytes(of image: CGImage) -> [UInt8] {
     let width = image.width, height = image.height
     var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -654,8 +632,8 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     let panelSize = CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
     let scale: CGFloat = 2
 
-    for texture in [Texture.solid, .dither] {
-        preferences.texture = texture
+    do {
+        preferences.texture = .solid
         preferences.palette = .catppuccin
 
         let state = GlanceState()
@@ -675,7 +653,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
         }
         let expected = try #require(swiftUIImage)
 
-        let appKitView = GreetingPanelView(gauges: gauges, notch: notch, texture: texture, backingScale: scale)
+        let appKitView = GreetingPanelView(gauges: gauges, notch: notch, backingScale: scale)
         appKitView.setOpen(true, animated: false)
         let actual = try #require(appKitView.renderCGImage(scale: scale))
 
@@ -683,12 +661,12 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
         #expect(actual.height == expected.height)
 
         let diff = compareGreetingPixels(appKit: actual, swiftUI: expected, notchHeight: notch.height, scale: Int(scale))
-        print("[\(texture)] MAE=\(String(format: "%.4f", diff.mae)) maxDiff=\(diff.maxDiff) tileMAE=\(String(format: "%.4f", diff.tileMAE)) tileMax=\(diff.tileMaxDiff) textMAE=\(String(format: "%.4f", diff.textMAE)) bgMAE=\(String(format: "%.4f", diff.backgroundMAE))")
+        print("MAE=\(String(format: "%.4f", diff.mae)) maxDiff=\(diff.maxDiff) tileMAE=\(String(format: "%.4f", diff.tileMAE)) tileMax=\(diff.tileMaxDiff) textMAE=\(String(format: "%.4f", diff.textMAE)) bgMAE=\(String(format: "%.4f", diff.backgroundMAE))")
 
-        #expect(diff.mae < 0.25, "[\(texture)] overall MAE \(diff.mae) exceeded 0.25/255")
-        #expect(diff.textMAE < 0.2, "[\(texture)] text MAE \(diff.textMAE) exceeded 0.2/255")
-        #expect(diff.tileMAE < 1.0, "[\(texture)] tile MAE \(diff.tileMAE) exceeded 1.0/255")
-        #expect(diff.backgroundMAE < 0.1, "[\(texture)] background MAE \(diff.backgroundMAE) exceeded 0.1/255")
+        #expect(diff.mae < 0.25, "overall MAE \(diff.mae) exceeded 0.25/255")
+        #expect(diff.textMAE < 0.2, "text MAE \(diff.textMAE) exceeded 0.2/255")
+        #expect(diff.tileMAE < 1.0, "tile MAE \(diff.tileMAE) exceeded 1.0/255")
+        #expect(diff.backgroundMAE < 0.1, "background MAE \(diff.backgroundMAE) exceeded 0.1/255")
 
         // Verify exact byte-for-byte interior colors on lit and unlit tiles across all 3 gauges.
         let aBytes = rgbaBytes(of: actual), bBytes = rgbaBytes(of: expected)
@@ -718,14 +696,14 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
         renderer.scale = scale
         makersExpected = renderer.cgImage
     }
-    let makersView = GreetingPanelView(gauges: gauges, notch: notch, texture: .solid, backingScale: scale)
+    let makersView = GreetingPanelView(gauges: gauges, notch: notch, backingScale: scale)
     makersView.setOpen(true, animated: false)
     let makersActual = try #require(makersView.renderCGImage(scale: scale))
     let makersDiff = compareGreetingPixels(appKit: makersActual, swiftUI: try #require(makersExpected), notchHeight: notch.height, scale: Int(scale))
     #expect(makersDiff.mae < 0.25)
 
     // Empty gauges render cleanly without crashing.
-    let emptyView = GreetingPanelView(gauges: [], notch: notch, texture: .dither, backingScale: scale)
+    let emptyView = GreetingPanelView(gauges: [], notch: notch, backingScale: scale)
     emptyView.setOpen(true, animated: false)
     #expect(emptyView.renderCGImage(scale: scale) != nil)
     emptyView.setOpen(false, animated: false)
@@ -753,9 +731,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     defer { preferences.texture = savedTexture }
 
     #expect(NotchController.usesAppKitGreeting(for: .solid))
-    #expect(NotchController.usesAppKitGreeting(for: .dither))
     if #available(macOS 26, *) {
-        #expect(!NotchController.usesAppKitGreeting(for: .glass))
         #expect(!NotchController.usesAppKitGreeting(for: .fade))
     }
 
@@ -766,7 +742,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 
     // 1. Normal greeting lifecycle on .solid: greet -> open -> auto-close, never hosting SwiftUI.
     preferences.texture = .solid
-    let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, menu: { NSMenu() }, present: false)
+    let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
     controller.greet(duration: .milliseconds(60))
     #expect(controller.isShowingPanel)
     #expect(controller.isShowingGreeting)
@@ -785,7 +761,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     #expect(!controller.isOpen)
 
     // 2. Handoff: pointer arrives during AppKit greeting -> cleanly hands off to SwiftUI Glance.
-    preferences.texture = .dither
     controller.greet(duration: .milliseconds(2000))
     try await Task.sleep(for: .milliseconds(25))
     #expect(controller.isShowingAppKitGreeting)
@@ -821,51 +796,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     controller.close()
     try await Task.sleep(for: .milliseconds(250))
     #expect(!controller.isShowingPanel && !controller.isHostingSwiftUI)
-}
-
-@MainActor @Test func ditherStripMatchesFullWidthBayerPatternAndCachesByHeightAndQuiet() throws {
-    #expect(Dither.image(CGSize(width: 0, height: 100), quiet: 0) == nil)
-    #expect(Dither.image(CGSize(width: 100, height: 0), quiet: 0) == nil)
-
-    let height = 64
-    let quiet = 12
-    let strip = try #require(Dither.image(CGSize(width: 840, height: CGFloat(height)), quiet: CGFloat(quiet)))
-    #expect(strip.width == Dither.period)
-    #expect(strip.height == height)
-
-    // Any width with the same (height, quiet) reuses the exact same cached 8px strip.
-    let same = try #require(Dither.image(CGSize(width: 213, height: CGFloat(height)), quiet: CGFloat(quiet)))
-    #expect(strip === same)
-
-    // Read raw premultiplied gray+alpha bytes out of the strip.
-    var stripBytes = [UInt8](repeating: 0, count: Dither.period * height * 2)
-    let ctx = try #require(CGContext(
-        data: &stripBytes, width: Dither.period, height: height, bitsPerComponent: 8, bytesPerRow: Dither.period * 2,
-        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    ctx.draw(strip, in: CGRect(x: 0, y: 0, width: Dither.period, height: height))
-
-    // Reference 8×8 Bayer matrix and full-width pixel formula.
-    let order: [Float] = (0..<64).map { i in
-        let x = i % 8, y = i / 8
-        var v = 0
-        for bit in 0..<3 { v = v << 2 | ((x >> bit & 1) ^ (y >> bit & 1)) << 1 | (y >> bit & 1) }
-        return (Float(v) + 0.5) / 64
-    }
-
-    let fullWidth = 37
-    for y in 0..<height {
-        let isQuiet = y < quiet
-        let t = isQuiet ? Float(0) : Float(y - quiet) / Float(max(height - quiet, 1))
-        let eased = t * t * (3 - 2 * t)
-        let light = pow(eased, 1.3) * 0.62
-        let expectedAlpha = UInt8((0.07 + 0.09 * eased) * 255)
-        for x in 0..<fullWidth {
-            let expected: UInt8 = !isQuiet && light > order[(y % 8) * 8 + x % 8] ? expectedAlpha : 0
-            let idx = (y * Dither.period + (x % Dither.period)) * 2
-            #expect(stripBytes[idx] == expected)
-            #expect(stripBytes[idx + 1] == expected)
-        }
-    }
 }
 
 @MainActor @Test func heatGridMatrixParityAndHourLabelCaching() throws {
