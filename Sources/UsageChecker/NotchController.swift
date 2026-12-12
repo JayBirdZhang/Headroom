@@ -66,7 +66,8 @@ final class NotchController {
             panel.setFrame(screen.topCentre(size), display: false)
             panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
         }
-        model.refresh()
+        model.refreshLimits()
+        model.collectHistoryIfStale()
         // One turn of the run loop, so the first frame is the closed shape and the opening animates.
         DispatchQueue.main.async { self.state.isOpen = true }
     }

@@ -81,12 +81,11 @@ public struct PriceTable: Sendable {
     }
 
     public func cost(_ row: DailyUsage) -> Double? {
-        if row.provider == .grok { return row.reportedCost }
-        return cost(provider: row.provider, model: row.model, tokens: row.tokens, long: row.long)
+        cost(provider: row.provider, model: row.model, tokens: row.tokens, long: row.long)
     }
 
     /// models.dev provider ids for each Provider.
-    static let sourceProviders: [ProviderID: String] = [.codex: "openai", .claude: "anthropic", .opencode: "opencode-go", .gemini: "google"]
+    static let sourceProviders: [ProviderID: String] = [.claude: "anthropic", .antigravity: "google"]
 
     private static func rates(_ cost: [String: Any]) throws -> ModelPrice? {
         func number(_ key: String) throws -> Double? {
@@ -203,8 +202,8 @@ public actor PricingService {
         func encode(to encoder: Encoder) throws { try price.encode(to: encoder) }
     }
 
-    /// 2 since Long-context Prices, 3 since Gemini's.
-    private static let format = 3
+    /// 4 since Antigravity replaced Gemini as the key for Google prices.
+    private static let format = 4
 
     private struct CacheFile: Codable {
         var fetchedAt: Date?

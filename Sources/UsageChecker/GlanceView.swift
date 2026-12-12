@@ -56,7 +56,7 @@ struct GaugeView: View {
                 number
             }
             .overlay { if let pace = gauge.pace { PaceMarks(level: pace) } }
-            .animation(reduceMotion ? nil : .spring(duration: 0.65, bounce: 0.2), value: isFilled)
+            .animation(reduceMotion ? nil : .spring(duration: 0.65, bounce: 0.2), value: shown)
             .frame(width: Self.diameter, height: Self.diameter)
 
             VStack(spacing: 1) {
@@ -95,12 +95,13 @@ struct GaugeView: View {
     /// The answer in words, so nobody has to learn what the marks mean.
     private var status: String {
         if let problem = gauge.problem { return problem }
-        guard let used = gauge.used else { return "No reading" }
+        guard let used = gauge.used else { return "Checking" }
         if used >= 0.995 { return gauge.resetsAt.map { "Back \(Self.moment($0))" } ?? "Used up" }
+        if let back = gauge.blockedUntil { return "Back \(back.formatted(date: .omitted, time: .shortened))" }
         if let out = gauge.runsOutAt { return "Out \(Self.moment(out))" }
         guard let pace = gauge.pace else { return " " }
         let spare = Int(((pace - used) * 100).rounded())
-        return spare >= 5 ? "\(spare)% to spare" : "On pace"
+        return spare >= 3 ? "\(spare)% to spare" : "On pace"
     }
 
     static func moment(_ date: Date) -> String {

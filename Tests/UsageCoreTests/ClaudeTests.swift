@@ -3,13 +3,29 @@ import Foundation
 @testable import UsageCore
 import Testing
 
+// MARK: Provider metadata
+
+@Test func providerMetadataMatchesSpec() {
+    #expect(ProviderID.allCases == [.claude, .gemini, .antigravity])
+    #expect(ProviderID.claude.displayName == "Claude")
+    #expect(ProviderID.claude.cliCommand == "claude")
+    #expect(ProviderID.claude.hasActivity)
+    #expect(ProviderID.gemini.displayName == "Gemini")
+    #expect(ProviderID.gemini.cliCommand == nil)
+    #expect(ProviderID.gemini.loginHint == "sign in at gemini.google.com")
+    #expect(!ProviderID.gemini.hasActivity)
+    #expect(ProviderID.antigravity.displayName == "Antigravity")
+    #expect(ProviderID.antigravity.cliCommand == "agy")
+    #expect(!ProviderID.antigravity.hasActivity)
+}
+
 // MARK: Claude transcripts
 
 private func assistant(id: String, ts: String = "2026-09-25T10:00:00.000Z", model: String = "claude-opus-5",
-                       input: Int, output: Int, cw: Int = 0, cr: Int = 0, cwd: String = "/nonexistent/proj") -> String
+                       input: Int, output: Int, cw: Int = 0, cr: Int = 0) -> String
 {
     """
-    {"type":"assistant","timestamp":"\(ts)","cwd":"\(cwd)","message":{"id":"\(id)","model":"\(model)","usage":{"input_tokens":\(input),"output_tokens":\(output),"cache_creation_input_tokens":\(cw),"cache_read_input_tokens":\(cr)}}}
+    {"type":"assistant","timestamp":"\(ts)","message":{"id":"\(id)","model":"\(model)","usage":{"input_tokens":\(input),"output_tokens":\(output),"cache_creation_input_tokens":\(cw),"cache_read_input_tokens":\(cr)}}}
     """
 }
 
@@ -18,7 +34,6 @@ private func assistant(id: String, ts: String = "2026-09-25T10:00:00.000Z", mode
     let entry = Data(line.utf8).withUnsafeBytes { ClaudeLogParser.parse(line: $0) }
     #expect(entry?.messageID == "msg_1")
     #expect(entry?.record.tokens == TokenCounts(input: 10, output: 20, cacheWrite: 30, cacheRead: 40))
-    #expect(entry?.record.cwd == "/nonexistent/proj")
 }
 
 @Test func skipsSyntheticAndNonAssistant() {
@@ -29,9 +44,9 @@ private func assistant(id: String, ts: String = "2026-09-25T10:00:00.000Z", mode
     }
 }
 
-@Test func routesOtherVendorModels() {
-    #expect(ClaudeLogParser.provider(forModel: "gpt-6-sol") == .codex)
-    #expect(ClaudeLogParser.provider(forModel: "claude-fable-5-1") == .claude)
+@Test func stringFieldUnescapes() {
+    let data = Data(#"{"cwd":"/Users/a \"b\"/c","model":"x"}"#.utf8)
+    #expect(ClaudeLogParser.stringField("cwd", in: data) == #"/Users/a "b"/c"#)
 }
 
 private func tempRoot() throws -> (URL, URL) {
@@ -43,6 +58,7 @@ private func tempRoot() throws -> (URL, URL) {
 
 @Test func streamingCopiesCountOnceWithFinalUsage() async throws {
     let (dir, projects) = try tempRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
     let file = projects.appendingPathComponent("s1.jsonl")
     // Three streamed copies of one message: zero, partial, final.
     try [assistant(id: "msg_a", input: 0, output: 0),
@@ -59,6 +75,7 @@ private func tempRoot() throws -> (URL, URL) {
 
 @Test func duplicateAcrossFilesAndLaterGrowthReplaces() async throws {
     let (dir, projects) = try tempRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
     let a = projects.appendingPathComponent("a.jsonl")
     let b = projects.appendingPathComponent("b.jsonl")
     try (assistant(id: "msg_x", input: 5, output: 10) + "\n").write(to: a, atomically: true, encoding: .utf8)
@@ -84,6 +101,7 @@ private func tempRoot() throws -> (URL, URL) {
 
 @Test func pruningDropsOldMessageIDsButKeepsTotals() async throws {
     let (dir, projects) = try tempRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
     try [assistant(id: "msg_old", ts: "2026-01-10T10:00:00.000Z", input: 1, output: 7),
          assistant(id: "msg_new", ts: "2026-09-25T10:00:00.000Z", input: 1, output: 3)].joined(separator: "\n").appending("\n")
         .write(to: projects.appendingPathComponent("s.jsonl"), atomically: true, encoding: .utf8)
@@ -101,7 +119,6 @@ private func tempRoot() throws -> (URL, URL) {
 // MARK: Claude API mapping
 
 @Test func mapsClaudeUsage() throws {
-    // Shapes from CodexBar's fixtures.
     let json = Data(#"""
     {"five_hour":{"utilization":12.5,"resets_at":"2025-12-25T12:00:00.000Z"},
      "seven_day":{"utilization":30,"resets_at":"2025-12-31T00:00:00.000Z"},
@@ -129,8 +146,6 @@ private func tempRoot() throws -> (URL, URL) {
 }
 
 @Test func keepsScopedLimitsReportedInactive() throws {
-    // The shape from #31: Fable's weekly limit is enforced yet says is_active false. Only scoped
-    // weekly limits count, once each, and "All models" is the plain weekly window again.
     let json = Data(#"""
     {"five_hour":{"utilization":39,"resets_at":"2026-11-04T13:09:00Z"},
      "seven_day_opus":null, "seven_day_sonnet":null,
@@ -162,14 +177,13 @@ private func tempRoot() throws -> (URL, URL) {
 @Test func anExpiredCredentialsFileDoesNotHideAFresherKeychainLogin() {
     let stale = ClaudeCredentials(accessToken: "file", expiresAt: Date(timeIntervalSince1970: 1_000))
     let fresh = ClaudeCredentials(accessToken: "keychain", expiresAt: Date(timeIntervalSince1970: 2_000))
-    #expect(ClaudeCredentials.freshest([stale, fresh], \.self)?.accessToken == "keychain")
-    #expect(ClaudeCredentials.freshest([fresh, stale], \.self)?.accessToken == "keychain")
+    #expect(ClaudeCredentials.freshest([stale, fresh])?.accessToken == "keychain")
+    #expect(ClaudeCredentials.freshest([fresh, stale])?.accessToken == "keychain")
 }
 
 // MARK: Cookies
 
 @Test func decryptsChromiumV10Cookie() throws {
-    // Encrypt a value the way Chromium does, then check our decryptor round-trips it.
     let key = Data(repeating: 7, count: 16)
     let plain = Data("sk-ant-secret".utf8)
     let iv = Data(repeating: 0x20, count: 16)
@@ -188,5 +202,4 @@ private func tempRoot() throws -> (URL, URL) {
     let cookies = ["tok.0": "abc", "tok.1": "def", "other": "x"]
     #expect(BrowserCookies.joined("tok", in: cookies) == "abcdef")
     #expect(BrowserCookies.joined("other", in: cookies) == "x")
-    #expect(ChatGPTWebSession.cookieHeader(["__Secure-next-auth.session-token": "a", "_ga": "b"]) == "__Secure-next-auth.session-token=a")
 }

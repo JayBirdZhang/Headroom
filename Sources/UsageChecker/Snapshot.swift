@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Developer tool: `UsageChecker --snapshot <folder>` draws the views with made-up data and quits.
-/// It reads no logins and no history.
+/// It reads no logins and no history, unless `--live` adds a dashboard from the saved totals.
 @MainActor
 enum Snapshot {
-    static func runIfRequested() {
+    static func runIfRequested() async {
         guard let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 else { return }
         let folder = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
         let now = Date()
@@ -16,9 +16,11 @@ enum Snapshot {
                 .background(Color(hex: 0x8FA3AD))
             write(glance, to: folder.appendingPathComponent("\(name).png"), dark: true)
         }
+        let live = CommandLine.arguments.contains("--live")
+        let data = live ? await DashboardLoader.load(.month) : sampleDashboard(now)
         for dark in [false, true] {
-            let view = DashboardView(data: sampleDashboard(now), range: .constant(.month))
-            write(view, to: folder.appendingPathComponent("dashboard-\(dark ? "dark" : "light").png"), dark: dark)
+            let view = DashboardView(data: data, range: .constant(.month))
+            write(view, to: folder.appendingPathComponent("\(live ? "live" : "dashboard")-\(dark ? "dark" : "light").png"), dark: dark)
         }
         exit(0)
     }

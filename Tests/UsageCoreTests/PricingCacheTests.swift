@@ -24,7 +24,7 @@ private final class FailedPricesProtocol: URLProtocol, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: dir) }
     let cache = dir.appendingPathComponent("prices.json")
     // A legacy cache still supplies rates but must fetch tiers immediately, despite its fresh date.
-    let old = #"{"fetchedAt":\#(Date().timeIntervalSinceReferenceDate),"prices":{"codex":{"m":{"input":2,"output":10}}}}"#
+    let old = #"{"fetchedAt":\#(Date().timeIntervalSinceReferenceDate),"prices":{"claude":{"m":{"input":2,"output":10}}}}"#
     try Data(old.utf8).write(to: cache)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [FailedPricesProtocol.self]
@@ -33,15 +33,15 @@ private final class FailedPricesProtocol: URLProtocol, @unchecked Sendable {
     let service = PricingService(cacheURL: cache, session: session)
     let initial = await service.current()
     #expect(initial.fetchedAt == nil)
-    #expect(initial.price(provider: .codex, model: "m")?.input == 2)
+    #expect(initial.price(provider: .claude, model: "m")?.input == 2)
     async let first = service.refreshIfNeeded()
     async let second = service.refreshIfNeeded()
     let tables = await [first, second]
-    #expect(tables.allSatisfy { $0.price(provider: .codex, model: "m")?.input == 2 })
+    #expect(tables.allSatisfy { $0.price(provider: .claude, model: "m")?.input == 2 })
     #expect(FailedPricesProtocol.count == 1)
     let restarted = PricingService(cacheURL: cache, session: session)
     let retained = await restarted.refreshIfNeeded()
-    #expect(retained.price(provider: .codex, model: "m")?.input == 2)
+    #expect(retained.price(provider: .claude, model: "m")?.input == 2)
     #expect(retained.fetchedAt == nil)
     #expect(FailedPricesProtocol.count == 1)
 
@@ -77,14 +77,14 @@ private final class FailedPricesProtocol: URLProtocol, @unchecked Sendable {
         #"{"input":2,"output":10,"tiers":[{"size":-1,"price":{"input":4,"output":20}}]}"#,
     ]
     for price in bad {
-        let data = Data("{\"format\":3,\"fetchedAt\":\(now),\"lastAttempt\":\(now),\"prices\":{\"codex\":{\"bad\":\(price),\"good\":{\"input\":2,\"output\":10}}}}".utf8)
+        let data = Data("{\"format\":4,\"fetchedAt\":\(now),\"lastAttempt\":\(now),\"prices\":{\"claude\":{\"bad\":\(price),\"good\":{\"input\":2,\"output\":10}}}}".utf8)
         try data.write(to: cache)
         let table = await PricingService(cacheURL: cache).current()
-        #expect(table.price(provider: .codex, model: "bad") == nil)
-        #expect(table.price(provider: .codex, model: "good")?.input == 2)
+        #expect(table.price(provider: .claude, model: "bad") == nil)
+        #expect(table.price(provider: .claude, model: "good")?.input == 2)
         #expect(table.fetchedAt == nil)
     }
-    try Data("{\"format\":3,\"fetchedAt\":\(now),\"prices\":{}}".utf8).write(to: cache)
+    try Data("{\"format\":4,\"fetchedAt\":\(now),\"prices\":{}}".utf8).write(to: cache)
     let empty = await PricingService(cacheURL: cache).current()
     #expect(empty.fetchedAt == nil)
 }
