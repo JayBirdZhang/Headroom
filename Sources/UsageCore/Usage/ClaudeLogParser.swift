@@ -46,7 +46,23 @@ public enum ClaudeLogParser {
             cacheRead: int("cache_read_input_tokens"))
         return Entry(
             messageID: id,
-            record: UsageRecord(timestamp: ts, model: model, cwd: obj["cwd"] as? String, tokens: tokens))
+            record: UsageRecord(timestamp: ts, model: model, tokens: tokens))
+    }
+
+    /// Finds the first `"name":"value"` in compact JSON and returns the unescaped value.
+    static func stringField(_ name: String, in data: Data) -> String? {
+        let key = Data("\"\(name)\":\"".utf8)
+        guard let r = data.range(of: key) else { return nil }
+        var i = r.upperBound
+        var escaped = false
+        while i < data.endIndex {
+            let b = data[i]
+            if escaped { escaped = false } else if b == 0x5C { escaped = true } else if b == 0x22 { break }
+            i += 1
+        }
+        guard i < data.endIndex else { return nil }
+        let raw = Data([0x22]) + data[r.upperBound..<i] + Data([0x22])
+        return (try? JSONSerialization.jsonObject(with: raw, options: .fragmentsAllowed)) as? String
     }
 
     // MARK: Activity
@@ -65,12 +81,8 @@ public enum ClaudeLogParser {
         /// A prompt the user typed (not a tool result, injected context or notification), reported
         /// with the response that answers it.
         case prompt(id: String, at: Date, model: String)
-        /// A file edit's result, keyed by the tool call's id, with the edited file's kind (`FileKind`).
-        case edit(id: String, at: Date, model: String, ext: String, added: Int64, removed: Int64)
-        /// A shell command the model ran, as its counters (`ShellCommand`), keyed by the call's id.
-        case command(id: String, at: Date, model: String, values: [String: Int64])
-        /// A shell command's result: whether it exited non-zero.
-        case commandResult(id: String, at: Date, model: String, failed: Bool)
+        /// A file edit's result, keyed by the tool call's id.
+        case edit(id: String, at: Date, model: String, added: Int64, removed: Int64)
         case compaction(id: String, at: Date, model: String, droppedTokens: Int64)
     }
 
@@ -97,7 +109,6 @@ public enum ClaudeLogParser {
         /// Subagent transcripts live in their own files under `subagents/`. Older Claude Code
         /// versions interleaved subagent lines into the main transcript, where they can't be timed.
         var subagentFile = false
-        // Model attribution. Optional so state saved by earlier versions still decodes.
         /// The model of the latest response.
         var model: String?
         /// The prompt waiting for its answer. It counts under the model that answers it; one that
@@ -106,8 +117,6 @@ public enum ClaudeLogParser {
         var unanswered: Prompt?
         /// Edit tool calls whose results haven't arrived, by call id → model.
         var pendingEdits: [String: String]?
-        /// The same for shell commands.
-        var pendingCommands: [String: String]?
 
         struct Prompt: Sendable, Codable, Equatable {
             var id: String
@@ -124,7 +133,6 @@ public enum ClaudeLogParser {
         private static let patchMarker = Data(#""structuredPatch""#.utf8)
         private static let createMarker = Data(#""type":"create""#.utf8)
         private static let sidechainMarker = Data(#""isSidechain":true"#.utf8)
-        private static let errorMarker = Data(#""is_error":true"#.utf8)
 
         public mutating func consume(line: UnsafeRawBufferPointer) -> [Event] {
             guard let base = line.baseAddress else { return [] }
@@ -141,20 +149,12 @@ public enum ClaudeLogParser {
                 if has(Self.toolResultMarker), !has(Self.patchMarker), !has(Self.createMarker) {
                     // A tool result that isn't an edit: only its time matters, and its output can be
                     // large. The first `"timestamp"` is the line's own (results come after it).
-                    guard let at = CodexLogParser.stringField("timestamp", in: Data(line)).flatMap(parseISODate) else { return [] }
+                    guard let at = ClaudeLogParser.stringField("timestamp", in: Data(line)).flatMap(parseISODate) else { return [] }
                     if subagentFile || !has(Self.sidechainMarker) {
                         lastUser = at
                         lastUserWasPrompt = false
                     }
-                    guard pendingCommands != nil,
-                          let id = CodexLogParser.stringField("tool_use_id", in: Data(line)),
-                          let by = pendingCommands?.removeValue(forKey: id)
-                    else { return [] }
-                    if pendingCommands?.isEmpty == true { pendingCommands = nil }
-                    // Only error results need reading; they are short.
-                    let failed = has(Self.errorMarker)
-                        && (try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]).map(Self.exitedNonZero) == true
-                    return [.commandResult(id: id, at: at, model: by, failed: failed)]
+                    return []
                 }
                 guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                       obj["type"] as? String == "user"
@@ -211,18 +211,8 @@ public enum ClaudeLogParser {
             }
             pendingEdits = edits.isEmpty ? nil : edits
             var events: [Event] = []
-            var commands = pendingCommands ?? [:]
-            for block in blocks where block["name"] as? String == "Bash" {
-                guard let id = block["id"] as? String,
-                      let command = (block["input"] as? [String: Any])?["command"] as? String
-                else { continue }
-                if commands.count >= 256 { commands.removeAll() }
-                commands[id] = name
-                events.append(.command(id: id, at: at, model: name, values: ShellCommand.stats(command)))
-            }
-            pendingCommands = commands.isEmpty ? nil : commands
             if obj["isSidechain"] as? Bool != true, let p = unanswered {
-                events.insert(.prompt(id: p.id, at: p.at, model: name), at: 0)
+                events.append(.prompt(id: p.id, at: p.at, model: name))
                 unanswered = nil
             }
             events.append(.message(Message(entry: entry, tools: tools, at: at, request: request, stepStart: stepStart)))
@@ -243,20 +233,15 @@ public enum ClaudeLogParser {
             }
             if let result {
                 guard let id = result["tool_use_id"] as? String else { return [] }
-                if let by = pendingCommands?.removeValue(forKey: id) {
-                    if pendingCommands?.isEmpty == true { pendingCommands = nil }
-                    return [.commandResult(id: id, at: at, model: by, failed: Self.exitedNonZero(obj))]
-                }
                 let by = pendingEdits?.removeValue(forKey: id) ?? model ?? "unknown"
                 if pendingEdits?.isEmpty == true { pendingEdits = nil }
                 guard result["is_error"] as? Bool != true, let edit = obj["toolUseResult"] as? [String: Any] else { return [] }
-                let ext = FileKind.of(path: edit["filePath"] as? String ?? "")
                 if let hunks = edit["structuredPatch"] as? [[String: Any]], !hunks.isEmpty {
                     let (added, removed) = LineCount.hunks(hunks)
-                    return [.edit(id: id, at: at, model: by, ext: ext, added: added, removed: removed)]
+                    return [.edit(id: id, at: at, model: by, added: added, removed: removed)]
                 }
                 if edit["type"] as? String == "create", let text = edit["content"] as? String {
-                    return [.edit(id: id, at: at, model: by, ext: ext, added: LineCount.lines(in: text), removed: 0)]
+                    return [.edit(id: id, at: at, model: by, added: LineCount.lines(in: text), removed: 0)]
                 }
                 return []
             }
@@ -277,29 +262,7 @@ public enum ClaudeLogParser {
             return []
         }
 
-        /// A shell command's error result says "Exit code N" when the command ran and failed;
-        /// other errors (blocked by a hook, denied, timed out by the harness) aren't the command's.
-        static func exitedNonZero(_ obj: [String: Any]) -> Bool {
-            let blocks = (obj["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
-            guard let result = blocks.first(where: { $0["type"] as? String == "tool_result" }),
-                  result["is_error"] as? Bool == true
-            else { return false }
-            let text = result["content"] as? String
-                ?? (result["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
-            return text.hasPrefix("Exit code ")
-        }
-
         /// User lines older Claude Code versions write without an `origin` that nobody typed.
         private static let notTyped = ["<task-notification>", "<local-command", "[Request interrupted", "<system-reminder>"]
-    }
-
-    /// Claude Code can run other vendors' models (e.g. GPT via a subagent). Those tokens belong
-    /// to that vendor's Provider for pricing and charts.
-    public static func provider(forModel model: String) -> ProviderID {
-        let m = model.lowercased()
-        if m.hasPrefix("gpt-") || m.hasPrefix("o1") || m.hasPrefix("o3") || m.hasPrefix("o4") || m.contains("codex") {
-            return .codex
-        }
-        return .claude
     }
 }

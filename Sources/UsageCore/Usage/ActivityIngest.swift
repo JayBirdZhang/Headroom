@@ -4,7 +4,7 @@ extension TokenCounts {
     /// The context a response read: everything sent in, cached or not.
     public var context: Int64 { input + cacheWrite + cacheRead }
 
-    /// Keep a whole usage snapshot: GPT streams can reclassify preliminary input as cached.
+    /// Keep a whole usage snapshot: streams can reclassify preliminary input as cached.
     /// More output means a more complete copy; on a tie, the later copy wins.
     func mergingCopy(_ later: TokenCounts) -> TokenCounts {
         later.output >= output ? later : self
@@ -31,7 +31,6 @@ struct ClaudeMessage {
 
     mutating func merge(_ m: ClaudeLogParser.Message) {
         record.tokens = record.tokens.mergingCopy(m.entry.record.tokens)
-        if record.cwd == nil { record.cwd = m.entry.record.cwd }
         for t in m.tools where tools[t.id] == nil { tools[t.id] = t.name }
         start = min(start, m.at)
         end = max(end, m.at)
@@ -123,15 +122,6 @@ struct StatBatch {
     mutating func add(_ event: StatEvent, provider: ProviderID, model: String) {
         let day = DayKey.string(for: event.timestamp)
         for (key, value) in event.values { sums[slot(day, provider, model, key), default: 0] += value }
-    }
-
-    /// A Codex response: counted, bucketed by hour, and its context size.
-    mutating func addResponse(day: String, provider: ProviderID, model: String, at: Date, tokens: TokenCounts) {
-        let hour = Calendar.current.component(.hour, from: at)
-        sums[slot(day, provider, model, StatKey.responses), default: 0] += 1
-        sums[slot(day, provider, model, StatKey.hour(hour)), default: 0] += 1
-        sums[slot(day, provider, model, StatKey.hourTokens(hour)), default: 0] += tokens.total
-        addMaximum(day: day, provider: provider, model: model, StatKey.contextMax, tokens.context)
     }
 
     mutating func addMaximum(day: String, provider: ProviderID, model: String, _ key: String, _ value: Int64) {

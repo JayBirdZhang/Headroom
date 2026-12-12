@@ -57,7 +57,7 @@ private final class RedirectFixture: URLProtocol, @unchecked Sendable {
     }
 }
 
-@Test func cookieAndCursorReadsSeeWALWithoutChangingOriginalFiles() throws {
+@Test func cookieAndDatabaseReadsSeeWALWithoutChangingOriginalFiles() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -68,36 +68,38 @@ private final class RedirectFixture: URLProtocol, @unchecked Sendable {
     func execute(_ sql: String) throws {
         #expect(sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK)
     }
-    try execute("PRAGMA journal_mode=WAL; CREATE TABLE moz_cookies(host TEXT, name TEXT, value TEXT, expiry INTEGER DEFAULT 4102444800); CREATE TABLE ItemTable(key TEXT, value TEXT); CREATE TABLE meta(key TEXT, value TEXT)")
+    try execute("PRAGMA journal_mode=WAL; CREATE TABLE moz_cookies(host TEXT, name TEXT, value TEXT, expiry INTEGER DEFAULT 4102444800); CREATE TABLE meta(key TEXT, value TEXT)")
     try execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    try execute("INSERT INTO moz_cookies(host, name, value) VALUES ('claude.ai', 'sessionKey', 'synthetic'); INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', 'synthetic'); INSERT INTO meta VALUES ('version', '24')")
+    try execute("INSERT INTO moz_cookies(host, name, value) VALUES ('gemini.google.com', '__Secure-1PSID', 'synthetic'); INSERT INTO meta VALUES ('version', '24')")
 
     let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
     let contents = try files.map { try Data(contentsOf: $0) }
     let mtimes = try files.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-    #expect(BrowserCookies.readRows(db: db, domain: "claude.ai", firefox: true)?.map(\.value) == ["synthetic"])
+    #expect(BrowserCookies.readRows(db: db, domain: "gemini.google.com", firefox: true)?.map(\.value) == ["synthetic"])
     #expect(BrowserCookies.metaVersion(db: db) == 24)
-    #expect(CursorAppAuth.readItem("cursorAuth/accessToken", db: db) == "synthetic")
     #expect(Set(try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) == Set(files))
     #expect(try files.map { try Data(contentsOf: $0) } == contents)
     #expect(try files.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } == mtimes)
 
     // A snapshot works with only the database and WAL. SQLite may create a shared-memory
-    // sidecar while opening them, but it must do so in Tinybar's temporary directory.
-    let cursor = root.appendingPathComponent("state.vscdb")
-    let wal = URL(fileURLWithPath: cursor.path + "-wal")
-    try FileManager.default.copyItem(at: db, to: cursor)
+    // sidecar while opening them, but it must do so in a private temporary directory.
+    let copyDB = root.appendingPathComponent("state.sqlite")
+    let wal = URL(fileURLWithPath: copyDB.path + "-wal")
+    try FileManager.default.copyItem(at: db, to: copyDB)
     try FileManager.default.copyItem(at: URL(fileURLWithPath: db.path + "-wal"), to: wal)
-    let cursorFiles = [cursor, wal]
-    let cursorContents = try cursorFiles.map { try Data(contentsOf: $0) }
-    let cursorMtimes = try cursorFiles.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-    #expect(CursorAppAuth.storedAccessToken(db: cursor) == "synthetic")
-    #expect(!FileManager.default.fileExists(atPath: cursor.path + "-shm"))
-    #expect(try cursorFiles.map { try Data(contentsOf: $0) } == cursorContents)
-    #expect(try cursorFiles.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } == cursorMtimes)
+    let copyFiles = [copyDB, wal]
+    let copyContents = try copyFiles.map { try Data(contentsOf: $0) }
+    let copyMtimes = try copyFiles.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+    let version = CredentialDatabase.read(copyDB, cloneFirst: true) { handle in
+        SQLiteDB.rows(handle, "SELECT value FROM meta WHERE key = 'version'")?.first?.first?.text
+    }
+    #expect(version == "24")
+    #expect(!FileManager.default.fileExists(atPath: copyDB.path + "-shm"))
+    #expect(try copyFiles.map { try Data(contentsOf: $0) } == copyContents)
+    #expect(try copyFiles.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } == copyMtimes)
 
     var temporary: URL?
-    let _: Int? = CredentialDatabase.read(cursor, cloneFirst: true) { handle in
+    let _: Int? = CredentialDatabase.read(copyDB, cloneFirst: true) { handle in
         let path = String(cString: sqlite3_db_filename(handle, "main"))
         let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
         temporary = directory
@@ -111,11 +113,11 @@ private final class RedirectFixture: URLProtocol, @unchecked Sendable {
     #expect(!FileManager.default.fileExists(atPath: temporary!.path))
 }
 
-@Test func cursorSnapshotCopyRejectsGrowthAndCapsBytesWritten() throws {
+@Test func snapshotCopyRejectsGrowthAndCapsBytesWritten() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
-    let source = root.appendingPathComponent("state.vscdb-wal")
+    let source = root.appendingPathComponent("state.sqlite-wal")
     let copy = root.appendingPathComponent("snapshot.sqlite-wal")
     let bytes = Data("beforeafter".utf8)
     try bytes.write(to: source)
@@ -148,26 +150,6 @@ private final class RedirectFixture: URLProtocol, @unchecked Sendable {
     #expect(calls == 1)
 }
 
-@Test func malformedResetGrantsDoNotCountOrOverflow() throws {
-    func grants(_ body: String) throws -> [BankedReset] {
-        let response = try JSONDecoder().decode(ClaudeUsageAPI.ResetGrants.self, from: Data("{\"eligible\":true,\"grants\":[\(body)]}".utf8))
-        return response.available(at: Date())
-    }
-    #expect(try grants(#"{"resets_left":1,"paused":false,"ends_at":"invalid"},{"resets_left":1,"paused":false,"starts_at":"invalid"}"#).isEmpty)
-    #expect(try grants("{\"resets_left\":1,\"paused\":false},{\"resets_left\":\(Int.max),\"paused\":false}").isEmpty)
-    #expect(try grants(#"{"resets_left":1,"paused":false}"#).count == 1)
-    // A malformed label is dropped, not the reset.
-    #expect(try grants(#"{"label":42,"resets_left":1,"paused":false}"#).map(\.title) == [nil])
-}
-
-@Test func codexDurationCannotOverflow() throws {
-    let json = "{\"rateLimits\":{\"primary\":{\"usedPercent\":25,\"windowDurationMins\":\(Int.max)}}}"
-    let response = try JSONDecoder().decode(CodexAppServer.Response.self, from: Data(json.utf8))
-    let snapshot = CodexAppServer.snapshot(from: response)
-    #expect(snapshot.windows.first?.remainingPercent == 75)
-    #expect(snapshot.windows.first?.durationSeconds == nil)
-}
-
 private func withCLI(_ body: String, test: (String, URL) throws -> Void) throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -183,75 +165,14 @@ private func withCLI(_ body: String, test: (String, URL) throws -> Void) throws 
 struct ProviderProcessTests {
     @Test func providerProcessesCannotIgnoreTheirDeadline() throws {
         // A finite sleep bounds the test itself even if the production watchdog regresses.
-        for codex in [true, false] {
-            try withCLI("/bin/sleep 4") { executable, pidFile in
-                let start = Date()
-                #expect(throws: ProviderError.self) {
-                    if codex { _ = try CodexAppServer.runRPC(executable: executable, timeout: 1) }
-                    else { _ = try AntigravityCLI.runUsage(executable: executable, timeout: 1) }
-                }
-                #expect(Date().timeIntervalSince(start) < 3)
-                let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
-                #expect(kill(pid, 0) == -1)
+        try withCLI("/bin/sleep 4") { executable, pidFile in
+            let start = Date()
+            #expect(throws: ProviderError.self) {
+                _ = try AntigravityCLI.runUsage(executable: executable, timeout: 1)
             }
-        }
-    }
-
-    @Test func codexReapsChildAfterSuccessfulRPC() throws {
-        try withCLI("""
-        read initialize
-        printf '%s\\n' '{"id":1,"result":{}}'
-        read initialized
-        read limits
-        printf '%s\\n' '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":25}}}}'
-        /bin/sleep 2
-        """) { executable, pidFile in
-            let response = try CodexAppServer.runRPC(executable: executable, timeout: 5)
-            #expect(response.rateLimits.primary?.usedPercent == 25)
+            #expect(Date().timeIntervalSince(start) < 3)
             let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
             #expect(kill(pid, 0) == -1)
-        }
-    }
-
-    @Test func codexClosedInputDoesNotSignalTheApp() throws {
-        try withCLI("""
-        read initialize
-        exec 0<&-
-        printf '%s\\n' '{"id":1,"result":{}}'
-        /bin/sleep 2
-        """) { executable, _ in
-            #expect(throws: ProviderError.unexpected("codex app-server closed its input")) {
-                try CodexAppServer.runRPC(executable: executable, timeout: 5)
-            }
-        }
-    }
-
-    @Test func codexRejectsNonObjectRPCResults() throws {
-        for result in ["null", "42", "[]"] {
-            try withCLI("""
-            read initialize
-            printf '%s\\n' '{"id":1,"result":{}}'
-            read initialized
-            read limits
-            printf '%s\\n' '{"id":2,"result":\(result)}'
-            """) { executable, _ in
-                #expect(throws: ProviderError.unexpected("codex app-server: no result")) {
-                    try CodexAppServer.runRPC(executable: executable, timeout: 5)
-                }
-            }
-        }
-    }
-
-    @Test func codexBoundsOutputAndRedactsRPCFailures() throws {
-        try withCLI("/usr/bin/head -c 1100000 /dev/zero") { executable, _ in
-            #expect(throws: ProviderError.unexpected("codex app-server response is too large")) {
-                try CodexAppServer.runRPC(executable: executable, timeout: 5)
-            }
-        }
-        try withCLI("read initialize; printf '%s\\n' '{\"id\":1,\"error\":{\"message\":\"Bearer synthetic-secret\"}}'") { executable, _ in
-            #expect(throws: ProviderError.unexpected("codex app-server request failed")) {
-                try CodexAppServer.runRPC(executable: executable, timeout: 5)
-            }
         }
     }
 }

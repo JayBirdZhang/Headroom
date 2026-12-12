@@ -1,13 +1,11 @@
 import Foundation
 
-/// Gemini limits via the Antigravity CLI (`agy`). Google stopped serving Gemini CLI OAuth to
-/// individual, AI Pro and Ultra accounts in June 2026; Antigravity is where those quotas live now.
+/// Antigravity limits via the Antigravity CLI (`agy`).
 ///
 /// Source: a short-lived `agy -p /usage --output-format json`. It runs the CLI's built-in usage
-/// command (no model turn, no tokens spent), uses and refreshes the CLI's own login, and exits.
-/// Same shape as the `codex app-server` fallback: Tinybar never touches Google tokens itself.
-public struct GeminiProvider: UsageProvider {
-    public let id = ProviderID.gemini
+/// command (no model turn, no tokens spent), uses the CLI's own login, and exits.
+public struct AntigravityProvider: UsageProvider {
+    public let id = ProviderID.antigravity
 
     public init() {}
 
@@ -113,7 +111,7 @@ enum AntigravityCLI {
             if a.isModelSpecific != b.isModelSpecific { return !a.isModelSpecific }
             return (a.durationSeconds ?? .max) < (b.durationSeconds ?? .max)
         }
-        return ProviderSnapshot(provider: .gemini, plan: nil, windows: windows, source: .cliProcess, fetchedAt: now)
+        return ProviderSnapshot(provider: .antigravity, plan: nil, windows: windows, source: .cliProcess, fetchedAt: now)
     }
 
     // MARK: Process
