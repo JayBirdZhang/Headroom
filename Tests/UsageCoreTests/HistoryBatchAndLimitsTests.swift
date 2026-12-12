@@ -269,14 +269,14 @@ private func assistantJSON(
     let start = Date()
     let reader = try UsageStore(path: dbURL)
     let elapsed = Date().timeIntervalSince(start)
-    // Must not wait for the 5s busy_timeout because journal_mode is already WAL and user_version == 1.
+    // Must not wait for the 5s busy_timeout because journal_mode is already WAL and user_version is current.
     #expect(elapsed < 1.0)
     _ = reader
 
     let mode = try writer.queryOne("PRAGMA journal_mode") { SQLiteDB.columnText($0, 0) }
     let version = try writer.queryOne("PRAGMA user_version") { SQLiteDB.columnInt($0, 0) }
     #expect(mode?.lowercased() == "wal")
-    #expect(version == 1)
+    #expect(version == 2)
 }
 
 // MARK: - 3. MessageStats & ClaudeLogParser.Session fast JSON parity
