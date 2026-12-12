@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="156" height="28" viewBox="0 0 156 28">
+  <title>macOS: 14 or later</title>
+  <clipPath id="r"><rect width="156" height="28" rx="4"/></clipPath>
+  <g clip-path="url(#r)">
+    <rect width="66" height="28" fill="#1C1C1E"/>
+    <rect x="66" width="90" height="28" fill="#DE7C5A"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13">
+    <text x="11" y="18.5" font-weight="500" fill="#fff" fill-opacity="0.82" textLength="44" lengthAdjust="spacingAndGlyphs">macOS</text>
+    <text x="77" y="18.5" font-weight="600" fill="#141416" textLength="68" lengthAdjust="spacingAndGlyphs">14 or later</text>
+  </g>
+</svg>

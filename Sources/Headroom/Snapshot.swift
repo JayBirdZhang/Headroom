@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Developer tool: `Headroom --snapshot <folder>` draws the views with made-up data and quits.
-/// It reads no logins; `--live` draws the saved readings and totals instead.
+/// It reads no logins; `--live` draws the saved readings and totals instead. `--clear` leaves out what's
+/// behind the glance, for `Scripts/readme-images.sh`.
 @MainActor
 enum Snapshot {
     static func runIfRequested() {
@@ -55,6 +56,9 @@ enum Snapshot {
             let day = data?.days.lastIndex { $0.total().cost > 0 }
             write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)")
             write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "hours-\(range.rawValue)")
+            if range == .month, let days = data?.days, let busiest = days.indices.max(by: { days[$0].total().cost < days[$1].total().cost }) {
+                write(DashboardView(data: data, range: .constant(range), openDay: busiest), to: folder, "busiest-day")
+            }
             preferences.measure = .tokens
             write(DashboardView(data: data, range: .constant(range)), to: folder, "tokens-\(range.rawValue)")
             preferences.measure = .cost
@@ -77,7 +81,7 @@ enum Snapshot {
         }
         preferences.chart = .bars
         preferences.layout = .rings
-        writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings")
+        writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com"))), to: folder, "settings")
         for layout in GlanceLayout.allCases {
             preferences.layout = layout
             for gauge in sampleGauges(now) {
@@ -86,7 +90,7 @@ enum Snapshot {
         }
     }
 
-    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, backdrop: Color = Color(hex: 0x8FA3AD), isGreeting: Bool = false) -> some View {
+    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, isGreeting: Bool = false) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
         state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges)
@@ -96,7 +100,7 @@ enum Snapshot {
         state.pointed = pointed
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
             .frame(width: 540, height: 330)
-            .background(backdrop)
+            .background(CommandLine.arguments.contains("--clear") ? .clear : Color(hex: 0x8FA3AD))
     }
 
     private static func write(_ view: some View, to folder: URL, _ name: String, scale: CGFloat = 2) {
