@@ -54,9 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The page runs up behind the title bar, and any empty spot on it moves the window.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        // The page draws its own background, which can be glass.
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.backgroundColor = .black
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -64,7 +62,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return window
     }
 
+    /// Glass needs a window that lets the desktop through, now and whenever the choice changes.
+    private func fitWindowsToBackground() {
+        let isGlass = withObservationTracking { Preferences.shared.texture.isGlass } onChange: { [weak self] in
+            Task { @MainActor in self?.fitWindowsToBackground() }
+        }
+        for window in [dashboard, settings].compactMap({ $0 }) where window.isOpaque == isGlass {
+            window.isOpaque = !isGlass
+            // Not quite clear, which keeps the system's corners and shadow.
+            window.backgroundColor = isGlass ? .white.withAlphaComponent(0.001) : .black
+        }
+    }
+
     private func show(_ window: NSWindow?) {
+        fitWindowsToBackground()
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }

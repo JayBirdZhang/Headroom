@@ -58,6 +58,8 @@ enum Snapshot {
             if !texture.isGlass { write(dashboard, to: folder, "texture-\(texture)-dashboard"); continue }
             #if DEBUG
             for (name, desktop) in GlassShot.desktops.sorted(by: { $0.key < $1.key }) {
+                let settings = SettingsView(model: UsageModel(showing: sampleGauges(now))).clipShape(.rect(cornerRadius: 16))
+                GlassShot.write(settings, over: desktop, size: CGSize(width: 660, height: 900), to: folder.appendingPathComponent("\(texture)-settings-\(name).png"))
                 let greeting = glance(sampleGauges(now), layout: .meters, backdrop: .clear, isGreeting: true)
                 GlassShot.write(greeting.frame(width: 640, height: 360, alignment: .top), over: desktop, size: CGSize(width: 640, height: 360),
                                 to: folder.appendingPathComponent("\(texture)-greeting-\(name).png"))

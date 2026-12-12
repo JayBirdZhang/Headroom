@@ -531,3 +531,22 @@ private func cache(
     #expect(gemini.fiveHour.used == 0.15 && gemini.week.used == 0.1 && gemini.problem == nil)
     #expect(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" }?.problem == "Offline")
 }
+
+@MainActor @Test func claudeInsideAntigravityOnlySpeaksUpWhenItsPressing() {
+    let soon = Date(timeIntervalSinceNow: 2 * 86400), later = Date(timeIntervalSinceNow: 4 * 86400)
+    func week(_ id: String, used: Double, out: Date? = nil) -> Limit {
+        Limit(id: id, name: id, window: .week, used: used, resetsAt: Date(timeIntervalSinceNow: 6 * 86400), runsOutAt: out)
+    }
+    func status(_ own: Limit, _ claude: Limit) -> (text: String, isWarning: Bool) {
+        makeGauge(id: "antigravity", name: "Antigravity", week: own, others: [claude]).weekStatus
+    }
+    // A calm Claude limit stays in the graphic.
+    let calm = status(week("a", used: 0.1), week("c", used: 0.5))
+    #expect(!calm.isWarning && calm.text.hasPrefix("Resets"))
+    let pressing = status(week("a", used: 0.1), week("c", used: 0.5, out: soon))
+    #expect(pressing.isWarning && pressing.text.hasPrefix("Claude runs out"))
+    #expect(status(week("a", used: 1), week("c", used: 1)).text.hasPrefix("Back"))
+    // With two in trouble, the one that runs out first.
+    #expect(status(week("a", used: 0.8, out: soon), week("c", used: 0.5, out: later)).text.hasPrefix("Runs out"))
+    #expect(status(week("a", used: 0.8, out: later), week("c", used: 0.5, out: soon)).text.hasPrefix("Claude runs out"))
+}
