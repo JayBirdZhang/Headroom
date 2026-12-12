@@ -9,15 +9,18 @@ enum GeminiAppAPI {
     private static let signature = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg="
     private static let variables = #"{"g1Request":{"entrypoints":["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER"]},"workspaceRequest":{"recommendationsForSurfaceRequests":[]},"includeUsageLimits":true}"#
 
-    /// `account` is Google's index for a browser signed in to several accounts: 0 is the default.
-    static func request(cookieHeader: String, account: Int) -> URLRequest {
-        var parts = URLComponents(string: origin + (account == 0 ? "" : "/u/\(account)")
-            + "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery")!
+    private static let encodedQuery: String = {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         func encoded(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: allowed)! }
-        parts.percentEncodedQuery = "query_signature=\(encoded(signature))&variables=\(encoded(variables))"
-        var request = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        return "query_signature=\(encoded(signature))&variables=\(encoded(variables))"
+    }()
+
+    /// `account` is Google's index for a browser signed in to several accounts: 0 is the default.
+    static func request(cookieHeader: String, account: Int) -> URLRequest {
+        let base = account == 0 ? origin : "\(origin)/u/\(account)"
+        let url = URL(string: "\(base)/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?\(encodedQuery)")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         request.setValue(origin + "/usage", forHTTPHeaderField: "Referer")
         return request
