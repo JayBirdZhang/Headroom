@@ -35,6 +35,7 @@ public struct ModelPrice: Sendable, Hashable, Codable {
             + Double(t.output) * output / m
             + Double(t.cacheRead) * (cacheRead ?? input) / m
             + Double(t.cacheWrite) * (cacheWrite ?? input) / m
+            + Double(t.cacheWrite1h) * (2 * input) / m
     }
 
     /// `total` priced at the base rates, except the long requests in it: `long` holds their
@@ -48,6 +49,7 @@ public struct ModelPrice: Sendable, Hashable, Codable {
                 input: min(max(raw.input, 0), max(remaining.input, 0)),
                 output: min(max(raw.output, 0), max(remaining.output, 0)),
                 cacheWrite: min(max(raw.cacheWrite, 0), max(remaining.cacheWrite, 0)),
+                cacheWrite1h: min(max(raw.cacheWrite1h, 0), max(remaining.cacheWrite1h, 0)),
                 cacheRead: min(max(raw.cacheRead, 0), max(remaining.cacheRead, 0)))
             remaining += -t
             guard let tier = tiers?.last(where: { $0.size <= band }) else { continue }

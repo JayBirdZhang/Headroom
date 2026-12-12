@@ -203,3 +203,134 @@ private func tempRoot() throws -> (URL, URL) {
     #expect(BrowserCookies.joined("tok", in: cookies) == "abcdef")
     #expect(BrowserCookies.joined("other", in: cookies) == "x")
 }
+
+// MARK: 1-hour cache writes and advisor calls
+
+@Test func splitsAndPricesOneHourAndFiveMinuteCacheWrites() throws {
+    let line = #"""
+    {"type":"assistant","timestamp":"2026-09-25T10:00:00.000Z","message":{"id":"m_cache","model":"claude-sonnet-4-6","usage":{"input_tokens":100000,"output_tokens":50000,"cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_5m_input_tokens":400000,"ephemeral_1h_input_tokens":600000},"cache_read_input_tokens":200000}}}
+    """#
+    let entry = try #require(Data(line.utf8).withUnsafeBytes { ClaudeLogParser.parse(line: $0) })
+    #expect(entry.record.tokens == TokenCounts(
+        input: 100_000, output: 50_000, cacheWrite: 400_000, cacheWrite1h: 600_000, cacheRead: 200_000))
+    // Total tokens must not change when splitting cache_creation_input_tokens.
+    #expect(entry.record.tokens.total == 100_000 + 50_000 + 1_000_000 + 200_000)
+
+    let price = ModelPrice(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75)
+    // 1h cache writes cost twice input ($6/M); 5m cache writes use cacheWrite ($3.75/M).
+    let expected = 0.1 * 3 + 0.05 * 15 + 0.4 * 3.75 + 0.6 * 6.0 + 0.2 * 0.3
+    #expect(abs(price.cost(entry.record.tokens) - expected) < 1e-9)
+
+    // Without cache_creation breakdown, all cache writes stay 5-minute.
+    let fiveMinOnly = TokenCounts(cacheWrite: 1_000_000)
+    let oneHourOnly = TokenCounts(cacheWrite1h: 1_000_000)
+    #expect(abs(price.cost(fiveMinOnly) - 3.75) < 1e-9)
+    #expect(abs(price.cost(oneHourOnly) - 6.0) < 1e-9)
+}
+
+@Test func advisorCallCountsUnderItsOwnModelWithoutAddingActivity() async throws {
+    let (dir, projects) = try tempRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = projects.appendingPathComponent("s.jsonl")
+    let promptLine = #"{"type":"user","uuid":"u1","timestamp":"2026-09-25T10:00:00.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"Check"}}"#
+    let assistantLine = #"""
+    {"type":"assistant","timestamp":"2026-09-25T10:00:10.000Z","message":{"id":"msg_adv","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}],"usage":{"input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_1h_input_tokens":80},"cache_read_input_tokens":300,"iterations":[{"type":"message","model":"claude-sonnet-4-6","input_tokens":100,"output_tokens":50,"cache_creation_input_tokens":200,"cache_read_input_tokens":300},{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":500,"output_tokens":200,"cache_creation_input_tokens":400,"cache_creation":{"ephemeral_1h_input_tokens":300},"cache_read_input_tokens":1000}]}}}
+    """#
+    try [promptLine, assistantLine].joined(separator: "\n").appending("\n")
+        .write(to: file, atomically: true, encoding: .utf8)
+
+    let store = try UsageStore(path: dir.appendingPathComponent("db.sqlite"))
+    try await store.ingestClaude(roots: [dir.appendingPathComponent("projects")])
+
+    let rows = Dictionary(uniqueKeysWithValues: try await store.daily(since: "2026-01-01").map { ($0.model, $0) })
+    #expect(rows.count == 2)
+    #expect(rows["claude-sonnet-4-6"]?.tokens == TokenCounts(input: 100, output: 50, cacheWrite: 120, cacheWrite1h: 80, cacheRead: 300))
+    #expect(rows["claude-opus-4-6"]?.tokens == TokenCounts(input: 500, output: 200, cacheWrite: 100, cacheWrite1h: 300, cacheRead: 1000))
+
+    let prices = PriceTable(prices: [.claude: [
+        "claude-sonnet-4-6": ModelPrice(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75),
+        "claude-opus-4-6": ModelPrice(input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75),
+    ]], fetchedAt: nil)
+    let opusCost = try #require(prices.cost(rows["claude-opus-4-6"]!))
+    let expectedOpus = (500 * 15 + 200 * 75 + 100 * 18.75 + 300 * 30 + 1000 * 1.5) / 1_000_000.0
+    #expect(abs(opusCost - expectedOpus) < 1e-12)
+
+    // Advisor calls must not add prompts, tool calls, responses or agent time.
+    let stats = try await store.stats(since: "2026-01-01")
+    #expect(stats.filter { $0.model == "claude-opus-4-6" }.isEmpty)
+    #expect(stats.first { $0.key == StatKey.prompts }?.value == 1)
+    #expect(stats.first { $0.key == StatKey.responses }?.value == 1)
+    #expect(stats.first { $0.key == StatKey.tool("Read") }?.value == 1)
+    #expect(stats.first { $0.key == StatKey.agentMillis }?.value == 10_000)
+}
+
+@Test func messageWithGrowingUsageAndAdvisorsReplacesAndDropsStaleEntries() async throws {
+    let (dir, projects) = try tempRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = projects.appendingPathComponent("s.jsonl")
+    let root = dir.appendingPathComponent("projects")
+    let store = try UsageStore(path: dir.appendingPathComponent("db.sqlite"))
+
+    func line(out: Int, cw: Int, cw1h: Int, advisors: String) -> String {
+        #"""
+        {"type":"assistant","timestamp":"2026-09-25T10:00:00.000Z","message":{"id":"msg_grow","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":\#(out),"cache_creation_input_tokens":\#(cw),"cache_creation":{"ephemeral_1h_input_tokens":\#(cw1h)},"iterations":[\#(advisors)]}}}
+        """#
+    }
+
+    // Stream 1: initial top-level + one advisor call (growing) + a second temporary advisor call.
+    let copy1 = line(
+        out: 10, cw: 100, cw1h: 40,
+        advisors: #"{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":50,"output_tokens":20},{"type":"advisor_message","model":"claude-haiku-4-5","input_tokens":30,"output_tokens":10}"#)
+    try (copy1 + "\n").write(to: file, atomically: true, encoding: .utf8)
+    try await store.ingestClaude(roots: [root])
+
+    // Stream 2: top-level grows, first advisor grows with 1h cache write, second advisor is gone.
+    let copy2 = line(
+        out: 80, cw: 100, cw1h: 60,
+        advisors: #"{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":50,"output_tokens":150,"cache_creation_input_tokens":200,"cache_creation":{"ephemeral_1h_input_tokens":120}}"#)
+    let h = try FileHandle(forWritingTo: file)
+    try h.seekToEnd()
+    try h.write(contentsOf: Data((copy2 + "\n").utf8))
+    try h.close()
+    try await store.ingestClaude(roots: [root])
+
+    let rows = Dictionary(uniqueKeysWithValues: try await store.daily(since: "2026-01-01").map { ($0.model, $0.tokens) })
+    #expect(rows["claude-sonnet-4-6"] == TokenCounts(input: 10, output: 80, cacheWrite: 40, cacheWrite1h: 60))
+    #expect(rows["claude-opus-4-6"] == TokenCounts(input: 50, output: 150, cacheWrite: 80, cacheWrite1h: 120))
+    // Stale advisor call dropped and its zeroed daily row removed.
+    #expect(rows["claude-haiku-4-5"] == nil)
+}
+
+@Test func copiedMessageAcrossFilesAndReadingFileTwiceNeverDoubleCounts() async throws {
+    let (dir, projects) = try tempRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let root = dir.appendingPathComponent("projects")
+    let a = projects.appendingPathComponent("a.jsonl")
+    let b = projects.appendingPathComponent("b.jsonl")
+
+    let finalCopy = #"""
+    {"type":"assistant","timestamp":"2026-09-25T10:00:00.000Z","message":{"id":"msg_dup","model":"claude-sonnet-4-6","usage":{"input_tokens":20,"output_tokens":60,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":70},"iterations":[{"type":"message","model":"claude-sonnet-4-6","input_tokens":20,"output_tokens":60},{"type":"advisor_message","model":"claude-opus-4-6","input_tokens":40,"output_tokens":90,"cache_creation_input_tokens":50,"cache_creation":{"ephemeral_1h_input_tokens":50}}]}}}
+    """#
+    let partialCopy = #"""
+    {"type":"assistant","timestamp":"2026-09-25T10:00:00.000Z","message":{"id":"msg_dup","model":"claude-sonnet-4-6","usage":{"input_tokens":20,"output_tokens":5,"iterations":[]}}}
+    """#
+
+    try (finalCopy + "\n").write(to: a, atomically: true, encoding: .utf8)
+    let store = try UsageStore(path: dir.appendingPathComponent("db.sqlite"))
+    try await store.ingestClaude(roots: [root])
+
+    // Reading the same file a second time (both unchanged and after rewrite with a new inode).
+    try await store.ingestClaude(roots: [root])
+    try (finalCopy + "\n").write(to: a, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: a.path)
+    try await store.ingestClaude(roots: [root])
+
+    // Same message copied into a second file, plus an older partial copy in a third file.
+    try (finalCopy + "\n").write(to: b, atomically: true, encoding: .utf8)
+    try (partialCopy + "\n").write(to: projects.appendingPathComponent("c.jsonl"), atomically: true, encoding: .utf8)
+    try await store.ingestClaude(roots: [root])
+
+    let rows = Dictionary(uniqueKeysWithValues: try await store.daily(since: "2026-01-01").map { ($0.model, $0.tokens) })
+    #expect(rows["claude-sonnet-4-6"] == TokenCounts(input: 20, output: 60, cacheWrite: 30, cacheWrite1h: 70))
+    #expect(rows["claude-opus-4-6"] == TokenCounts(input: 40, output: 90, cacheWrite: 0, cacheWrite1h: 50))
+}

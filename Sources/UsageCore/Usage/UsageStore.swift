@@ -73,6 +73,7 @@ public actor UsageStore {
         input INTEGER NOT NULL DEFAULT 0,
         output INTEGER NOT NULL DEFAULT 0,
         cache_write INTEGER NOT NULL DEFAULT 0,
+        cache_write_1h INTEGER NOT NULL DEFAULT 0,
         cache_read INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, provider, model)
     ) WITHOUT ROWID;
@@ -84,6 +85,7 @@ public actor UsageStore {
         input INTEGER NOT NULL DEFAULT 0,
         output INTEGER NOT NULL DEFAULT 0,
         cache_write INTEGER NOT NULL DEFAULT 0,
+        cache_write_1h INTEGER NOT NULL DEFAULT 0,
         cache_read INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, provider, model, band)
     ) WITHOUT ROWID;
@@ -102,9 +104,23 @@ public actor UsageStore {
         input INTEGER NOT NULL,
         output INTEGER NOT NULL,
         cache_write INTEGER NOT NULL,
+        cache_write_1h INTEGER NOT NULL,
         cache_read INTEGER NOT NULL,
         stats TEXT
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS claude_advisor (
+        id TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        model TEXT NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        cache_write INTEGER NOT NULL,
+        cache_write_1h INTEGER NOT NULL,
+        cache_read INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS claude_advisor_message ON claude_advisor (message_id);
     CREATE TABLE IF NOT EXISTS daily_stat (
         day TEXT NOT NULL,
         provider TEXT NOT NULL,
@@ -273,21 +289,30 @@ public actor UsageStore {
         return (endOffset - offset, added)
     }
 
-    /// Records a message's usage and activity, replacing any earlier count for the same id.
+    /// Records a message's usage, advisor calls and activity, replacing any earlier count for the same id.
     /// Returns true for a message seen for the first time.
     private func upsertClaudeMessage(id: String, _ message: ClaudeMessage) throws -> Bool {
         let record = message.record
+        let normalizedAdvisors = message.advisors.map {
+            ClaudeLogParser.AdvisorUsage(position: $0.position, model: ModelName.normalize($0.model), tokens: $0.tokens)
+        }
         let existing = try db.run(
-            "SELECT day, model, input, output, cache_write, cache_read, stats FROM claude_message WHERE id = ?",
+            "SELECT day, model, input, output, cache_write, cache_write_1h, cache_read, stats FROM claude_message WHERE id = ?",
             [.text(id)]).first
 
         if let e = existing {
-            let old = TokenCounts(input: e[2].int, output: e[3].int, cacheWrite: e[4].int, cacheRead: e[5].int)
-            let final = old.mergingCopy(record.tokens)
-            let oldStats = e[6].text.flatMap { try? JSONDecoder().decode(MessageStats.self, from: Data($0.utf8)) }
+            let old = TokenCounts(input: e[2].int, output: e[3].int, cacheWrite: e[4].int, cacheWrite1h: e[5].int, cacheRead: e[6].int)
+            let oldAdvisors = try loadClaudeAdvisors(messageID: id)
+            let replaceUsage = TokenCounts.shouldReplaceUsage(
+                oldTokens: old, oldAdvisors: oldAdvisors.map(\.usage),
+                newTokens: record.tokens, newAdvisors: normalizedAdvisors)
+            let final = replaceUsage ? record.tokens : old
+            let finalAdvisors = replaceUsage ? normalizedAdvisors : oldAdvisors.map(\.usage)
+            let oldStats = e[7].text.flatMap { try? JSONDecoder().decode(MessageStats.self, from: Data($0.utf8)) }
             let newStats = MessageStats(message).merged(with: oldStats)
             let tokensChanged = final != old
-            guard tokensChanged || newStats != oldStats else { return false }
+            let advisorsChanged = replaceUsage && finalAdvisors != oldAdvisors.map(\.usage)
+            guard tokensChanged || advisorsChanged || newStats != oldStats else { return false }
 
             let day = e[0].text ?? ""
             let model = e[1].text ?? ""
@@ -301,45 +326,114 @@ public actor UsageStore {
                     try addLong(day: day, provider: .claude, model: model, band: band, final)
                 }
             }
-            var stats = StatBatch()
-            stats.replace(
-                day: day, provider: .claude, model: model,
-                old: oldStats?.contributions(tokens: old) ?? [:], new: newStats.contributions(tokens: final))
-            if final.context < old.context {
-                // A complete copy can carry less context than its preliminary line: drop the peak
-                // that line set to the largest of the day's other messages.
-                let others = try db.run("""
-                SELECT max(input + cache_write + cache_read) FROM claude_message
-                WHERE day = ? AND model = ? AND id != ?
-                """, [.text(day), .text(model), .text(id)]).first?.first?.int ?? 0
-                try db.run("""
-                UPDATE daily_stat SET value = ? WHERE day = ? AND provider = 'claude' AND model = ? AND key = ? AND value = ?
-                """, [.int(others), .text(day), .text(model), .text(StatKey.contextMax), .int(old.context)])
+            if advisorsChanged {
+                try syncClaudeAdvisors(messageID: id, day: day, existing: oldAdvisors, desired: finalAdvisors)
             }
-            stats.addMaximum(day: day, provider: .claude, model: model, StatKey.contextMax, final.context)
-            try write(stats)
-            try db.run("""
-            UPDATE claude_message SET input = ?, output = ?, cache_write = ?, cache_read = ?, stats = ? WHERE id = ?
-            """, [.int(final.input), .int(final.output), .int(final.cacheWrite),
-                  .int(final.cacheRead), .text(newStats.encoded), .text(id)])
+            if tokensChanged || newStats != oldStats {
+                var stats = StatBatch()
+                stats.replace(
+                    day: day, provider: .claude, model: model,
+                    old: oldStats?.contributions(tokens: old) ?? [:], new: newStats.contributions(tokens: final))
+                if final.context < old.context {
+                    // A complete copy can carry less context than its preliminary line: drop the peak
+                    // that line set to the largest of the day's other messages.
+                    let others = try db.run("""
+                    SELECT max(input + cache_write + cache_write_1h + cache_read) FROM claude_message
+                    WHERE day = ? AND model = ? AND id != ?
+                    """, [.text(day), .text(model), .text(id)]).first?.first?.int ?? 0
+                    try db.run("""
+                    UPDATE daily_stat SET value = ? WHERE day = ? AND provider = 'claude' AND model = ? AND key = ? AND value = ?
+                    """, [.int(others), .text(day), .text(model), .text(StatKey.contextMax), .int(old.context)])
+                }
+                stats.addMaximum(day: day, provider: .claude, model: model, StatKey.contextMax, final.context)
+                try write(stats)
+                try db.run("""
+                UPDATE claude_message SET input = ?, output = ?, cache_write = ?, cache_write_1h = ?, cache_read = ?, stats = ? WHERE id = ?
+                """, [.int(final.input), .int(final.output), .int(final.cacheWrite), .int(final.cacheWrite1h),
+                      .int(final.cacheRead), .text(newStats.encoded), .text(id)])
+            }
             return false
         }
 
         let day = DayKey.string(for: record.timestamp)
         let model = ModelName.normalize(record.model)
         try addTokens(day: day, provider: .claude, model: model, record.tokens)
+        if !normalizedAdvisors.isEmpty {
+            try syncClaudeAdvisors(messageID: id, day: day, existing: [], desired: normalizedAdvisors)
+        }
         let newStats = MessageStats(message)
         var stats = StatBatch()
         stats.replace(day: day, provider: .claude, model: model, old: [:], new: newStats.contributions(tokens: record.tokens))
         stats.addMaximum(day: day, provider: .claude, model: model, StatKey.contextMax, record.tokens.context)
         try write(stats)
         try db.run("""
-        INSERT INTO claude_message (id, day, model, input, output, cache_write, cache_read, stats)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO claude_message (id, day, model, input, output, cache_write, cache_write_1h, cache_read, stats)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, [.text(id), .text(day), .text(model),
-              .int(record.tokens.input), .int(record.tokens.output), .int(record.tokens.cacheWrite), .int(record.tokens.cacheRead),
+              .int(record.tokens.input), .int(record.tokens.output), .int(record.tokens.cacheWrite),
+              .int(record.tokens.cacheWrite1h), .int(record.tokens.cacheRead),
               .text(newStats.encoded)])
         return true
+    }
+
+    private struct StoredAdvisor {
+        var id: String
+        var day: String
+        var usage: ClaudeLogParser.AdvisorUsage
+    }
+
+    private static func advisorKey(messageID: String, position: Int) -> String {
+        "\(messageID):advisor:\(position)"
+    }
+
+    private func loadClaudeAdvisors(messageID: String) throws -> [StoredAdvisor] {
+        try db.run("""
+        SELECT id, position, day, model, input, output, cache_write, cache_write_1h, cache_read
+        FROM claude_advisor WHERE message_id = ? ORDER BY position
+        """, [.text(messageID)]).map { r in
+            StoredAdvisor(
+                id: r[0].text ?? "",
+                day: r[2].text ?? "",
+                usage: ClaudeLogParser.AdvisorUsage(
+                    position: Int(r[1].int),
+                    model: r[3].text ?? "",
+                    tokens: TokenCounts(
+                        input: r[4].int, output: r[5].int,
+                        cacheWrite: r[6].int, cacheWrite1h: r[7].int, cacheRead: r[8].int)))
+        }
+    }
+
+    /// Reconciles stored advisor calls for a message against `desired`, undoing and deleting stale
+    /// entries and recording any new or updated ones under their own models.
+    private func syncClaudeAdvisors(
+        messageID: String, day: String, existing: [StoredAdvisor], desired: [ClaudeLogParser.AdvisorUsage]
+    ) throws {
+        let existingByID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        let desiredByID = Dictionary(uniqueKeysWithValues: desired.map { (Self.advisorKey(messageID: messageID, position: $0.position), $0) })
+
+        for (advisorID, old) in existingByID {
+            guard desiredByID[advisorID] != old.usage else { continue }
+            try addDaily(day: old.day, provider: .claude, model: old.usage.model, -old.usage.tokens)
+            if let band = ContextBand.of(old.usage.tokens) {
+                try addLong(day: old.day, provider: .claude, model: old.usage.model, band: band, -old.usage.tokens)
+            }
+            if desiredByID[advisorID] == nil {
+                try db.run("DELETE FROM claude_advisor WHERE id = ?", [.text(advisorID)])
+            }
+        }
+        for advisor in desired {
+            let advisorID = Self.advisorKey(messageID: messageID, position: advisor.position)
+            if let old = existingByID[advisorID], old.usage == advisor { continue }
+            let targetDay = existingByID[advisorID]?.day ?? day
+            try addTokens(day: targetDay, provider: .claude, model: advisor.model, advisor.tokens)
+            try db.run("""
+            INSERT OR REPLACE INTO claude_advisor
+                (id, message_id, position, day, model, input, output, cache_write, cache_write_1h, cache_read)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [.text(advisorID), .text(messageID), .int(Int64(advisor.position)), .text(targetDay), .text(advisor.model),
+                  .int(advisor.tokens.input), .int(advisor.tokens.output), .int(advisor.tokens.cacheWrite),
+                  .int(advisor.tokens.cacheWrite1h), .int(advisor.tokens.cacheRead)])
+        }
     }
 
     // MARK: Activity stats
@@ -371,6 +465,7 @@ public actor UsageStore {
         let cutoff = DayKey.daysAgo(Self.claudeMessageRetentionDays, from: now)
         try db.run("DELETE FROM claude_message WHERE day < ?", [.text(cutoff)])
         let removed = db.changes
+        try db.run("DELETE FROM claude_advisor WHERE day < ?", [.text(cutoff)])
         try db.run("DELETE FROM claude_event WHERE day < ?", [.text(cutoff)])
         return removed
     }
@@ -394,28 +489,44 @@ public actor UsageStore {
 
     func addDaily(day: String, provider: ProviderID, model: String, _ t: TokenCounts) throws {
         try db.run("""
-        INSERT INTO daily_usage (day, provider, model, input, output, cache_write, cache_read)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO daily_usage (day, provider, model, input, output, cache_write, cache_write_1h, cache_read)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(day, provider, model) DO UPDATE SET
             input = input + excluded.input,
             output = output + excluded.output,
             cache_write = cache_write + excluded.cache_write,
+            cache_write_1h = cache_write_1h + excluded.cache_write_1h,
             cache_read = cache_read + excluded.cache_read
         """, [.text(day), .text(provider.rawValue), .text(model),
-              .int(t.input), .int(t.output), .int(t.cacheWrite), .int(t.cacheRead)])
+              .int(t.input), .int(t.output), .int(t.cacheWrite), .int(t.cacheWrite1h), .int(t.cacheRead)])
+        if t.input < 0 || t.output < 0 || t.cacheWrite < 0 || t.cacheWrite1h < 0 || t.cacheRead < 0 {
+            try db.run("""
+            DELETE FROM daily_usage
+            WHERE day = ? AND provider = ? AND model = ?
+              AND input = 0 AND output = 0 AND cache_write = 0 AND cache_write_1h = 0 AND cache_read = 0
+            """, [.text(day), .text(provider.rawValue), .text(model)])
+        }
     }
 
     func addLong(day: String, provider: ProviderID, model: String, band: Int64, _ t: TokenCounts) throws {
         try db.run("""
-        INSERT INTO daily_long_context (day, provider, model, band, input, output, cache_write, cache_read)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO daily_long_context (day, provider, model, band, input, output, cache_write, cache_write_1h, cache_read)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(day, provider, model, band) DO UPDATE SET
             input = input + excluded.input,
             output = output + excluded.output,
             cache_write = cache_write + excluded.cache_write,
+            cache_write_1h = cache_write_1h + excluded.cache_write_1h,
             cache_read = cache_read + excluded.cache_read
         """, [.text(day), .text(provider.rawValue), .text(model), .int(band),
-              .int(t.input), .int(t.output), .int(t.cacheWrite), .int(t.cacheRead)])
+              .int(t.input), .int(t.output), .int(t.cacheWrite), .int(t.cacheWrite1h), .int(t.cacheRead)])
+        if t.input < 0 || t.output < 0 || t.cacheWrite < 0 || t.cacheWrite1h < 0 || t.cacheRead < 0 {
+            try db.run("""
+            DELETE FROM daily_long_context
+            WHERE day = ? AND provider = ? AND model = ? AND band = ?
+              AND input = 0 AND output = 0 AND cache_write = 0 AND cache_write_1h = 0 AND cache_read = 0
+            """, [.text(day), .text(provider.rawValue), .text(model), .int(band)])
+        }
     }
 
     private func saveCursor(path: String, stamp: FileStamp, offset: Int64, state: String?) throws {
@@ -430,7 +541,7 @@ public actor UsageStore {
 
     /// Daily rows with `day >= since` (inclusive), optionally for one provider.
     public func daily(since: String, provider: ProviderID? = nil) throws -> [DailyUsage] {
-        var sql = "SELECT day, provider, model, input, output, cache_write, cache_read FROM daily_usage WHERE day >= ?"
+        var sql = "SELECT day, provider, model, input, output, cache_write, cache_write_1h, cache_read FROM daily_usage WHERE day >= ?"
         var params: [SQLiteDB.Value] = [.text(since)]
         if let provider {
             sql += " AND provider = ?"
@@ -442,7 +553,8 @@ public actor UsageStore {
             .replacingOccurrences(of: "daily_usage", with: "daily_long_context"), params)
         {
             let key = Key(day: r[0].text ?? "", provider: r[1].text ?? "", model: r[2].text ?? "")
-            long[key, default: [:]][r[3].int] = TokenCounts(input: r[4].int, output: r[5].int, cacheWrite: r[6].int, cacheRead: r[7].int)
+            long[key, default: [:]][r[3].int] = TokenCounts(
+                input: r[4].int, output: r[5].int, cacheWrite: r[6].int, cacheWrite1h: r[7].int, cacheRead: r[8].int)
         }
         return try db.run(sql, params).compactMap { r in
             guard let provider = r[1].text.flatMap(ProviderID.init(rawValue:)) else { return nil }
@@ -451,7 +563,7 @@ public actor UsageStore {
                 day: key.day,
                 provider: provider,
                 model: key.model,
-                tokens: TokenCounts(input: r[3].int, output: r[4].int, cacheWrite: r[5].int, cacheRead: r[6].int),
+                tokens: TokenCounts(input: r[3].int, output: r[4].int, cacheWrite: r[5].int, cacheWrite1h: r[6].int, cacheRead: r[7].int),
                 long: long[key] ?? [:])
         }
     }
