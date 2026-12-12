@@ -27,7 +27,6 @@ enum Snapshot {
         }
         preferences.palette = .catppuccin
         write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
-        write(AppIcon(), to: folder, "icon", scale: 1)
         for range in DashboardRange.allCases {
             let data = live ? await DashboardLoader.load(range) : sampleDashboard(now, range: range)
             for palette in Palette.allCases {
@@ -171,26 +170,6 @@ enum Snapshot {
             return day
         }
         return DashboardData(range: range, days: days)
-    }
-}
-
-/// Three levels.
-private struct AppIcon: View {
-    var body: some View {
-        VStack(spacing: 16) {
-            ForEach(0..<7, id: \.self) { row in
-                HStack(spacing: 28) {
-                    ForEach(Array([ModelFamily.opus, .sonnet, .fable].enumerated()), id: \.offset) { i, family in
-                        Rectangle()
-                            .fill(row >= [1, 4, 3][i] ? Palette.catppuccin.color(family) : .white.opacity(0.1))
-                    }
-                }
-            }
-        }
-        .padding(160)
-        .frame(width: 824, height: 824)
-        .background(Color(hex: 0x141415), in: .rect(cornerRadius: 186, style: .continuous))
-        .padding(100)
     }
 }
 

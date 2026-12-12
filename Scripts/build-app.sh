@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds build/Headroom.app for this Mac, ad-hoc signed unless SIGN_IDENTITY is set.
+# ICON=design/AppIcon-levels.icns brings back the first icon.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release --product Headroom
@@ -8,6 +9,6 @@ APP="build/Headroom.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Headroom"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp "${ICON:-Resources/AppIcon.icns}" "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
 echo "Built $APP"
