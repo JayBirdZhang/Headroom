@@ -227,5 +227,40 @@
       "dashboard_offscreen_dither_peak_memory": 4.41,
       "glance_dither_peak_memory": 2.14
     }
+  },
+  {
+    "id": "step-04-size-icon-cookies-cryptokit",
+    "timestamp": "2026-12-12T03:35:56-08:00",
+    "commit": "848b197",
+    "status": "kept",
+    "model": "gemini-4-carbon",
+    "provider": "google",
+    "reviewed_by": "claude-sonnet-5-5",
+    "title": "Release -Osize/-dead_strip/strip, flatten SafeStorage (69 KB -> 756 B), drop CryptoKit, single-open BrowserCookies, lossless AppIcon.icns",
+    "notes": "Cross-company reviewed by Claude Sonnet 5.5 (approved). -Osize cost only ~3% on 10x history import while cutting binary 2.59x and __LINKEDIT 12.51x. Lossless AppIcon.icns verified bit-for-bit identical (maxDiff=0) across all 4 representations.",
+    "metrics": {
+      "size": {
+        "binary_bytes": 1381792,
+        "bundle_bytes": 1415830,
+        "icon_bytes": 30792,
+        "zip_bytes": 634690,
+        "section__text_bytes": 884996,
+        "segment__TEXT_bytes": 1114112,
+        "segment__LINKEDIT_bytes": 169376
+      },
+      "launch": {
+        "cpu_ms": 59.077,
+        "peak_phys_footprint_bytes": 16270200,
+        "phys_footprint_bytes": 15532920
+      }
+    },
+    "speedups_vs_baseline": {
+      "binary_size": 2.59,
+      "bundle_size": 2.56,
+      "zip_size": 1.58,
+      "icon_size_vs_post_design": 1.39,
+      "icon_size_vs_f06e00f": 2.96,
+      "linkedit_size": 12.51
+    }
   }
 ]
