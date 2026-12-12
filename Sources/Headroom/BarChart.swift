@@ -19,12 +19,6 @@ struct BarChart: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshot) private var isSnapshot
 
-    /// Room on the right for the amounts, and below for the names.
-    private static let side: CGFloat = 44
-    private static let bottom: CGFloat = 24
-    /// Room above the top line for half its label.
-    private static let top: CGFloat = 7
-
     private static func peakValue(in values: [[ModelFamily: Double]]) -> Double {
         var peak = 0.0
         for bar in values {
@@ -37,63 +31,16 @@ struct BarChart: View {
 
     var body: some View {
         let peak = Self.peakValue(in: values)
-        let scale = Scale(peak: peak)
-        GeometryReader { geo in
-            let plot = CGSize(width: geo.size.width - Self.side, height: geo.size.height - Self.top - Self.bottom)
-            let slot = plot.width / CGFloat(max(values.count, 1)), bar = Self.barWidth(slot: slot)
-            let progress = isSnapshot || reduceMotion ? 1 : progress
-            ZStack(alignment: .topLeading) {
-                ForEach(scale.lines, id: \.self) { value in
-                    let y = Self.top + plot.height * (1 - value / scale.top)
-                    Rectangle().fill(Surface.hairline).frame(width: plot.width, height: 1).offset(y: y - 0.5)
-                    Text(Self.axis(value, measure: measure))
-                        .fixedSize().frame(height: 14).offset(x: plot.width + 10, y: y - 7)
-                }
-                .transition(.opacity)
-                Bars(
-                    ends: Steps(stacking: values, block: scale.block), rows: scale.rows, progress: progress, width: bar,
-                    colors: ModelFamily.allCases.map(Preferences.shared.palette.color), pointed: pointed)
-                    .frame(width: plot.width, height: plot.height)
-                    .offset(y: Self.top)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: values)
-                    .animation(.linear(duration: 0.32), value: progress)
-                Rectangle().fill(.white.opacity(0.45)).frame(width: plot.width, height: 1).offset(y: Self.top + plot.height)
-                names(slot: slot, width: plot.width)
-                    .offset(y: Self.top + plot.height + 8)
-            }
-            .contentShape(.rect)
-            .onContinuousHover { phase in
-                var bar: Int?
-                if case let .active(point) = phase, point.x >= 0, point.x < plot.width, !values.isEmpty { bar = min(Int(point.x / slot), values.count - 1) }
-                if bar != pointed { pointed = bar }
-            }
-            .onTapGesture { if let pointed, values.indices.contains(pointed) { open?(pointed) } }
+        let shown = isSnapshot || reduceMotion ? 1 : progress
+        ChartFrame(count: values.count, peak: peak, measure: measure, labels: labels, name: name, pointed: $pointed, open: open) { _, scale, slot in
+            Bars(
+                ends: Steps(stacking: values, block: scale.block), rows: scale.rows, progress: shown, width: Self.barWidth(slot: slot),
+                colors: ModelFamily.allCases.map(Preferences.shared.palette.color), pointed: pointed)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: values)
+                .animation(.linear(duration: 0.32), value: shown)
         }
-        .font(.system(size: 11).monospacedDigit())
-        .foregroundStyle(Surface.secondary)
         // Not `withAnimation`: that would also animate the window settling into its size.
         .onAppear { progress = 1 }
-        .accessibilityElement()
-        .accessibilityLabel(measure == .cost ? "Cost by model" : "Tokens by model")
-        .accessibilityValue("Highest \(measure.text(peak))")
-    }
-
-    /// The pointed bar's name takes the place of any that would touch it.
-    private func names(slot: CGFloat, width: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(labels.sorted { $0.key < $1.key }, id: \.key) { i, text in
-                let isCovered = pointed.map { $0 != i && abs(CGFloat($0 - i)) * slot < 54 || $0 == i } ?? false
-                label(text, at: slot * (CGFloat(i) + 0.5), width: width).opacity(isCovered ? 0 : 1)
-            }
-            if let pointed, values.indices.contains(pointed) {
-                label(name(pointed), at: slot * (CGFloat(pointed) + 0.5), width: width).fontWeight(.semibold).foregroundStyle(Surface.primary)
-            }
-        }
-        .transaction { $0.animation = nil }
-    }
-
-    private func label(_ text: String, at x: CGFloat, width: CGFloat) -> some View {
-        Text(text).fixedSize().frame(width: 60, height: 14).offset(x: min(max(x, 18), width - 18) - 30)
     }
 
     /// "$50", "$0.40", "2.5M".
@@ -109,6 +56,86 @@ struct BarChart: View {
     }
 
     static func barWidth(slot: CGFloat) -> CGFloat { min(max((slot * 0.66).rounded(), 2), 40) }
+}
+
+/// The grid, amounts on the right, names below and pointer hit-testing shared by both chart styles.
+struct ChartFrame<Plot: View>: View {
+    var count: Int
+    var peak: Double
+    var measure: Measure
+    var labels: [Int: String]
+    var name: (Int) -> String
+    @Binding var pointed: Int?
+    var open: ((Int) -> Void)?
+    /// Bars sit behind the zero line; lines sit above it so zero stretches keep their colour.
+    var baselineAbovePlot = true
+    @ViewBuilder var plot: (_ size: CGSize, _ scale: Scale, _ slot: CGFloat) -> Plot
+
+    /// Room on the right for the amounts, and below for the names.
+    private static var side: CGFloat { 44 }
+    private static var bottom: CGFloat { 24 }
+    /// Room above the top line for half its label.
+    private static var top: CGFloat { 7 }
+
+    var body: some View {
+        let scale = Scale(peak: peak)
+        GeometryReader { geo in
+            let size = CGSize(width: max(geo.size.width - Self.side, 0), height: max(geo.size.height - Self.top - Self.bottom, 0))
+            let slot = size.width / CGFloat(max(count, 1))
+            ZStack(alignment: .topLeading) {
+                ForEach(scale.lines, id: \.self) { value in
+                    let y = Self.top + size.height * (1 - value / scale.top)
+                    Rectangle().fill(Surface.hairline).frame(width: size.width, height: 1).offset(y: y - 0.5)
+                    Text(BarChart.axis(value, measure: measure))
+                        .fixedSize().frame(height: 14).offset(x: size.width + 10, y: y - 7)
+                }
+                .transition(.opacity)
+                if !baselineAbovePlot {
+                    Rectangle().fill(.white.opacity(0.45)).frame(width: size.width, height: 1).offset(y: Self.top + size.height)
+                }
+                plot(size, scale, slot)
+                    .frame(width: size.width, height: size.height)
+                    .offset(y: Self.top)
+                if baselineAbovePlot {
+                    Rectangle().fill(.white.opacity(0.45)).frame(width: size.width, height: 1).offset(y: Self.top + size.height)
+                }
+                names(slot: slot, width: size.width)
+                    .offset(y: Self.top + size.height + 8)
+            }
+            .contentShape(.rect)
+            .onContinuousHover { phase in
+                var index: Int?
+                if case let .active(point) = phase, point.x >= 0, point.x < size.width, count > 0 {
+                    index = min(Int(point.x / slot), count - 1)
+                }
+                if index != pointed { pointed = index }
+            }
+            .onTapGesture { if let pointed, pointed >= 0, pointed < count { open?(pointed) } }
+        }
+        .font(.system(size: 11).monospacedDigit())
+        .foregroundStyle(Surface.secondary)
+        .accessibilityElement()
+        .accessibilityLabel(measure == .cost ? "Cost by model" : "Tokens by model")
+        .accessibilityValue("Highest \(measure.text(peak))")
+    }
+
+    /// The pointed slot's name takes the place of any that would touch it.
+    private func names(slot: CGFloat, width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(labels.sorted { $0.key < $1.key }, id: \.key) { i, text in
+                let isCovered = pointed.map { $0 != i && abs(CGFloat($0 - i)) * slot < 54 || $0 == i } ?? false
+                label(text, at: slot * (CGFloat(i) + 0.5), width: width).opacity(isCovered ? 0 : 1)
+            }
+            if let pointed, pointed >= 0, pointed < count {
+                label(name(pointed), at: slot * (CGFloat(pointed) + 0.5), width: width).fontWeight(.semibold).foregroundStyle(Surface.primary)
+            }
+        }
+        .transaction { $0.animation = nil }
+    }
+
+    private func label(_ text: String, at x: CGFloat, width: CGFloat) -> some View {
+        Text(text).fixedSize().frame(width: 60, height: 14).offset(x: min(max(x, 18), width - 18) - 30)
+    }
 }
 
 /// Round amounts for the grid: at most four lines above zero, the highest at or above the tallest bar.
