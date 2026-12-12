@@ -5,3 +5,6 @@ build/
 DerivedData/
 .DS_Store
 __pycache__/
+
+# Personal usage data and drafts. Never commit.
+.local/

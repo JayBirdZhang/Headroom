@@ -2,23 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "Tinybar",
+    name: "UsageChecker",
     platforms: [.macOS(.v14)],
-    products: [
-        .executable(name: "Tinybar", targets: ["Tinybar"]),
-        .executable(name: "tinybar-cli", targets: ["tinybar-cli"]),
-    ],
     targets: [
-        .target(
-            name: "TinybarCore",
-            linkerSettings: [.linkedLibrary("sqlite3")]),
-        .executableTarget(
-            name: "Tinybar",
-            dependencies: ["TinybarCore"]),
-        .executableTarget(
-            name: "tinybar-cli",
-            dependencies: ["TinybarCore"]),
-        .testTarget(
-            name: "TinybarCoreTests",
-            dependencies: ["TinybarCore"]),
+        .target(name: "UsageCore", linkerSettings: [.linkedLibrary("sqlite3")]),
+        .executableTarget(name: "UsageChecker", dependencies: ["UsageCore"]),
+        .executableTarget(name: "usage-cli", dependencies: ["UsageCore"]),
+        .testTarget(name: "UsageCoreTests", dependencies: ["UsageCore"]),
     ])
