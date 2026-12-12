@@ -36,7 +36,7 @@ final class StringTable {
     }
 
     private func add(_ string: String, _ kind: Kind, id: Int64) {
-        guard let index = Int(exactly: id), index >= 0 else { return }
+        guard let index = Int(exactly: id), index > 0 else { return }
         if strings.count <= index { strings.append(contentsOf: repeatElement(nil, count: index + 1 - strings.count)) }
         strings[index] = string
         ids[kind, default: [:]][Exact(string: string)] = id
@@ -81,7 +81,7 @@ final class StringTable {
         private var places: [Int?] = []
 
         fileprivate mutating func append(_ name: String, id: Int64) {
-            guard let index = Int(exactly: id), index >= 0 else { return }
+            guard let index = Int(exactly: id), index > 0 else { return }
             if places.count <= index { places.append(contentsOf: repeatElement(nil, count: index + 1 - places.count)) }
             places[index] = names.count
             names.append(name)
