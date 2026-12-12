@@ -1,17 +1,20 @@
 # Plan
 
 ## What it shows
-**Glance (hover the notch):** one headline sentence, then a level for each weekly limit drawn as 20
-blocks of 5% or a ring of 40 lines (Meters, Rings or Rows, chosen in Settings). They are coloured by
-which models used the limit, estimated from this Mac's history, with a small mark where steady use would be. Red only
-means a limit runs out early. Click anywhere for the dashboard, or the gear for Settings.
+**Glance (hover the notch):** one headline sentence, then each app's five-hour limit drawn as 20
+blocks of 5% or a ring of 40 lines (Meters or Rings, chosen in Settings). They are coloured by
+which models used the window, estimated from this Mac's history, with a small mark where steady use
+would be. Below each one sits a thin line for the weekly limit, with one more line under Antigravity
+for Claude's separate allowance. Red only means a limit runs out early or is used up. Click anywhere
+for the dashboard, or the gear for Settings.
 
 **Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks
-stacked by model, a model list that filters everything, density by weekday and hour, and agent
-time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
+stacked by model that can show cost or tokens, a model list that filters everything, density by
+weekday and hour, and agent time, tool calls and lines changed. Point at a day to see that day;
+click it to see its hours.
 
-**Settings (the gear):** look (Meters, Rings or Rows), palette, which limits to show,
-alerts, moving the pointer out from behind the notch, and open at login.
+**Settings (the gear):** look (Meters or Rings), palette, which limits to show, alerts, moving the
+pointer out from behind the notch, and open at login.
 
 ## Where numbers come from
 | | Limits | Tokens and cost |

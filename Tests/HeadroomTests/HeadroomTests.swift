@@ -13,14 +13,35 @@ private func usage(_ day: String, _ model: String, _ provider: ProviderID = .cla
     DailyUsage(day: day, provider: provider, model: model, tokens: TokenCounts(input: input))
 }
 
-private func stat(_ day: String, _ key: String, _ value: Int64, model: String = "claude-opus-5-5") -> DailyStat {
-    DailyStat(day: day, provider: .claude, model: model, key: key, value: value)
+private func stat(_ day: String, _ key: String, _ value: Int64, model: String = "claude-opus-5-5", provider: ProviderID = .claude) -> DailyStat {
+    DailyStat(day: day, provider: provider, model: model, key: key, value: value)
 }
 
 private let prices = PriceTable(prices: [
     .claude: ["claude-opus-5-5": ModelPrice(input: 5, output: 25), "claude-sonnet-5-5": ModelPrice(input: 3, output: 15)],
-    .antigravity: ["gemini-4-neon": ModelPrice(input: 2, output: 8)],
+    .antigravity: [
+        "gemini-4-neon": ModelPrice(input: 2, output: 8),
+        "gemini-4-carbon": ModelPrice(input: 1, output: 4),
+        "claude-opus-5-5": ModelPrice(input: 5, output: 25),
+    ],
 ], fetchedAt: nil)
+
+private func makeGauge(
+    id: String = "claude",
+    name: String = "Claude",
+    fiveHour: Limit? = nil,
+    week: Limit? = nil,
+    others: [Limit] = [],
+    problem: String? = nil
+) -> Gauge {
+    Gauge(
+        id: id,
+        name: name,
+        fiveHour: fiveHour ?? Limit(id: "\(id).session", name: name, window: .fiveHour),
+        week: week ?? Limit(id: "\(id).weekly", name: name, window: .week),
+        others: others,
+        problem: problem)
+}
 
 @Test func dashboardTotalsFiltersAndDaysAgree() {
     // 2026-12-11 is a Friday; 2026-12-07 (index 2) is Monday.
@@ -33,6 +54,7 @@ private let prices = PriceTable(prices: [
         ],
         stats: [
             stat("2026-12-11", StatKey.hourTokens(9), 40),
+            stat("2026-12-11", StatKey.hourTokens(14), 60),
             stat("2026-12-06", StatKey.hourTokens(23), 7, model: "claude-sonnet-5-5"),
             stat("2026-12-11", StatKey.tool("Bash"), 3),
             stat("2026-12-10", StatKey.tool("Edit"), 2, model: "claude-sonnet-5-5"),
@@ -61,11 +83,22 @@ private let prices = PriceTable(prices: [
     #expect(data.days[6].models[.neon]?.cost == 2)
     #expect(data.days[6].total().toolCalls == 3)
     #expect(data.days[6].total().hours[9] == 40)
+    #expect(data.days[6].total().hours[14] == 60)
     #expect(data.days[5].total().toolCalls == 2)
     #expect(data.days[5].total().linesAdded == 12)
     #expect(data.days[5].total().linesRemoved == 4)
     #expect(data.days[5].total().agentSeconds == 90)
     #expect(data.days[1].total().hours[23] == 7)
+
+    // Estimated hourly cost splits daily cost by hour tokens, and is 0 without hourly data or out of range.
+    let opusToday = data.days[6].models[.opus]!
+    #expect(abs(opusToday.cost(atHour: 9) - 2.0) < 1e-9)
+    #expect(abs(opusToday.cost(atHour: 14) - 3.0) < 1e-9)
+    #expect(opusToday.cost(atHour: 10) == 0)
+    #expect(opusToday.cost(atHour: -1) == 0)
+    #expect(opusToday.cost(atHour: 24) == 0)
+    #expect(abs((0..<24).reduce(0) { $0 + opusToday.cost(atHour: $1) } - opusToday.cost) < 1e-9)
+    #expect(data.days[6].models[.neon]!.cost(atHour: 9) == 0)  // Cost without hourly tokens -> 0.
 
     let opus = data.total(.opus)
     #expect(opus.cost == 5)
@@ -75,9 +108,11 @@ private let prices = PriceTable(prices: [
     #expect(opus.linesRemoved == 0)
     #expect(opus.agentSeconds == 90)
     #expect(opus.hours[9] == 40)
+    #expect(opus.hours[14] == 60)
     #expect(opus.hours[23] == 0)
 
     #expect(data.heat()[4][9] == 40)       // Friday
+    #expect(data.heat()[4][14] == 60)
     #expect(data.heat()[6][23] == 7)       // Sunday
     #expect(data.heat(.opus)[4][9] == 40)
     #expect(data.heat(.opus)[6][23] == 0)
@@ -98,24 +133,94 @@ private let prices = PriceTable(prices: [
     }
 }
 
-@Test func partsWeightByCostAndDropTinyShares() {
-    let weighted = DashboardLoader.parts(
-        [usage("2026-12-11", "claude-opus-5-5"), usage("2026-12-11", "claude-sonnet-5-5")], prices: prices)
+@Test func partsEstimateFromWindowHoursAcrossMidnightAndDropExcluded() {
+    let cal = gmt()
+    let now = parseISODate("2026-12-11T14:00:00Z")!
+    let session = LimitWindow(
+        id: "session", title: "5-hour", usedPercent: 50,
+        resetsAt: parseISODate("2026-12-11T15:00:00Z")!, durationSeconds: 5 * 3600)
+
+    // Same day: only hours 10..<15 are inside [10:00, 15:00); hour 8 and hour 15 are outside.
+    let rows = [
+        usage("2026-12-11", "claude-opus-5-5"),    // $5/day
+        usage("2026-12-11", "claude-sonnet-5-5"),  // $3/day
+    ]
+    let stats = [
+        stat("2026-12-11", StatKey.hourTokens(8), 500, model: "claude-opus-5-5"),   // outside
+        stat("2026-12-11", StatKey.hourTokens(11), 500, model: "claude-opus-5-5"),  // half of $5 = $2.50
+        stat("2026-12-11", StatKey.hourTokens(12), 100, model: "claude-sonnet-5-5"), // all $3.00
+        stat("2026-12-11", StatKey.hourTokens(15), 100, model: "claude-opus-5-5"),  // at exact reset boundary -> outside
+    ]
+    // Opus: 500/1100 of $5 = 25/11; Sonnet: $3.
+    let weighted = DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: now, calendar: cal)
+    let opusExpected = (5.0 * 500.0 / 1100.0) / (5.0 * 500.0 / 1100.0 + 3.0)
     #expect(weighted.map(\.family) == [.opus, .sonnet])
-    #expect(abs(weighted[0].share - 5.0 / 8.0) < 1e-9)
-    #expect(abs(weighted[1].share - 3.0 / 8.0) < 1e-9)
-    #expect(abs(weighted.map(\.share).reduce(0, +) - 1) < 1e-9)
+    #expect(abs(weighted[0].share - opusExpected) < 1e-9)
+    #expect(abs(weighted[1].share - (1 - opusExpected)) < 1e-9)
 
-    let withTiny = DashboardLoader.parts([
-        usage("2026-12-11", "claude-opus-5-5"),
-        usage("2026-12-11", "claude-sonnet-5-5"),
-        usage("2026-12-11", "gemini-4-neon", .antigravity, input: 50_000),  // $0.10 of $8.10 (< 2%)
-    ], prices: prices)
-    #expect(withTiny.map(\.family) == [.opus, .sonnet])
-    #expect(abs(withTiny.map(\.share).reduce(0, +) - 8.0 / 8.1) < 1e-9)
+    // Partial first hour + midnight crossing: [2026-12-11 21:20, 2026-12-12 02:20) in GMT.
+    // Hour 21 on Dec 11 is 40/60 = 2/3 inside; hours 22, 23 on Dec 11 and 0, 1, 2 on Dec 12 are full.
+    let midnightNow = parseISODate("2026-12-12T01:30:00Z")!
+    let midnightWindow = LimitWindow(
+        id: "session", title: "5-hour", usedPercent: 60,
+        resetsAt: parseISODate("2026-12-12T02:20:00Z")!, durationSeconds: 5 * 3600)
+    let crossRows = [
+        usage("2026-12-11", "claude-opus-5-5", input: 2_400_000),  // $12/day
+        usage("2026-12-12", "claude-sonnet-5-5", input: 1_000_000), // $3/day
+    ]
+    let crossStats = [
+        stat("2026-12-11", StatKey.hourTokens(10), 100, model: "claude-opus-5-5"),  // outside
+        stat("2026-12-11", StatKey.hourTokens(21), 300, model: "claude-opus-5-5"),  // 12 * 300/600 * 2/3 = 4
+        stat("2026-12-11", StatKey.hourTokens(23), 200, model: "claude-opus-5-5"),  // 12 * 200/600 * 1   = 4
+        stat("2026-12-12", StatKey.hourTokens(1), 400, model: "claude-sonnet-5-5"), // 3 * 400/400 * 1    = 3
+    ]
+    let crossed = DashboardLoader.parts(crossRows, stats: crossStats, prices: prices, window: midnightWindow, now: midnightNow, calendar: cal)
+    #expect(crossed.map(\.family) == [.opus, .sonnet])
+    #expect(abs(crossed[0].share - 8.0 / 11.0) < 1e-9)
+    #expect(abs(crossed[1].share - 3.0 / 11.0) < 1e-9)
 
-    #expect(DashboardLoader.parts([usage("2026-12-11", "mystery-model")], prices: prices).isEmpty)
-    #expect(DashboardLoader.parts([], prices: prices).isEmpty)
+    // Non-GMT timezone midnight crossing: PST (UTC-8), 2026-12-11 21:30 PST ..< 2026-12-12 02:30 PST.
+    let pst = gmt("America/Los_Angeles")
+    let pstNow = parseISODate("2026-12-12T09:00:00Z")!      // 01:00 PST Dec 12
+    let pstWindow = LimitWindow(
+        id: "session", title: "5-hour", usedPercent: 40,
+        resetsAt: parseISODate("2026-12-12T10:30:00Z")!, durationSeconds: 5 * 3600)  // 02:30 PST Dec 12
+    let pstParts = DashboardLoader.parts(
+        [usage("2026-12-11", "claude-opus-5-5"), usage("2026-12-12", "claude-sonnet-5-5")],
+        stats: [
+            stat("2026-12-11", StatKey.hourTokens(21), 100, model: "claude-opus-5-5"),  // 50% of hour 21 -> $2.50
+            stat("2026-12-12", StatKey.hourTokens(0), 100, model: "claude-sonnet-5-5"), // full hour 0 -> $3.00
+        ],
+        prices: prices, window: pstWindow, now: pstNow, calendar: pst)
+    #expect(pstParts.map(\.family) == [.opus, .sonnet])
+    #expect(abs(pstParts[0].share - 2.5 / 5.5) < 1e-9)
+
+    // Antigravity excludes Claude models, keeping only its own models; < 2% share is dropped.
+    let agyParts = DashboardLoader.parts(
+        [
+            usage("2026-12-11", "claude-opus-5-5", .antigravity, input: 10_000_000), // excluded
+            usage("2026-12-11", "gemini-4-neon", .antigravity, input: 4_000_000),    // $8.00
+            usage("2026-12-11", "gemini-4-carbon", .antigravity, input: 100_000),    // $0.10 of $8.10 (< 2%)
+        ],
+        stats: [
+            stat("2026-12-11", StatKey.hourTokens(12), 100, model: "claude-opus-5-5", provider: .antigravity),
+            stat("2026-12-11", StatKey.hourTokens(12), 100, model: "gemini-4-neon", provider: .antigravity),
+            stat("2026-12-11", StatKey.hourTokens(12), 100, model: "gemini-4-carbon", provider: .antigravity),
+        ],
+        prices: prices, window: session, now: now, calendar: cal)
+    #expect(agyParts.map(\.family) == [.neon])
+    #expect(abs(agyParts[0].share - 8.0 / 8.1) < 1e-9)
+
+    // Missing window, expired window, unpriced model, missing stats, or empty rows -> no parts.
+    #expect(DashboardLoader.parts(rows, stats: stats, prices: prices, window: nil, now: now, calendar: cal).isEmpty)
+    #expect(DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: session.resetsAt!, calendar: cal).isEmpty)
+    #expect(DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: session.resetsAt! + 60, calendar: cal).isEmpty)
+    #expect(DashboardLoader.parts(rows, stats: [], prices: prices, window: session, now: now, calendar: cal).isEmpty)
+    #expect(DashboardLoader.parts(
+        [usage("2026-12-11", "mystery-model")],
+        stats: [stat("2026-12-11", StatKey.hourTokens(12), 100, model: "mystery-model")],
+        prices: prices, window: session, now: now, calendar: cal).isEmpty)
+    #expect(DashboardLoader.parts([], stats: stats, prices: prices, window: session, now: now, calendar: cal).isEmpty)
 }
 
 @Test func modelNamesFindTheirColour() {
@@ -131,89 +236,128 @@ private let prices = PriceTable(prices: [
     let now = parseISODate("2026-12-11T12:00:00Z")!
     let cal = gmt()
 
+    // Empty, loading, all problems (including a stale gauge with expired fiveHour.used == 0), and mixed states.
     #expect(Headline.make([], now: now, calendar: cal) == Headline(rest: "No limits chosen in Settings"))
-    #expect(Headline.make([Gauge(id: "claude-weekly", name: "Claude")], now: now, calendar: cal) == Headline(rest: "Reading your limits"))
+    #expect(Headline.make([makeGauge()], now: now, calendar: cal) == Headline(rest: "Reading your limits"))
+    #expect(Headline.make([makeGauge(problem: "Offline")], now: now, calendar: cal) == Headline(rest: "Couldn't read your limits"))
     #expect(
-        Headline.make([Gauge(id: "claude-weekly", name: "Claude", problem: "Offline")], now: now, calendar: cal)
+        Headline.make([makeGauge(fiveHour: Limit(id: "c5", name: "Claude", window: .fiveHour, used: 0), problem: "Offline")], now: now, calendar: cal)
             == Headline(rest: "Couldn't read your limits"))
     #expect(
-        Headline.make([Gauge(id: "claude-weekly", name: "Claude", used: 0.4, resetsAt: now + 3 * 86400)], now: now, calendar: cal)
-            == Headline(rest: "Everything lasts until it resets"))
+        Headline.make([makeGauge(problem: "Sign in"), makeGauge(id: "antigravity", name: "Antigravity")], now: now, calendar: cal)
+            == Headline(rest: "Reading your limits"))
 
-    let earlyDays = Gauge(id: "a", name: "Claude", used: 0.7, resetsAt: now + 4 * 3600 + 3 * 86400, runsOutAt: now + 4 * 3600)
-    #expect(
-        Headline.make([earlyDays], now: now, calendar: cal)
-            == Headline(subject: "Claude", warning: "runs out today, 3 days early"))
+    let healthyClaude = makeGauge(fiveHour: Limit(id: "c5", name: "Claude", window: .fiveHour, used: 0.4, resetsAt: now + 3 * 3600))
+    let healthyGemini = makeGauge(id: "gemini", name: "Gemini", fiveHour: Limit(id: "g5", name: "Gemini", window: .fiveHour, used: 0.1, resetsAt: now + 4 * 3600))
+    let offlineAgy = makeGauge(id: "antigravity", name: "Antigravity", problem: "Offline")
+    #expect(Headline.make([healthyClaude], now: now, calendar: cal) == Headline(rest: "Everything lasts until it resets"))
+    #expect(Headline.make([healthyClaude, offlineAgy], now: now, calendar: cal) == Headline(rest: "Claude lasts until it resets"))
+    #expect(Headline.make([healthyClaude, healthyGemini, offlineAgy], now: now, calendar: cal) == Headline(rest: "Claude and Gemini last until they reset"))
 
-    let earlyHours = Gauge(id: "a", name: "Claude", used: 0.8, resetsAt: now + 8 * 3600, runsOutAt: now + 2 * 3600)
-    #expect(
-        Headline.make([earlyHours], now: now, calendar: cal)
-            == Headline(subject: "Claude", warning: "runs out today, 6 hours early"))
+    // Weekly runs out early: days, hours, minutes, and calendar-following weekday.
+    let earlyDays = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.7, resetsAt: now + 4 * 3600 + 3 * 86400, runsOutAt: now + 4 * 3600))
+    #expect(Headline.make([earlyDays], now: now, calendar: cal) == Headline(subject: "Claude", warning: "runs out today, 3 days early"))
 
-    // Under a day it's hours, and the weekday follows the calendar it was given, not the Mac's.
+    let earlyHours = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.8, resetsAt: now + 8 * 3600, runsOutAt: now + 2 * 3600))
+    #expect(Headline.make([earlyHours], now: now, calendar: cal) == Headline(subject: "Claude", warning: "runs out today, 6 hours early"))
+
     let sunday = parseISODate("2026-12-13T01:00:00Z")!
-    let earlyMost = Gauge(id: "a", name: "Claude", used: 0.8, resetsAt: sunday + 18 * 3600, runsOutAt: sunday)
-    #expect(Headline.make([earlyMost], now: now, calendar: cal).warning.hasSuffix("18 hours early"))
-    #expect(When.day(sunday, now: now, calendar: cal) == sunday.formatted(Date.FormatStyle(timeZone: cal.timeZone).weekday(.wide)))
+    let earlySunday = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.8, resetsAt: sunday + 18 * 3600, runsOutAt: sunday))
+    #expect(Headline.make([earlySunday], now: now, calendar: cal).warning.hasSuffix("18 hours early"))
+    #expect(When.day(sunday, now: now, calendar: cal) == sunday.formatted(Date.FormatStyle(calendar: cal, timeZone: cal.timeZone).weekday(.wide)))
 
-    let earlyOneHour = Gauge(id: "a", name: "Claude", used: 0.9, resetsAt: now + 24 * 3600 + 30 * 60, runsOutAt: now + 24 * 3600)
+    let earlyMinutes = makeGauge(week: Limit(id: "cw", name: "Claude", window: .week, used: 0.9, resetsAt: now + 24 * 3600 + 30 * 60, runsOutAt: now + 24 * 3600))
+    #expect(Headline.make([earlyMinutes], now: now, calendar: cal) == Headline(subject: "Claude", warning: "runs out tomorrow, 30 minutes early"))
+    #expect(When.length(55 * 60) == "1 hour")
+    #expect(When.length(23.5 * 3600) == "1 day")
+    #expect(When.length(60) == "10 minutes")
+
+    // Five-hour runs out early: "around <hour>, <length> early", and whichever limit runs out first wins.
+    let fiveHourOut = now + 2 * 3600 + 10 * 60
+    let fiveHourEarly = makeGauge(
+        id: "gemini", name: "Gemini",
+        fiveHour: Limit(id: "g5", name: "Gemini", window: .fiveHour, used: 0.7, resetsAt: fiveHourOut + 3600, runsOutAt: fiveHourOut))
+    let expectedHour = When.hour(fiveHourOut, day: false, calendar: cal)
+    #expect(Headline.make([earlyDays, fiveHourEarly], now: now, calendar: cal) == Headline(subject: "Gemini", warning: "runs out around \(expectedHour), 1 hour early"))
+    // Calendar timezone shifts When.hour, including non-whole-hour offsets like Asia/Kolkata.
+    let ist = gmt("Asia/Kolkata")
+    #expect(When.hour(parseISODate("2026-12-11T14:35:00Z")!, day: false, calendar: ist) != When.hour(parseISODate("2026-12-11T14:35:00Z")!, day: false, calendar: cal))
+
+    // Claude in Antigravity in `others` participates in earliest run-out and paused priority.
+    let agyClaudeEarlier = makeGauge(
+        id: "antigravity", name: "Antigravity",
+        others: [Limit(id: "antigravity.third-party-weekly", name: "Claude in Antigravity", window: .week, used: 0.8, resetsAt: now + 3 * 86400, runsOutAt: now + 3600)])
     #expect(
-        Headline.make([earlyOneHour], now: now, calendar: cal)
-            == Headline(subject: "Claude", warning: "runs out tomorrow, 1 hour early"))
+        Headline.make([fiveHourEarly, agyClaudeEarlier], now: now, calendar: cal)
+            == Headline(subject: "Claude in Antigravity", warning: "runs out today, 3 days early"))
 
-    let second = Gauge(id: "b", name: "Gemini", place: "Antigravity", used: 0.7, resetsAt: now + 4 * 86400, runsOutAt: now + 2 * 86400)
-    #expect(
-        Headline.make([second, earlyDays], now: now, calendar: cal)
-            == Headline(subject: "Claude and Gemini in Antigravity", warning: "run out early"))
+    // Used-up week beats any run-out forecast.
+    let usedUpWeek = makeGauge(id: "gemini", name: "Gemini", week: Limit(id: "gw", name: "Gemini", window: .week, used: 1.0, resetsAt: now + 86400))
+    #expect(Headline.make([fiveHourEarly, usedUpWeek], now: now, calendar: cal) == Headline(subject: "Gemini", warning: "is used up until tomorrow"))
 
-    let third = Gauge(id: "c", name: "Claude", place: "Antigravity", used: 0.7, resetsAt: now + 5 * 86400, runsOutAt: now + 3 * 86400)
-    #expect(
-        Headline.make([earlyDays, second, third], now: now, calendar: cal)
-            == Headline(subject: "3 limits", warning: "run out early"))
-
-    let usedUp = Gauge(id: "u", name: "Gemini", used: 1.0, resetsAt: now + 86400)
-    #expect(
-        Headline.make([earlyDays, usedUp], now: now, calendar: cal)
-            == Headline(subject: "Gemini", warning: "is used up until tomorrow"))
-
-    let blocked = Gauge(id: "p", name: "Claude", place: "Antigravity", used: 0.2, blockedUntil: now + 3600)
-    let paused = Headline.make([earlyDays, usedUp, blocked], now: now, calendar: cal)
-    #expect(paused.subject == "Claude in Antigravity")
-    #expect(paused.warning.hasPrefix("is paused until "))
-    #expect(paused.rest.isEmpty)
+    // Used-up five-hour limit beats used-up week (including Claude in Antigravity).
+    let pausedResets = now + 3600
+    let pausedAgyClaude = makeGauge(
+        id: "antigravity", name: "Antigravity",
+        others: [Limit(id: "antigravity.third-party-session", name: "Claude in Antigravity", window: .fiveHour, used: 1.0, resetsAt: pausedResets)])
+    let paused = Headline.make([fiveHourEarly, usedUpWeek, pausedAgyClaude], now: now, calendar: cal)
+    #expect(paused == Headline(subject: "Claude in Antigravity", warning: "is paused until \(When.time(pausedResets, calendar: cal))"))
 }
 
 @Test func alertsFireOncePerWeekAndRespectGuards() throws {
-    let resets = Date(timeIntervalSince1970: 1_800_000_000)
-    var gauge = Gauge(id: "claude-weekly", name: "Claude", used: 0.5, resetsAt: resets, runsOutAt: resets - 86400)
+    let cal = gmt()
+    let now = parseISODate("2026-12-11T12:00:00Z")!
+    let resets = parseISODate("2026-12-14T15:00:00Z")!
+    var claude = makeGauge(
+        id: "claude", name: "Claude",
+        fiveHour: Limit(id: "claude.session", name: "Claude", window: .fiveHour, used: 0.85, resetsAt: now + 3600, runsOutAt: now + 1800),
+        week: Limit(id: "claude.weekly", name: "Claude", window: .week, used: 0.5, resetsAt: resets, runsOutAt: resets - 86400))
 
-    let first = Alerts.due([gauge], sent: [:])
-    #expect(first.count == 1)
+    // Only the weekly limit fires; the five-hour limit never triggers an alert.
+    let first = Alerts.due([claude], sent: [:])
+    #expect(first.map(\.0.id) == ["claude.weekly"])
     let key = try #require(first.first?.1)
-    #expect(Alerts.due([gauge], sent: [gauge.id: key]).isEmpty)
+    #expect(Alerts.due([claude], sent: ["claude.weekly": key]).isEmpty)
 
     // Small reset-time wobble does not fire a second alert in the same week.
-    gauge.resetsAt = resets + 1
-    #expect(Alerts.due([gauge], sent: [gauge.id: key]).isEmpty)
-    gauge.resetsAt = resets - 1
-    #expect(Alerts.due([gauge], sent: [gauge.id: key]).isEmpty)
-
-    gauge.resetsAt = resets + 1800.5  // Across the half hour too.
-    #expect(Alerts.due([gauge], sent: [gauge.id: resets + 1799.5]).isEmpty)
+    claude.week.resetsAt = resets + 1
+    #expect(Alerts.due([claude], sent: ["claude.weekly": key]).isEmpty)
+    claude.week.resetsAt = resets - 1
+    #expect(Alerts.due([claude], sent: ["claude.weekly": key]).isEmpty)
+    claude.week.resetsAt = resets + 1800.5  // Across the half hour too.
+    #expect(Alerts.due([claude], sent: ["claude.weekly": resets + 1799.5]).isEmpty)
 
     // The following reset week fires again with a new key.
-    gauge.resetsAt = resets + 7 * 86400
-    let nextWeek = Alerts.due([gauge], sent: [gauge.id: key])
+    claude.week.resetsAt = resets + 7 * 86400
+    let nextWeek = Alerts.due([claude], sent: ["claude.weekly": key])
     #expect(nextWeek.count == 1 && nextWeek[0].1 != key)
 
-    gauge.resetsAt = resets
-    gauge.used = 0.24
-    #expect(Alerts.due([gauge], sent: [:]).isEmpty)
-    gauge.used = nil
-    #expect(Alerts.due([gauge], sent: [:]).isEmpty)
-    gauge.used = 0.25
-    #expect(Alerts.due([gauge], sent: [:]).count == 1)
-    #expect(Alerts.due([gauge], sent: [:], hidden: [gauge.id]).isEmpty)
+    // Minimum-used, hidden-gauge, and problem guards.
+    claude.week.resetsAt = resets
+    claude.week.used = 0.24
+    #expect(Alerts.due([claude], sent: [:]).isEmpty)
+    claude.week.used = nil
+    #expect(Alerts.due([claude], sent: [:]).isEmpty)
+    claude.week.used = 0.25
+    #expect(Alerts.due([claude], sent: [:]).count == 1)
+    #expect(Alerts.due([claude], sent: [:], hidden: ["claude"]).isEmpty)
+    var errored = claude
+    errored.problem = "Offline"
+    #expect(Alerts.due([errored], sent: [:]).isEmpty)
+
+    // Antigravity's separate Claude weekly allowance alerts under its own id, and respects hiding Antigravity.
+    let agy = makeGauge(
+        id: "antigravity", name: "Antigravity",
+        others: [
+            Limit(id: "antigravity.third-party-weekly", name: "Claude in Antigravity", window: .week, used: 0.6, resetsAt: resets, runsOutAt: now + 86400),
+            Limit(id: "antigravity.third-party-session", name: "Claude in Antigravity", window: .fiveHour, used: 0.9, resetsAt: now + 3600, runsOutAt: now + 600),
+        ])
+    let agyDue = Alerts.due([agy], sent: [:])
+    #expect(agyDue.map(\.0.id) == ["antigravity.third-party-weekly"])
+    #expect(Alerts.due([agy], sent: [:], hidden: ["antigravity"]).isEmpty)
+    let text = Alerts.text(for: agyDue[0].0, now: now, calendar: cal)
+    #expect(text.title == "Claude in Antigravity runs out tomorrow")
+    #expect(text.body == "60% of the weekly limit is used. It resets \(When.hour(resets, calendar: cal)).")
 }
 
 @Test func barLevelsStackCleanlyAndCombineWithZero() {
@@ -252,48 +396,85 @@ private let prices = PriceTable(prices: [
     #expect((shorter - opus).values.count == opus.values.count)
 }
 
-private func cache(_ provider: ProviderID = .claude, used: Double, elapsed: Double, sessionUsed: Double = 0, at now: Date) -> LimitCache {
+private func cache(
+    _ provider: ProviderID = .claude,
+    weekUsed: Double = 30, weekElapsed: Double = 0.5,
+    sessionUsed: Double = 0, sessionElapsed: Double = 0.5,
+    extra: [LimitWindow] = [],
+    at now: Date
+) -> LimitCache {
+    let five = 5 * 3600
     let week = 7 * 86400
     var cache = LimitCache()
     cache.snapshots[provider] = ProviderSnapshot(provider: provider, plan: nil, windows: [
-        LimitWindow(id: "session", title: "", usedPercent: sessionUsed, resetsAt: now + 3600, durationSeconds: 5 * 3600),
-        LimitWindow(id: "weekly", title: "", usedPercent: used, resetsAt: now + Double(week) * (1 - elapsed), durationSeconds: week),
-    ], fetchedAt: now)
+        LimitWindow(id: "session", title: "", usedPercent: sessionUsed, resetsAt: now + Double(five) * (1 - sessionElapsed), durationSeconds: five),
+        LimitWindow(id: "weekly", title: "", usedPercent: weekUsed, resetsAt: now + Double(week) * (1 - weekElapsed), durationSeconds: week),
+    ] + extra, fetchedAt: now)
     return cache
 }
 
-@Test func gaugeWarnsOnlyWhenClearlyOverPace() throws {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let under = cache(used: 30, elapsed: 0.5, at: now).gauges(now: now)[0]
+@Test func limitCacheEnforcesPaceThresholdsResetsAndSources() throws {
+    let now = parseISODate("2026-12-11T12:00:00Z")!
+
+    // Weekly pace: under pace, within onPaceMargin (<= 3 pts), and clearly over pace.
+    let under = cache(weekUsed: 30, weekElapsed: 0.5, at: now).gauges(now: now)[0].week
     #expect(abs(try #require(under.pace) - 0.5) < 0.001)
     #expect(under.runsOutAt == nil && !under.needsAttention)
-    // One point over an even pace is rounding, not a warning.
-    let borderline = cache(used: 51, elapsed: 0.5, at: now).gauges(now: now)[0]
-    #expect(borderline.runsOutAt == nil && !borderline.needsAttention)
-    let over = cache(used: 80, elapsed: 0.5, at: now).gauges(now: now)[0]
-    #expect(abs(try #require(over.runsOutAt).timeIntervalSince(now) - 3.5 * 86400 / 4) < 1)
-    #expect(over.needsAttention)
-}
+    let weekAtMargin = cache(weekUsed: 50 + LimitWindow.onPaceMargin, weekElapsed: 0.5, at: now).gauges(now: now)[0].week
+    #expect(weekAtMargin.runsOutAt == nil && !weekAtMargin.needsAttention)
+    let weekOver = cache(weekUsed: 80, weekElapsed: 0.5, at: now).gauges(now: now)[0].week
+    #expect(abs(try #require(weekOver.runsOutAt).timeIntervalSince(now) - 3.5 * 86400 / 4) < 1)
+    #expect(weekOver.needsAttention)
+    // Weekly can warn below 25% used when clearly over pace.
+    let weekEarlyLow = cache(weekUsed: 20, weekElapsed: 0.1, at: now).gauges(now: now)[0].week
+    #expect(weekEarlyLow.runsOutAt != nil && weekEarlyLow.needsAttention)
 
-@Test func gaugeHidesANumberFromBeforeTheReset() {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    #expect(cache(used: 80, elapsed: 0.9, at: now).gauges(now: now + 86400)[0].used == nil)
-}
+    // Five-hour pace: never warns below 25% used, never warns within onPaceMargin, warns past both.
+    let fiveBelowMin = cache(sessionUsed: 24, sessionElapsed: 0.1, at: now).gauges(now: now)[0].fiveHour
+    #expect(fiveBelowMin.runsOutAt == nil && !fiveBelowMin.needsAttention)
+    let fiveAtMin = cache(sessionUsed: 25, sessionElapsed: 0.1, at: now).gauges(now: now)[0].fiveHour
+    #expect(fiveAtMin.runsOutAt != nil && fiveAtMin.needsAttention)
+    let fiveAtMargin = cache(sessionUsed: 50 + LimitWindow.onPaceMargin, sessionElapsed: 0.5, at: now).gauges(now: now)[0].fiveHour
+    #expect(fiveAtMargin.runsOutAt == nil && !fiveAtMargin.needsAttention)
+    let fivePastMargin = cache(sessionUsed: 54, sessionElapsed: 0.5, at: now).gauges(now: now)[0].fiveHour
+    #expect(fivePastMargin.runsOutAt != nil && fivePastMargin.needsAttention)
+    let fiveUsedUp = cache(sessionUsed: 100, sessionElapsed: 0.8, at: now).gauges(now: now)[0].fiveHour
+    #expect(fiveUsedUp.isUsedUp && fiveUsedUp.resetsAt == now + 3600)
 
-@Test func gaugeSaysWhenTheFiveHourLimitIsWhatStopsYou() {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    #expect(cache(used: 10, elapsed: 0.5, sessionUsed: 100, at: now).gauges(now: now)[0].blockedUntil == now + 3600)
-}
+    // Ended windows: five-hour resets to 0 used with no reset time (and clears parts); week shows nothing.
+    var expired = cache(weekUsed: 80, weekElapsed: 0.9, sessionUsed: 75, sessionElapsed: 0.8, at: now)
+    expired.parts = ["claude": [Gauge.Part(family: .opus, share: 1)]]
+    let afterFiveHours = expired.gauges(now: now + 3600)[0]
+    #expect(afterFiveHours.fiveHour.used == 0 && afterFiveHours.fiveHour.resetsAt == nil && afterFiveHours.fiveHour.pace == nil)
+    #expect(afterFiveHours.parts.isEmpty)
+    #expect(afterFiveHours.week.used == 0.8)  // Week hasn't ended yet.
+    let afterWeek = expired.gauges(now: now + 86400)[0]
+    #expect(afterWeek.week.used == nil && afterWeek.week.resetsAt == nil && afterWeek.week.pace == nil)
 
-@Test func geminiStaysHiddenUntilEnabledAndIdsMatchSources() {
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    var cache = cache(.gemini, used: 10, elapsed: 0.5, at: now)
-    let withoutGemini = cache.gauges(now: now)
-    #expect(!withoutGemini.contains { $0.id == "gemini-weekly" })
-    #expect(withoutGemini.map(\.id) == LimitCache.sources.filter { $0.id != "gemini-weekly" }.map(\.id))
+    // Antigravity carries Claude's separate allowance named "Claude in Antigravity".
+    let agyCache = cache(
+        .antigravity, weekUsed: 10, sessionUsed: 20,
+        extra: [
+            LimitWindow(id: "third-party-weekly", title: "", usedPercent: 45, resetsAt: now + 3 * 86400, durationSeconds: 7 * 86400, isModelSpecific: true),
+            LimitWindow(id: "third-party-session", title: "", usedPercent: 100, resetsAt: now + 1800, durationSeconds: 5 * 3600, isModelSpecific: true),
+        ],
+        at: now)
+    let agy = try #require(agyCache.gauges(now: now).first { $0.id == "antigravity" })
+    #expect(agy.others.map(\.name) == ["Claude in Antigravity", "Claude in Antigravity"])
+    #expect(agy.others.map(\.window) == [.week, .fiveHour])
+    #expect(agy.others[0].used == 0.45 && agy.others[1].isUsedUp)
 
-    cache.usesGemini = true
-    let withGemini = cache.gauges(now: now)
+    // Gemini stays hidden until enabled; gauge ids match LimitCache.sources; recent reading hides problem.
+    var geminiCache = cache(.gemini, weekUsed: 10, sessionUsed: 15, at: now)
+    geminiCache.problems[.gemini] = "Offline"
+    let withoutGemini = geminiCache.gauges(now: now)
+    #expect(!withoutGemini.contains { $0.id == "gemini" })
+    #expect(withoutGemini.map(\.id) == LimitCache.sources.filter { $0.id != "gemini" }.map(\.id))
+
+    geminiCache.usesGemini = true
+    let withGemini = geminiCache.gauges(now: now)
     #expect(withGemini.map(\.id) == LimitCache.sources.map(\.id))
-    #expect(withGemini.first { $0.id == "gemini-weekly" }?.used == 0.1)
+    let gemini = try #require(withGemini.first { $0.id == "gemini" })
+    #expect(gemini.fiveHour.used == 0.15 && gemini.week.used == 0.1 && gemini.problem == nil)
+    #expect(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" }?.problem == "Offline")
 }
