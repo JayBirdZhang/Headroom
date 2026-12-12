@@ -10,16 +10,27 @@ final class NotchController {
     private let panel = NotchPanel()
     private let model: UsageModel
     private let state = GlanceState()
+    private let presentsPanel: Bool
     private var pending: Task<Void, Never>?
     private var isShown = false
+    private var hasSwiftUIHost = false
+    private var greetingView: GreetingPanelView?
+    private var session = 0
 
     /// Long enough that a pointer crossing to a menu doesn't open it.
     private static let dwell = Duration.milliseconds(70)
     private static let linger = Duration.milliseconds(160)
     private static let closing = Duration.milliseconds(180)
 
-    init(model: UsageModel, openDashboard: @escaping () -> Void, openSettings: @escaping () -> Void, menu: @escaping () -> NSMenu) {
+    init(
+        model: UsageModel,
+        openDashboard: @escaping () -> Void,
+        openSettings: @escaping () -> Void,
+        menu: @escaping () -> NSMenu,
+        present: Bool = true
+    ) {
         self.model = model
+        self.presentsPanel = present
         panel.sensor.onEnter = { [weak self] in self?.pointerEntered() }
         panel.sensor.onExit = { [weak self] in self?.pointerLeft() }
         panel.sensor.onMove = { [weak self] point in
@@ -40,7 +51,7 @@ final class NotchController {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.placeClosed() } }
         placeClosed()
-        panel.orderFrontRegardless()
+        if present { panel.orderFrontRegardless() }
     }
 
     /// The views never get the mouse, so this decides what a point in the panel means. The gear is the
@@ -76,37 +87,96 @@ final class NotchController {
         }
     }
 
-    private func open() {
+    static func usesAppKitGreeting(for texture: Texture) -> Bool {
+        if #available(macOS 26, *) { return !texture.isGlass }
+        return true
+    }
+
+    var isShowingPanel: Bool { isShown }
+    var isShowingGreeting: Bool { state.isGreeting }
+    var isShowingAppKitGreeting: Bool { greetingView != nil }
+    var isHostingSwiftUI: Bool { hasSwiftUIHost }
+    var isOpen: Bool { state.isOpen }
+
+    func open() {
         guard let screen = Self.screen else { return }
         let notch = screen.notchSize
-        // Arriving during the greeting grows it into the glance.
-        if !isShown || state.isGreeting {
+        pending?.cancel()
+        session &+= 1
+        let token = session
+        let handoffFromOpenGreeting = greetingView != nil && state.isOpen
+        if handoffFromOpenGreeting {
+            // Keep the greeting frame for one run-loop turn so SwiftUI morphs out of it with no jump.
+            state.notch = notch
+            state.content = Greeting.size
+            state.isGreeting = true
+            state.isOpen = true
+            panel.setFrame(screen.topCentre(CGSize(width: GlanceView.size.width + 2 * GlanceShell.flare, height: GlanceView.size.height + notch.height)), display: false)
+            greetingView = nil
+            panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
+            hasSwiftUIHost = true
+            isShown = true
+        } else if !isShown || state.isGreeting || !hasSwiftUIHost {
             state.isGreeting = false
-            show(GlanceView.size, notch: notch, on: screen)
+            showSwiftUI(GlanceView.size, notch: notch, on: screen)
         }
         model.refreshLimits()
         model.collectHistoryIfStale()
-        // One turn of the run loop, so the first frame is the closed shape and the opening animates.
-        DispatchQueue.main.async { self.state.isOpen = true }
-        if Preferences.shared.movesPointer, screen.hasNotch { revealPointer(on: screen) }
+        // One turn of the run loop, so the first frame is the closed shape (or greeting) and the opening animates.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.session == token else { return }
+            if handoffFromOpenGreeting {
+                self.state.isGreeting = false
+                self.state.content = GlanceView.size
+            }
+            self.state.isOpen = true
+        }
+        if presentsPanel, Preferences.shared.movesPointer, screen.hasNotch { revealPointer(on: screen) }
     }
 
-    private func show(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
+    private func showSwiftUI(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
         state.notch = notch
         state.content = content
         panel.setFrame(screen.topCentre(CGSize(width: content.width + 2 * GlanceShell.flare, height: content.height + notch.height)), display: false)
-        if !isShown { panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state))) }
+        if !hasSwiftUIHost {
+            greetingView = nil
+            panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
+            hasSwiftUIHost = true
+        }
         isShown = true
     }
 
     /// Drops out of the notch for a moment, so it's clear that the app is running and where it lives.
-    func greet() {
+    func greet(duration: Duration = .milliseconds(2200)) {
         guard !isShown, let screen = Self.screen else { return }
+        let notch = screen.notchSize
+        let texture = Preferences.shared.texture
+        pending?.cancel()
+        session &+= 1
+        let token = session
         state.isGreeting = true
-        show(Greeting.size, notch: screen.notchSize, on: screen)
-        DispatchQueue.main.async { self.state.isOpen = true }
+        if Self.usesAppKitGreeting(for: texture) {
+            state.notch = notch
+            state.content = Greeting.size
+            panel.setFrame(screen.topCentre(CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)), display: false)
+            let view = GreetingPanelView(gauges: model.visibleGauges, notch: notch, texture: texture, backingScale: screen.backingScaleFactor)
+            greetingView = view
+            panel.sensor.show(view)
+            isShown = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.session == token else { return }
+                self.state.isOpen = true
+                self.greetingView?.setOpen(true, animated: true)
+            }
+        } else {
+            showSwiftUI(Greeting.size, notch: notch, on: screen)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.session == token else { return }
+                self.state.isOpen = true
+            }
+        }
         pending = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2200))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             self?.close()
         }
@@ -133,15 +203,19 @@ final class NotchController {
         }
     }
 
-    private func close() {
+    func close() {
         pending?.cancel()
+        session &+= 1
         state.isOpen = false
         state.hover = .none
         state.pointed = nil
+        greetingView?.setOpen(false, animated: true)
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.closing)
             guard !Task.isCancelled, let self else { return }
             isShown = false
+            hasSwiftUIHost = false
+            greetingView = nil
             state.isGreeting = false
             panel.sensor.show(nil)
             placeClosed()
@@ -221,8 +295,13 @@ struct NotchShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        Path(Self.cgPath(in: rect, flare: flare, radius: radius))
+    }
+
+    /// The same notch silhouette in top-left-origin coordinates (`CGPath` directly, without SwiftUI).
+    static func cgPath(in rect: CGRect, flare: CGFloat, radius: CGFloat) -> CGPath {
         let left = rect.minX + flare, right = rect.maxX - flare
-        var p = Path()
+        let p = CGMutablePath()
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
         p.addQuadCurve(to: CGPoint(x: left, y: rect.minY + flare), control: CGPoint(x: left, y: rect.minY))
         p.addArc(tangent1End: CGPoint(x: left, y: rect.maxY), tangent2End: CGPoint(x: right, y: rect.maxY), radius: radius)
