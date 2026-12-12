@@ -117,6 +117,147 @@ public struct UsageSummary: Sendable {
     }
 }
 
+/// Daily usage broken down by provider and model over a range of N days ending today.
+public struct DailyModelUsage: Sendable, Equatable {
+    public struct ModelSlice: Sendable, Hashable, Identifiable {
+        public var id: String { "\(provider.rawValue):\(model)" }
+        public var provider: ProviderID
+        public var model: String
+        public var tokens: Int64
+        /// API cost in USD, or nil if the model has no price.
+        public var cost: Double?
+        public var hasUnpriced: Bool
+
+        public init(provider: ProviderID, model: String, tokens: Int64, cost: Double?, hasUnpriced: Bool = false) {
+            self.provider = provider
+            self.model = model
+            self.tokens = tokens
+            self.cost = cost
+            self.hasUnpriced = hasUnpriced
+        }
+    }
+
+    public struct Day: Sendable, Equatable, Identifiable {
+        public var id: String { day }
+        public var day: String  // yyyy-MM-dd
+        public var models: [ModelSlice]
+
+        public var totalTokens: Int64 { models.reduce(0) { $0 + $1.tokens } }
+        public var totalCost: Double? {
+            let priced = models.compactMap(\.cost)
+            return priced.isEmpty ? nil : priced.reduce(0, +)
+        }
+        public var hasUnpriced: Bool { models.contains { $0.hasUnpriced || $0.cost == nil } }
+
+        public init(day: String, models: [ModelSlice]) {
+            self.day = day
+            self.models = models
+        }
+    }
+
+    /// One entry per day for the N days ending today, oldest first; empty days have no slices.
+    public var days: [Day]
+    /// Totals per (provider, model) across the range, sorted by cost descending (unpriced last).
+    public var totals: [ModelSlice]
+    public var totalTokens: Int64
+    /// Sum of known API costs across the range, or nil when nothing in the range has a price.
+    public var totalCost: Double?
+    /// True when any usage in the range came from a model without a price.
+    public var hasUnpriced: Bool
+
+    public init(days: [Day], totals: [ModelSlice], totalTokens: Int64, totalCost: Double?, hasUnpriced: Bool) {
+        self.days = days
+        self.totals = totals
+        self.totalTokens = totalTokens
+        self.totalCost = totalCost
+        self.hasUnpriced = hasUnpriced
+    }
+}
+
+/// Pure daily-by-model rollup for `count` calendar days ending on `now` (inclusive).
+public func dailyUsageByModel(
+    _ rows: [DailyUsage],
+    prices: PriceTable,
+    days count: Int,
+    now: Date = Date(),
+    calendar: Calendar = .current
+) -> DailyModelUsage {
+    guard count > 0 else {
+        return DailyModelUsage(days: [], totals: [], totalTokens: 0, totalCost: nil, hasUnpriced: false)
+    }
+
+    let todayStart = calendar.startOfDay(for: now)
+    let dayKeys: [String] = (0..<count).reversed().compactMap { offset in
+        calendar.date(byAdding: .day, value: -offset, to: todayStart)
+            .map { DayKey.string(for: $0, calendar: calendar) }
+    }
+    let daySet = Set(dayKeys)
+
+    struct Key: Hashable {
+        var provider: ProviderID
+        var model: String
+    }
+    struct Acc {
+        var tokens: Int64 = 0
+        var cost: Double? = nil
+        var hasUnpriced = false
+
+        mutating func add(tokens t: Int64, cost c: Double?) {
+            tokens += t
+            if let c { cost = (cost ?? 0) + c } else { hasUnpriced = true }
+        }
+    }
+
+    var perDay: [String: [Key: Acc]] = [:]
+    var perModel: [Key: Acc] = [:]
+    var totalTokens: Int64 = 0
+    var totalCost = 0.0
+    var anyPriced = false
+    var anyUnpriced = false
+
+    for r in rows where daySet.contains(r.day) && r.tokens.total > 0 {
+        let t = r.tokens.total
+        let c = prices.cost(r)
+        let key = Key(provider: r.provider, model: r.model)
+        perDay[r.day, default: [:]][key, default: Acc()].add(tokens: t, cost: c)
+        perModel[key, default: Acc()].add(tokens: t, cost: c)
+        totalTokens += t
+        if let c { totalCost += c; anyPriced = true } else { anyUnpriced = true }
+    }
+
+    func byCost(_ a: DailyModelUsage.ModelSlice, _ b: DailyModelUsage.ModelSlice) -> Bool {
+        switch (a.cost, b.cost) {
+        case let (ac?, bc?) where ac != bc: return ac > bc
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default:
+            if a.tokens != b.tokens { return a.tokens > b.tokens }
+            if a.provider != b.provider { return a.provider < b.provider }
+            return a.model < b.model
+        }
+    }
+
+    func slices(from map: [Key: Acc]) -> [DailyModelUsage.ModelSlice] {
+        map.map { key, acc in
+            DailyModelUsage.ModelSlice(
+                provider: key.provider, model: key.model,
+                tokens: acc.tokens, cost: acc.cost, hasUnpriced: acc.hasUnpriced)
+        }.sorted(by: byCost)
+    }
+
+    let days = dayKeys.map { day in
+        DailyModelUsage.Day(day: day, models: slices(from: perDay[day] ?? [:]))
+    }
+    let totals = slices(from: perModel)
+
+    return DailyModelUsage(
+        days: days,
+        totals: totals,
+        totalTokens: totalTokens,
+        totalCost: anyPriced ? totalCost : nil,
+        hasUnpriced: anyUnpriced)
+}
+
 public enum Format {
     public static func tokens(_ n: Int64) -> String {
         let d = Double(n)
