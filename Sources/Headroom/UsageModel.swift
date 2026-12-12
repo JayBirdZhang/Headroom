@@ -103,7 +103,7 @@ final class UsageModel {
     /// Gemini has no login of its own to read, only the browser's, so the user turns it on (ADR 0005).
     var usesGemini: Bool {
         // Through the gauges, which the views can observe, so the switch goes back off if macOS's question is declined.
-        get { gauges.contains { $0.id == "gemini-weekly" } }
+        get { gauges.contains { $0.id == "gemini" } }
         set {
             limits.usesGemini = newValue
             limits.snapshots[.gemini] = nil
@@ -173,24 +173,17 @@ final class UsageModel {
 /// The last readings, kept on disk so the glance has numbers the moment it opens.
 /// Percentages and reset times only: no logins.
 struct LimitCache: Codable {
-    /// One weekly limit the glance can show.
+    /// One graphic the glance can show.
     struct Source: Identifiable {
         var id: String
         var provider: ProviderID
-        var weekly: String
-        var session: String
         var name: String
-        var place: String?
-        var isClaude: Bool
     }
 
     static let sources = [
-        Source(id: "claude-weekly", provider: .claude, weekly: "weekly", session: "session", name: "Claude", isClaude: true),
-        Source(id: "gemini-weekly", provider: .gemini, weekly: "weekly", session: "session", name: "Gemini", isClaude: false),
-        Source(id: "antigravity-weekly", provider: .antigravity, weekly: "weekly", session: "session",
-               name: "Gemini", place: "Antigravity", isClaude: false),
-        Source(id: "antigravity-third-party-weekly", provider: .antigravity, weekly: "third-party-weekly", session: "third-party-session",
-               name: "Claude", place: "Antigravity", isClaude: true),
+        Source(id: "claude", provider: .claude, name: "Claude"),
+        Source(id: "gemini", provider: .gemini, name: "Gemini"),
+        Source(id: "antigravity", provider: .antigravity, name: "Antigravity"),
     ]
 
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
@@ -217,30 +210,40 @@ struct LimitCache: Codable {
     }
 
     private func gauge(_ source: Source, now: Date) -> Gauge {
-        var gauge = Gauge(id: source.id, name: source.name, place: source.place, problem: problems[source.provider])
-        guard let snapshot = snapshots[source.provider],
-              let window = snapshot.windows.first(where: { $0.id == source.weekly }),
-              // After a reset the old number is simply wrong, so show none until the next reading.
-              window.resetsAt.map({ $0 > now }) ?? true
-        else { return gauge }
+        func limit(_ window: String, _ kind: Limit.Window, name: String? = nil) -> Limit {
+            Self.limit(snapshots[source.provider], window: window, kind, name: name ?? source.name, id: "\(source.id).\(window)", now: now)
+        }
+        var gauge = Gauge(
+            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week),
+            parts: parts?[source.id] ?? [], problem: problems[source.provider])
+        if source.provider == .antigravity {
+            // Antigravity gives Claude an allowance of its own.
+            gauge.others = [limit("third-party-weekly", .week, name: "Claude in Antigravity"), limit("third-party-session", .fiveHour, name: "Claude in Antigravity")]
+        }
         // A failed refresh shouldn't hide a recent number.
-        if now.timeIntervalSince(snapshot.fetchedAt) < 1800 { gauge.problem = nil }
-        gauge.used = window.usedPercent / 100
-        gauge.resetsAt = window.resetsAt
-        gauge.parts = parts?[source.id] ?? []
-        if let resets = window.resetsAt, let length = window.durationSeconds.map(TimeInterval.init), length > 0 {
-            let pace = 1 - resets.timeIntervalSince(snapshot.fetchedAt) / length
-            if (0...1).contains(pace) { gauge.pace = pace }
-            if let out = window.runOutTime(asOf: snapshot.fetchedAt), window.runsOutBeforeReset(out),
-               window.usedPercent - pace * 100 > LimitWindow.onPaceMargin {
-                gauge.runsOutAt = out
-            }
-        }
-        // The week may be fine while the five-hour limit has stopped you for now.
-        if let short = snapshot.windows.first(where: { $0.id == source.session }), short.remainingPercent <= 0,
-           let back = short.resetsAt, back > now {
-            gauge.blockedUntil = back
-        }
+        if let read = snapshots[source.provider]?.fetchedAt, now.timeIntervalSince(read) < 1800 { gauge.problem = nil }
         return gauge
+    }
+
+    private static func limit(_ snapshot: ProviderSnapshot?, window id: String, _ kind: Limit.Window, name: String, id limitID: String, now: Date) -> Limit {
+        var limit = Limit(id: limitID, name: name, window: kind)
+        guard let snapshot, let window = snapshot.windows.first(where: { $0.id == id }) else { return limit }
+        // A five-hour window only starts with the next message, so once the old one is over nothing is
+        // used. A week's old number is simply wrong, so show none until the next reading.
+        if let resets = window.resetsAt, resets <= now {
+            if kind == .fiveHour { limit.used = 0 }
+            return limit
+        }
+        limit.used = window.usedPercent / 100
+        limit.resetsAt = window.resetsAt
+        guard let resets = window.resetsAt, let length = window.durationSeconds.map(TimeInterval.init), length > 0 else { return limit }
+        let pace = 1 - resets.timeIntervalSince(snapshot.fetchedAt) / length
+        if (0...1).contains(pace) { limit.pace = pace }
+        // The first busy minutes of a window always look like trouble.
+        if window.usedPercent >= (kind == .fiveHour ? 25 : 0), let out = window.runOutTime(asOf: snapshot.fetchedAt),
+           window.runsOutBeforeReset(out), window.usedPercent - pace * 100 > LimitWindow.onPaceMargin {
+            limit.runsOutAt = out
+        }
+        return limit
     }
 }

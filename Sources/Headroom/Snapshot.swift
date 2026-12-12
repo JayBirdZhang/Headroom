@@ -49,7 +49,7 @@ enum Snapshot {
     private static func glance(_ gauges: [Gauge], layout: GlanceLayout) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
-        state.content = GlanceView.size(gauges: gauges.count, layout: layout)
+        state.content = GlanceView.size(gauges)
         state.isOpen = true
         state.hover = .dashboard
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
@@ -86,30 +86,37 @@ enum Snapshot {
     // MARK: Made-up data
 
     static func sampleGauges(_ now: Date) -> [Gauge] {
-        [
-            Gauge(id: "claude-weekly", name: "Claude", used: 0.31, pace: 0.42, resetsAt: now.addingTimeInterval(4 * 86400),
+        func limit(_ id: String, _ name: String, _ window: Limit.Window, _ used: Double, pace: Double, out: Double? = nil) -> Limit {
+            let length: Double = window == .week ? 7 * 86400 : 5 * 3600
+            return Limit(id: id, name: name, window: window, used: used, pace: pace, resetsAt: now + length * (1 - pace), runsOutAt: out.map { now + length * $0 })
+        }
+        return [
+            Gauge(id: "claude", name: "Claude", fiveHour: limit("c5", "Claude", .fiveHour, 0.62, pace: 0.7), week: limit("cw", "Claude", .week, 0.31, pace: 0.42),
                   parts: [.init(family: .opus, share: 0.68), .init(family: .sonnet, share: 0.2), .init(family: .fable, share: 0.12)]),
-            Gauge(id: "gemini-weekly", name: "Gemini", used: 0.08, pace: 0.10, resetsAt: now.addingTimeInterval(6.3 * 86400)),
-            Gauge(id: "antigravity-weekly", name: "Gemini", place: "Antigravity", used: 0.22, pace: 0.46, resetsAt: now.addingTimeInterval(3.8 * 86400),
+            Gauge(id: "gemini", name: "Gemini", fiveHour: limit("g5", "Gemini", .fiveHour, 0.08, pace: 0.3), week: limit("gw", "Gemini", .week, 0.04, pace: 0.1)),
+            Gauge(id: "antigravity", name: "Antigravity", fiveHour: limit("a5", "Antigravity", .fiveHour, 0.25, pace: 0.5),
+                  week: limit("aw", "Antigravity", .week, 0.1, pace: 0.48),
+                  others: [limit("acw", "Claude in Antigravity", .week, 0.5, pace: 0.29, out: 0.29)],
                   parts: [.init(family: .neon, share: 0.75), .init(family: .carbon, share: 0.25)]),
-            Gauge(id: "antigravity-third-party-weekly", name: "Claude", place: "Antigravity", used: 0.50, pace: 0.29,
-                  resetsAt: now.addingTimeInterval(5 * 86400), runsOutAt: now.addingTimeInterval(2 * 86400),
-                  parts: [.init(family: .opus, share: 0.9), .init(family: .sonnet, share: 0.1)]),
         ]
     }
 
     private static var emptyGauges: [Gauge] {
-        sampleGauges(Date()).map { Gauge(id: $0.id, name: $0.name, place: $0.place, problem: $0.place == nil ? nil : "Sign in") }
+        sampleGauges(Date()).map { gauge in
+            func clear(_ limit: Limit) -> Limit { Limit(id: limit.id, name: limit.name, window: limit.window) }
+            return Gauge(id: gauge.id, name: gauge.name, fiveHour: clear(gauge.fiveHour), week: clear(gauge.week), others: gauge.others.map(clear),
+                         problem: gauge.id == "claude" ? "Sign in" : nil)
+        }
     }
 
     private static func fullGauges(_ now: Date) -> [Gauge] {
-        zip(sampleGauges(now), [1, 0.93, 0.72, 0.004]).map { gauge, used in
-            var gauge = gauge
-            gauge.used = used
-            gauge.resetsAt = now.addingTimeInterval(3600 * 40)
-            gauge.runsOutAt = (0.9..<1).contains(used) ? now.addingTimeInterval(3600 * 20) : nil
-            return gauge
-        }
+        var gauges = sampleGauges(now)
+        gauges[0].fiveHour.used = 1
+        gauges[1].fiveHour.used = 0.93
+        gauges[1].fiveHour.runsOutAt = now + 1800
+        gauges[2].fiveHour.used = 0.003
+        gauges[2].week.used = 1
+        return gauges
     }
 
     static func sampleDashboard(_ now: Date, range: DashboardRange) -> DashboardData {

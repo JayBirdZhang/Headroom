@@ -51,32 +51,32 @@ final class Alerts {
     private func check(_ gauges: [Gauge]) {
         guard Preferences.shared.sendsAlerts else { return }
         var sent = UserDefaults.standard.dictionary(forKey: "alertsSent") as? [String: Date] ?? [:]
-        for (gauge, resets) in Self.due(gauges, sent: sent, hidden: Preferences.shared.hiddenGauges) {
-            sent[gauge.id] = resets
-            let text = Self.text(for: gauge)
+        for (limit, resets) in Self.due(gauges, sent: sent, hidden: Preferences.shared.hiddenGauges) {
+            sent[limit.id] = resets
+            let text = Self.text(for: limit)
             let content = UNMutableNotificationContent()
             content.title = text.title
             content.body = text.body
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: gauge.id, content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: limit.id, content: content, trigger: nil))
         }
         UserDefaults.standard.set(sent, forKey: "alertsSent")
     }
 
-    /// The gauges to warn about, each with the reset that marks this week as done.
-    nonisolated static func due(_ gauges: [Gauge], sent: [String: Date], hidden: Set<String> = []) -> [(Gauge, Date)] {
-        gauges.compactMap { gauge in
-            guard gauge.runsOutAt != nil, let resets = gauge.resetsAt, (gauge.used ?? 0) >= minimumUsed, !hidden.contains(gauge.id)
-            else { return nil }
+    /// The weekly limits to warn about, each with the reset that marks this week as done. A five-hour
+    /// limit is over before a warning would help.
+    nonisolated static func due(_ gauges: [Gauge], sent: [String: Date], hidden: Set<String> = []) -> [(Limit, Date)] {
+        gauges.filter { !hidden.contains($0.id) }.flatMap(\.limits).compactMap { limit in
+            guard limit.window == .week, limit.runsOutAt != nil, let resets = limit.resetsAt, (limit.used ?? 0) >= minimumUsed else { return nil }
             // The same reset comes back a second or so different in every reading.
-            if let last = sent[gauge.id], abs(last.timeIntervalSince(resets)) < 86400 { return nil }
-            return (gauge, resets)
+            if let last = sent[limit.id], abs(last.timeIntervalSince(resets)) < 86400 { return nil }
+            return (limit, resets)
         }
     }
 
-    nonisolated static func text(for gauge: Gauge, now: Date = Date(), calendar: Calendar = .current) -> (title: String, body: String) {
-        let headline = Headline.make([gauge], now: now, calendar: calendar)
-        let used = Int(((gauge.used ?? 0) * 100).rounded())
-        let reset = gauge.resetsAt.map { " It resets \(When.hour($0))." } ?? ""
-        return ("\(headline.subject) \(headline.warning)", "\(used)% of the weekly limit is used.\(reset)")
+    nonisolated static func text(for limit: Limit, now: Date = Date(), calendar: Calendar = .current) -> (title: String, body: String) {
+        let out = limit.runsOutAt.map { When.day($0, now: now, calendar: calendar) } ?? "early"
+        let used = Int(((limit.used ?? 0) * 100).rounded())
+        let reset = limit.resetsAt.map { " It resets \(When.hour($0))." } ?? ""
+        return ("\(limit.name) runs out \(out)", "\(used)% of the weekly limit is used.\(reset)")
     }
 }
