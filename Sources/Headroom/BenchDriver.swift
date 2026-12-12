@@ -122,7 +122,7 @@ enum BenchSandbox {
         preferences.isTemporary = true
         preferences.palette = .catppuccin
         preferences.layout = .meters
-        preferences.texture = .glass
+        preferences.texture = .solid
         preferences.measure = .cost
         preferences.hiddenGauges = []
         preferences.movesPointer = false
@@ -1283,8 +1283,11 @@ enum BenchProbe {
     static func run(_ report: BenchReport) {
         let executable = BenchOptions.url("app").appendingPathComponent("Contents/MacOS/Headroom").path
         let idle = BenchOptions.int("idle", 0)
+        // Wait past the 2.2s launch greeting + 180ms close so idle measurements see only settled idle.
+        let settleMs = BenchOptions.int("settle-ms", 3500)
         // Made-up data, and it must never move the pointer, even if the pointer already rests on the notch.
-        let words = [executable, "--demo", "-movesPointer", "<false/>"]
+        var words = [executable, "--demo", "-movesPointer", "<false/>"]
+        if let texture = BenchOptions.string("texture") { words += ["-texture", texture] }
         var arguments = words.map { strdup($0) } + [nil], pid: pid_t = 0
         defer { arguments.forEach { free($0) } }
         let started = BenchMeter.now()
@@ -1299,10 +1302,15 @@ enum BenchProbe {
         func fail(_ message: String) -> Never { stop(); BenchSandbox.fail(message) }
 
         var visible: Double?, work: [(ms: Double, cpu: UInt64)] = []
-        while BenchMeter.ms(since: started) < 2000 {
+        var midFootprint: UInt64 = 0, midPeak: UInt64 = 0
+        while BenchMeter.ms(since: started) < Double(settleMs) {
             guard let usage = BenchMeter.reading(pid) else { fail("the app quit") }
             let elapsed = BenchMeter.ms(since: started)
             work.append((elapsed, usage.cpu))
+            if midFootprint == 0, elapsed >= 1200 {
+                midFootprint = usage.footprint
+                midPeak = usage.lifetimePeak
+            }
             if visible == nil, elapsed > 20, hasWindow(pid) { visible = BenchMeter.ms(since: started) }
             usleep(visible == nil ? 300 : 2000)
         }
@@ -1317,6 +1325,8 @@ enum BenchProbe {
         report.set("cpu_system_ms", Double(usage.system) / 1e6)
         report.set("instructions", usage.instructions)
         report.set("diskio_read_bytes", usage.diskRead)
+        report.set("greeting_open_phys_footprint_bytes", midFootprint)
+        report.set("greeting_open_peak_phys_footprint_bytes", midPeak)
         report.set("phys_footprint_bytes", usage.footprint)
         report.set("peak_phys_footprint_bytes", usage.lifetimePeak)
 
@@ -1495,8 +1505,8 @@ extension BenchReport {
     /// Draws one whole picture without a window, as `--snapshot` does. The only drawing number that
     /// holds while the display is asleep or locked.
     @MainActor
-    func drawOffscreen(_ view: some View, count: Int) async {
-        await timeEach("offscreen_draw", count: count) {
+    func drawOffscreen(_ view: some View, name: String = "offscreen_draw", count: Int) async {
+        await timeEach(name, count: count) {
             let renderer = ImageRenderer(content: view.environment(\.isSnapshot, true).environment(\.colorScheme, .dark))
             renderer.scale = 2
             guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw off screen") }
@@ -1596,7 +1606,11 @@ enum BenchGlance {
         still.notch = notch
         still.content = GlanceView.size
         still.isOpen = true
-        await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), count: 30)
+        Preferences.shared.texture = .solid
+        await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), name: "offscreen_draw", count: 30)
+        Preferences.shared.texture = .dither
+        await report.drawOffscreen(GlanceShell(model: model, state: still).frame(width: openSize.width, height: openSize.height), name: "offscreen_draw_dither", count: 30)
+        Preferences.shared.texture = .solid
         cold.report(to: report, prefix: "cold_")
         warm.report(to: report)
         report.set("dwell_ms", dwell)
@@ -1773,7 +1787,37 @@ enum BenchDashboard {
         await close(window, model)
         await hover(report, data)
         frames.stop()
-        await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), count: 20)
+        Preferences.shared.texture = .solid
+        await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), name: "offscreen_draw", count: 20)
+        Preferences.shared.texture = .dither
+        await report.drawOffscreen(DashboardView(data: data, range: .constant(.month)), name: "offscreen_draw_dither", count: 20)
+        Preferences.shared.texture = .solid
+        var heatStep = 0
+        await report.timeEach("offscreen_heat_hover", count: 24) {
+            let h = heatStep % 24; heatStep += 1
+            let v = HeatGrid(days: data.days, only: nil, pointed: .constant(.init(day: 2, hour: h)))
+                .frame(width: 536, height: 196).padding(20).background(.black)
+                .environment(\.isSnapshot, true).environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: v)
+            renderer.scale = 2
+            guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw heat off screen") }
+        }
+        var barStep = 0
+        await report.timeEach("offscreen_bar_hover", count: 30) {
+            let d = barStep % data.days.count; barStep += 1
+            let last = data.days.count - 1
+            let v = BarChart(
+                values: data.days.map { $0.models.mapValues(Measure.cost.of) }, measure: .cost,
+                labels: Dictionary(uniqueKeysWithValues: stride(from: last, through: 0, by: -7).map {
+                    ($0, $0 == last ? "Today" : data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()))
+                }),
+                name: { data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()) }, pointed: .constant(d), open: { _ in })
+                .frame(width: 536, height: 252).padding(20).background(.black)
+                .environment(\.isSnapshot, true).environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: v)
+            renderer.scale = 2
+            guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw bar off screen") }
+        }
     }
 
     private static func ranges(_ report: BenchReport, _ model: UsageModel, _ window: NSWindow, rounds: Int) async {
