@@ -31,6 +31,7 @@ enum Snapshot {
         let preferences = Preferences.shared
         preferences.isTemporary = true
         preferences.measure = .cost
+        preferences.chart = .bars
         let glances = live ? [("live-glance", LimitCache.load().gauges())]
             : [("glance", sampleGauges(now)), ("glance-empty", emptyGauges), ("glance-full", fullGauges(now))]
         for layout in GlanceLayout.allCases {
@@ -59,6 +60,22 @@ enum Snapshot {
             preferences.measure = .cost
             write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "only-\(range.rawValue)")
         }
+        preferences.chart = .line
+        preferences.palette = .makers
+        for range in DashboardRange.allCases {
+            let data = live ? liveData[range] : sampleDashboard(now, range: range)
+            write(DashboardView(data: data, range: .constant(range)), to: folder, "line-\(range.rawValue)-makers")
+            if range == .month {
+                let day = data?.days.lastIndex { $0.total().cost > 0 }
+                write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "line-day-\(range.rawValue)")
+                write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "line-hours-\(range.rawValue)")
+                preferences.measure = .tokens
+                write(DashboardView(data: data, range: .constant(range)), to: folder, "line-tokens-\(range.rawValue)")
+                preferences.measure = .cost
+                write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "line-only-\(range.rawValue)")
+            }
+        }
+        preferences.chart = .bars
         preferences.palette = .catppuccin
         preferences.layout = .rings
         writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now))), to: folder, "settings")

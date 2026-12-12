@@ -8,6 +8,13 @@ enum GlanceLayout: String, CaseIterable, Identifiable {
     var name: String { rawValue.capitalized }
 }
 
+/// How the dashboard draws its chart.
+enum ChartStyle: String, CaseIterable, Identifiable {
+    case bars, line
+    var id: String { rawValue }
+    var name: String { rawValue.capitalized }
+}
+
 /// The dashboard counts money or tokens.
 enum Measure: String, CaseIterable, Identifiable {
     case cost, tokens
@@ -27,6 +34,7 @@ final class Preferences {
     var palette: Palette { didSet { store?.set(palette.rawValue, forKey: "palette") } }
     var layout: GlanceLayout { didSet { store?.set(layout.rawValue, forKey: "layout") } }
     var texture: Texture { didSet { store?.set(texture.rawValue, forKey: "texture") } }
+    var chart: ChartStyle { didSet { store?.set(chart.rawValue, forKey: "chart") } }
     /// What the dashboard counts.
     var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
     /// Gauges the user doesn't want in the glance, by id.
@@ -44,6 +52,7 @@ final class Preferences {
         palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .catppuccin
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
         texture = store.string(forKey: "texture").flatMap(Texture.init).flatMap { Texture.available.contains($0) ? $0 : nil } ?? .solid
+        chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .bars
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true
