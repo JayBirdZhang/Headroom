@@ -6,6 +6,12 @@ UNITS = ("ms", "bytes", "count", "instructions", "mj", "lines", "seconds")
 NEUTRAL = ("records_added", "records_count", "files_scanned", "bytes_read", "floor_", "frames_count", "dwell_ms",
            "models_dev_json", "idle_seconds", "code.")
 
+# Two copies of one build still differ by up to about 2% from run to run, and by a few pages of memory.
+# A measured change has to be bigger than that to be called better or worse. File sizes and line counts are exact.
+SMALLEST_CHANGE = 0.03
+SMALLEST_MEMORY = 64 * 1024
+EXACT = ("size.", "code.shipped", "db_size_bytes")
+
 
 def percentile(values, p):
     ordered = sorted(values)
@@ -35,7 +41,11 @@ def compare(department, name, baseline, candidate):
     ratio = b / c if c else (1.0 if b == c else None)
     differs = abs(b - c) > spread
     neutral = any(key in f"{department}.{name}" for key in NEUTRAL)
-    verdict = "neutral" if neutral else "same" if not differs else "better" if c < b else "worse"
+    smallest = 0 if any(key in f"{department}.{name}" for key in EXACT) else SMALLEST_CHANGE * abs(b)
+    if "footprint" in name or "peak_delta" in name:
+        smallest = max(smallest, SMALLEST_MEMORY)
+    real = differs and abs(b - c) > smallest
+    verdict = "neutral" if neutral else "same" if not real else "better" if c < b else "worse"
     return {"baseline": baseline, "candidate": candidate, "ratio": ratio, "combined_iqr": spread,
             "exceeds_spread": differs, "verdict": verdict}
 
