@@ -14,8 +14,8 @@ from . import static, stats
 from .sandbox import BENCH, ROOT, ZONE, BenchError, Variant, ensure_fixture, fixture, today
 
 DEPARTMENTS = ["size", "launch", "memory", "idle", "glance", "dashboard", "history", "limits", "code"]
-# -enable-testing lets the driver reach UsageCore's internals.
-BENCH_FLAGS = ["-Xswiftc", "-DHEADROOM_BENCH", "-Xswiftc", "-enable-testing"]
+# -enable-testing lets the driver reach UsageCore's internals; -Osize matches Scripts/build-app.sh.
+BENCH_FLAGS = ["-Xswiftc", "-DHEADROOM_BENCH", "-Xswiftc", "-enable-testing", "-Xswiftc", "-Osize"]
 QUIET_POINTER = ("--demo", "-movesPointer", "<false/>")
 
 
@@ -37,7 +37,7 @@ def build():
         if done.returncode:
             raise BenchError(f"the build failed:\n{done.stdout[-3000:]}")
     app, binary = ROOT / "build/Headroom.app", BENCH / "swift-bench/release/Headroom"
-    if "BenchDriver" in output("nm", str(app / "Contents/MacOS/Headroom")):
+    if "BenchDriver" in output("strings", str(app / "Contents/MacOS/Headroom")):
         raise BenchError("the shipped app has the benchmark driver in it")
     return app, binary
 
