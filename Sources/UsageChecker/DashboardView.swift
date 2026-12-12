@@ -38,7 +38,7 @@ struct DashboardView: View {
                     .font(.system(size: 46, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                Text(hovered.map { $0.date.formatted(.dateTime.weekday(.wide).month().day()) } ?? "at API prices, last \(range.label)")
+                Text(hovered.map { $0.date.formatted(.dateTime.weekday(.wide).month().day()) } ?? "at API prices, last \(range.label)" + (data?.hasUnpriced == true ? ", without models that have no price" : ""))
                     .foregroundStyle(.secondary)
             }
             Spacer()
