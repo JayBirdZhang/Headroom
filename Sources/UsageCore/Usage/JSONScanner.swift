@@ -28,6 +28,13 @@ struct JSONScanner {
     }
 
     @inline(__always)
+    mutating func skipUTF8BOM() {
+        if count - pos >= 3, base[pos] == 0xEF, base[pos + 1] == 0xBB, base[pos + 2] == 0xBF {
+            pos += 3
+        }
+    }
+
+    @inline(__always)
     mutating func skipWhitespace() {
         while pos < count {
             let b = base[pos]

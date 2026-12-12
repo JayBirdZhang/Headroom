@@ -62,6 +62,7 @@ enum GeminiAppAPI {
             guard start < buf.count else { return .malformed }
 
             var scanner = JSONScanner(base: bytes + start, count: buf.count - start)
+            scanner.skipUTF8BOM()
             var allChunksAreObjects = true
             var firstOutcome: UsageOutcome = .none
 

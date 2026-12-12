@@ -1017,7 +1017,7 @@ public actor UsageStore {
             normalizedRoot.removeLast()
         }
 
-        let rootFD = open(normalizedRoot, O_RDONLY | O_DIRECTORY)
+        let rootFD = open(normalizedRoot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         if rootFD < 0 {
             if errno == ENOTDIR, normalizedRoot.hasSuffix(".jsonl"), let st = Self.stamp(normalizedRoot) {
                 try visit(normalizedRoot, st)
@@ -1046,14 +1046,16 @@ public actor UsageStore {
         func scanDirectory(_ dirPath: String, fd: Int32) throws {
             let dirPrefix = dirPath == "/" ? "/" : dirPath + "/"
             var useReaddirFallback = false
+            var gotAnyEntries = false
             while true {
                 let retCount = getattrlistbulk(fd, &attrList, rawBuf, bufSize, 0)
                 if retCount == 0 { break }
                 if retCount < 0 {
                     if errno == EINTR { continue }
-                    if errno == ENOTSUP { useReaddirFallback = true }
+                    if !gotAnyEntries { useReaddirFallback = true }
                     break
                 }
+                gotAnyEntries = true
                 var entryPtr = rawBuf
                 let bufEnd = rawBuf + bufSize
                 for _ in 0..<retCount {

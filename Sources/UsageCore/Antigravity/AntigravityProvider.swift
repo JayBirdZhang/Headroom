@@ -69,6 +69,7 @@ enum AntigravityCLI {
     private static func decodeReport(_ data: Data) -> Report? {
         data.withUnsafeBytes { buf in
             guard var scanner = JSONScanner(buf) else { return nil }
+            scanner.skipUTF8BOM()
             var status: String?
             var response: String?
             var command: Report.Command?

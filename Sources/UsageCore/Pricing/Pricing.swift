@@ -355,6 +355,7 @@ public struct PriceTable: Sendable {
         var prices: [ProviderID: [String: ModelPrice]] = [:]
         let parsedOK: Bool = data.withUnsafeBytes { buf in
             guard var scanner = JSONScanner(buf) else { return false }
+            scanner.skipUTF8BOM()
             let ok = scanner.scanObject(depth: 0) { key, s in
                 let provider: ProviderID?
                 if s.equals(key, ascii: "anthropic") {

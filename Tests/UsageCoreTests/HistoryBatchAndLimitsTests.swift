@@ -552,3 +552,60 @@ private func assistantJSON(
     #expect(throws: ProviderError.self) { try GeminiAppAPI.windows(from: Data(#"[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"pools":"bad"}}}}}]"#.utf8)) }
     #expect(throws: ProviderError.self) { try GeminiAppAPI.windows(from: Data(#"[{"data":{"viewer":{}}}] trailing"#.utf8)) }
 }
+
+@Test func streamingParsersAcceptLeadingUTF8BOM() throws {
+    let bom = Data([0xEF, 0xBB, 0xBF])
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+
+    let claude = bom + Data(#"{"five_hour":{"utilization":42.5,"resets_at":"2026-09-30T16:50:26Z"}}"#.utf8)
+    let claudeResp = try ClaudeUsageAPI.decodeUsage(claude)
+    #expect(claudeResp.fiveHour?.utilization == 42.5)
+
+    let agy = bom + Data(#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.8}]}]}}}"#.utf8)
+    let agySnap = try AntigravityCLI.snapshot(fromUsageReport: agy, now: now)
+    #expect(agySnap.windows.count == 1)
+
+    let prices = bom + Data(#"{"anthropic":{"models":{"claude-opus-4-6":{"cost":{"input":5,"output":25}}}}}"#.utf8)
+    let table = try PriceTable.parse(prices, fetchedAt: now)
+    #expect(table.prices[.claude]?["claude-opus-4-6"]?.input == 5)
+
+    let gemini = bom + Data(#"[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"pools":[{"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.4}]}}}}}]"#.utf8)
+    let gWins = try #require(try GeminiAppAPI.windows(from: gemini))
+    #expect(gWins.count == 1 && gWins[0].usedPercent == 40)
+}
+
+@Test func walkJSONLDoesNotFollowSymlinkedRoot() throws {
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.appendingPathComponent("headroom-symlink-root-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: base) }
+    let realDir = base.appendingPathComponent("real")
+    let linkDir = base.appendingPathComponent("link")
+    try fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: realDir.appendingPathComponent("a.jsonl"))
+    try fm.createSymbolicLink(at: linkDir, withDestinationURL: realDir)
+
+    var visited: [String] = []
+    try UsageStore.walkJSONL(linkDir.path) { path, _ in visited.append(path) }
+    #expect(visited.isEmpty)
+}
+
+@Test func statBatchAddNewMessageMatchesContributionsExactly() {
+    let stats = MessageStats(
+        t: ["t1": "Read", "t2": "Bash", "t3": "Read"],
+        s: 1_790_000_000_000,
+        e: 1_790_000_004_000,
+        r: 1_790_000_001_000,
+        p: 1_790_000_002_000,
+        h: 14
+    )
+    let tokens = TokenCounts(input: 500, output: 120, cacheWrite: 200, cacheRead: 1000)
+
+    var batch = StatBatch()
+    batch.addNewMessage(day: "2026-09-25", provider: .claude, model: "claude-opus-4-6", stats: stats, tokens: tokens)
+
+    let ref = stats.contributions(tokens: tokens)
+    let gotSums = Dictionary(uniqueKeysWithValues: batch.sums.map { ($0.key.key, $0.value) })
+    #expect(gotSums == ref)
+    let maxSlot = StatBatch.Slot(day: "2026-09-25", provider: .claude, model: "claude-opus-4-6", key: StatKey.contextMax)
+    #expect(batch.maxima[maxSlot] == tokens.context)
+}
