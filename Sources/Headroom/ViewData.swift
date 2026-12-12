@@ -51,8 +51,8 @@ struct Headline: Equatable {
 
     static func make(_ gauges: [Gauge], now: Date = Date(), calendar: Calendar = .current) -> Headline {
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
-        let active = gauges.filter { $0.problem == nil }
-        let limits = active.flatMap(\.limits)
+        // A reading that can't be renewed still holds until its reset, so it can warn. It just can't promise.
+        let limits = gauges.flatMap(\.limits), active = gauges.filter { $0.problem == nil }
         if let limit = limits.first(where: { $0.isUsedUp && $0.window == .fiveHour }) {
             return Headline(subject: limit.name, warning: "is paused" + (limit.resetsAt.map { " until \(When.time($0, calendar: calendar))" } ?? ""))
         }

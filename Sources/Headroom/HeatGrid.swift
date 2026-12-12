@@ -12,8 +12,6 @@ struct HeatGrid: View {
     var only: ModelFamily?
     @Binding var pointed: Cell?
 
-    @Environment(\.colorScheme) private var scheme
-
     private static let initials = ["M", "T", "W", "T", "F", "S", "S"]
     private static let gap: CGFloat = 3
     private static let label: CGFloat = 20
@@ -33,11 +31,12 @@ struct HeatGrid: View {
                             .frame(height: step - Self.gap)
                             .offset(y: CGFloat(day) * step)
                         ForEach(0..<24, id: \.self) { hour in
-                            RoundedRectangle(cornerRadius: 3)
+                            Rectangle()
                                 .fill(fill(heat[day][hour], peak: peak))
+                                .background(.black)
                                 .overlay {
                                     if pointed == Cell(day: day, hour: hour) {
-                                        RoundedRectangle(cornerRadius: 4).strokeBorder(Surface.primary, lineWidth: 1.5).padding(-2)
+                                        Rectangle().strokeBorder(Surface.primary, lineWidth: 1.5).padding(-2.5)
                                     }
                                 }
                                 .frame(width: step - Self.gap, height: step - Self.gap)
@@ -70,7 +69,7 @@ struct HeatGrid: View {
 
     /// The whole story of one cell, which the colour alone can't tell.
     private var caption: String {
-        guard let pointed else { return "\(scheme == .dark ? "Brighter" : "Darker") means more tokens" + (only == nil ? ", in the color of the model used most" : "") }
+        guard let pointed else { return "Brighter means more tokens" + (only == nil ? ", in the color of the model used most" : "") }
         let name = Calendar(identifier: .gregorian).weekdaySymbols[(pointed.day + 1) % 7]
         let when = "\(name)s, \(hourLabel(pointed.hour)) to \(hourLabel(pointed.hour + 1))"
         let cell = heat[pointed.day][pointed.hour], value = Self.sum(cell)

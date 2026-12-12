@@ -8,6 +8,8 @@ Build with `./Scripts/build-app.sh`. Needs macOS 14 and Swift 6.
 
 Built on [Tinybar](https://github.com/ThiloReintjes/tinybar) (MIT).
 
-Colors come from [Rosé Pine](https://rosepinetheme.com) (MIT), [Catppuccin](https://catppuccin.com) (MIT),
-[Flexoki](https://stephango.com/flexoki) (MIT) and [Tokyo Night](https://github.com/folke/tokyonight.nvim) (Apache 2.0),
-plus two of our own, Lagoon and Orchid, that also keep every pair of models apart for color-blind eyes.
+How it should look, and why, is in `docs/DESIGN.md`.
+
+Colors come from [Catppuccin](https://catppuccin.com) (MIT) and
+[Tokyo Night](https://github.com/folke/tokyonight.nvim) (Apache 2.0). Apple uses the system's own colors.
+Lagoon, Orchid and Makers are our own; the first two also keep every pair of models apart for color-blind eyes.

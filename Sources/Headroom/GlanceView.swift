@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What opens when the pointer rests on the notch: a sentence with the answer, the five-hour limit of
-/// each app drawn large, with its weekly limit as a thin line around or beside it.
+/// each app drawn large, with its weekly limit as a row of smaller segments around or beside it.
 struct GlanceView: View {
     var gauges: [Gauge]
     var layout: GlanceLayout
@@ -32,7 +32,7 @@ struct GlanceView: View {
     private var headline: some View {
         let headline = Headline.make(gauges)
         return (Text(headline.subject.isEmpty ? "" : headline.subject + " ")
-            + Text(headline.warning).foregroundStyle(Surface.warningOnBlack)
+            + Text(headline.warning).foregroundStyle(Surface.warning)
             + Text(headline.rest))
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(.white)
@@ -46,13 +46,13 @@ struct GlanceView: View {
         return HStack(spacing: 9) {
             ForEach(families) { family in
                 HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 1.5).fill(Preferences.shared.palette.onBlack(family)).frame(width: 8, height: 8)
+                    Rectangle().fill(Preferences.shared.palette.color(family)).frame(width: 8, height: 8)
                     Text(family.name)
                 }
             }
             HStack(spacing: 4) {
                 switch layout {
-                case .rings: Capsule().fill(.white).frame(width: 2, height: 10)
+                case .rings: Rectangle().fill(.white).frame(width: 2, height: 10)
                 case .meters: PaceMark().fill(.white).frame(width: 5, height: 7)
                 }
                 Text("Steady use")
@@ -66,17 +66,17 @@ struct GlanceView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(.white.opacity(hover == .dashboard ? 0.28 : 0.14), in: .rect(cornerRadius: 8))
+            .background(hover == .dashboard ? Surface.chosen : Surface.raised, in: .rect(cornerRadius: 8))
             Image(systemName: "gearshape")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white.opacity(hover == .settings ? 1 : 0.65))
                 .frame(width: Self.gear.width, height: Self.gear.height)
-                .background(.white.opacity(hover == .settings ? 0.2 : 0), in: .rect(cornerRadius: 8))
+                .background(Surface.chosen.opacity(hover == .settings ? 1 : 0), in: .rect(cornerRadius: 8))
                 .padding(.leading, -4)
                 .padding(.trailing, Self.gear.minX - Self.padding)
         }
         .font(.system(size: 11))
-        .foregroundStyle(.white.opacity(0.65))
+        .foregroundStyle(Surface.secondary)
         .lineLimit(1)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, Self.gear.minY)
@@ -118,9 +118,9 @@ extension Gauge {
         // Without history there's no model to name, so the level is plain white.
         guard total > 0 else {
             let palette = Preferences.shared.palette
-            return [(palette == .makers && id == "gemini" ? palette.onBlack(.neon) : Color(hex: 0xD4D4D8), 1)]
+            return [(palette == .makers && id == "gemini" ? palette.color(.neon) : Color(hex: 0xD4D4D8), 1)]
         }
-        return parts.map { (Preferences.shared.palette.onBlack($0.family), $0.share / total) }
+        return parts.map { (Preferences.shared.palette.color($0.family), $0.share / total) }
     }
 }
 
@@ -155,7 +155,7 @@ struct GaugeColumn: View {
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                 Text(gauge.status).font(.system(size: 11))
-                    .foregroundStyle(gauge.fiveHour.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65))
+                    .foregroundStyle(gauge.fiveHour.needsAttention ? Surface.warning : Surface.secondary)
             }
             .padding(.top, 8)
         }
@@ -169,14 +169,13 @@ struct GaugeColumn: View {
         let lit = gauge.fiveHour.lit(of: RingTicks.count)
         return ZStack {
             ForEach(Array(gauge.weeks.enumerated()), id: \.offset) { i, week in
-                ThinRing(level: isFilled ? week.limit.level : 0)
-                    .stroke(week.limit.ink, style: StrokeStyle(lineWidth: ThinRing.line, lineCap: .round))
-                    .background { Circle().stroke(.white.opacity(0.16), lineWidth: ThinRing.line) }
-                    .padding(ThinRing.line / 2 + CGFloat(i) * 5)
-                    .modifier(Filling(isFilled: isFilled, level: week.limit.level))
+                let lit = week.limit.lit(of: RingTicks.count)
+                WeekRing(level: isFilled ? Double(lit) : 0, color: week.limit.ink)
+                    .modifier(Filling(isFilled: isFilled, lit: lit))
+                    .padding(CGFloat(i) * 4.5)
             }
             RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: gauge.fiveHour.pace, colors: gauge.colors)
-                .modifier(Filling(isFilled: isFilled, level: Double(lit)))
+                .modifier(Filling(isFilled: isFilled, lit: lit))
                 .padding(10.5)
             VStack(spacing: 1) {
                 Text(gauge.fiveHour.percent).font(.figure(19)).foregroundStyle(.white)
@@ -199,14 +198,13 @@ struct GaugeColumn: View {
             .padding(.leading, MeterBlocks.margin)
             HStack(spacing: 3) {
                 MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.fiveHour.pace, colors: gauge.colors)
-                    .modifier(Filling(isFilled: isFilled, level: Double(lit)))
+                    .modifier(Filling(isFilled: isFilled, lit: lit))
                     .padding(.trailing, 2)
                 ForEach(Array(gauge.weeks.enumerated()), id: \.offset) { _, week in
-                    ThinBar(level: isFilled ? week.limit.level : 0)
-                        .fill(week.limit.ink)
-                        .background(.white.opacity(0.16), in: .rect(cornerRadius: 1))
-                        .modifier(Filling(isFilled: isFilled, level: week.limit.level))
-                        .frame(width: 4)
+                    let lit = week.limit.lit(of: MeterBlocks.count)
+                    WeekBlocks(level: isFilled ? Double(lit) : 0, color: week.limit.ink)
+                        .modifier(Filling(isFilled: isFilled, lit: lit))
+                        .frame(width: 5)
                 }
             }
         }
@@ -225,50 +223,58 @@ struct GaugeColumn: View {
 }
 
 private extension Limit {
-    var level: Double { min(max(used ?? 0, 0), 1) }
-    var ink: Color { needsAttention ? Surface.warningOnBlack : .white.opacity(0.7) }
+    var ink: Color { needsAttention ? Surface.warning : Surface.secondary }
 }
 
-/// A weekly limit, around the five hours.
-private struct ThinRing: Shape {
-    static let line: CGFloat = 2.5
+/// A weekly limit around the ring: one short dash for each line inside it.
+private struct WeekRing: View, Animatable {
     var level: Double
-    var animatableData: Double {
+    var color: Color
+    nonisolated var animatableData: Double {
         get { level }
         set { level = newValue }
     }
 
-    func path(in rect: CGRect) -> Path {
-        guard level > 0 else { return Path() }
-        return Path { $0.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * level), clockwise: false) }
+    var body: some View {
+        Canvas { context, size in
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2), turn = 360 / Double(RingTicks.count)
+            for i in 0..<RingTicks.count {
+                let at = Double(i) * turn - 90
+                let dash = Path { $0.addArc(center: middle, radius: size.width / 2 - 1.25, startAngle: .degrees(at - turn * 0.34), endAngle: .degrees(at + turn * 0.34), clockwise: false) }
+                context.stroke(dash, with: .color(level >= Double(i) + 0.5 ? color : Surface.unlit), lineWidth: 2.5)
+            }
+        }
     }
 }
 
-/// A weekly limit, beside the five hours.
-private struct ThinBar: Shape {
+/// A weekly limit beside the meter, in the same rows.
+private struct WeekBlocks: View, Animatable {
     var level: Double
-    var animatableData: Double {
+    var color: Color
+    nonisolated var animatableData: Double {
         get { level }
         set { level = newValue }
     }
 
-    func path(in rect: CGRect) -> Path {
-        guard level > 0 else { return Path() }
-        let height = max(rect.height * level, 1.5)
-        return Path(roundedRect: CGRect(x: rect.minX, y: rect.maxY - height, width: rect.width, height: height), cornerRadius: 1)
+    var body: some View {
+        Canvas { context, size in
+            for i in 0..<MeterBlocks.count {
+                context.fill(Path(MeterBlocks.row(i, in: size)), with: .color(level >= Double(i) + 0.5 ? color : Surface.unlit))
+            }
+        }
     }
 }
 
 /// Every level gets there together, one step after another, in about the time the panel takes to open.
 private struct Filling: ViewModifier {
     var isFilled: Bool
-    var level: Double
+    var lit: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.24), value: isFilled)
-            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: level)
+            .animation(reduceMotion ? nil : .linear(duration: 0.2), value: lit)
     }
 }
 
@@ -298,14 +304,14 @@ private struct RingTicks: View, Animatable {
                 }
             }
             for i in 0..<Self.count {
-                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / Double(max(lit, 1))) : .white.opacity(0.18)
+                let color = level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / Double(max(lit, 1))) : Surface.unlit
                 context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 9, to: outer), with: .color(color),
-                               style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                               lineWidth: 3)
             }
             if let pace {
                 // Between two lines, so it never hides one.
                 let turn = ((min(max(pace, 0), 0.999) * Double(Self.count)).rounded(.down) + 0.5) / Double(Self.count)
-                context.stroke(line(at: turn, from: outer - 12.5, to: outer + 1.5), with: .color(.white), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                context.stroke(line(at: turn, from: outer - 12.5, to: outer + 1.5), with: .color(.white), lineWidth: 2)
             }
         }
     }
@@ -325,6 +331,11 @@ private struct RingTicks: View, Animatable {
 private struct MeterBlocks: View, Animatable {
     static let count = 20
     private static let gap: CGFloat = 1.5
+    static func row(_ i: Int, in size: CGSize) -> CGRect {
+        let step = (size.height + gap) / CGFloat(count)
+        return CGRect(x: 0, y: size.height - CGFloat(i + 1) * step + gap, width: size.width, height: step - gap)
+    }
+
     /// Room beside the blocks for the pace mark.
     static let margin: CGFloat = 8
 
@@ -338,11 +349,11 @@ private struct MeterBlocks: View, Animatable {
 
     var body: some View {
         Canvas { context, size in
-            let left = Self.margin, wide = size.width - left, step = (size.height + Self.gap) / CGFloat(Self.count)
+            let left = Self.margin, wide = size.width - left
             for i in 0..<Self.count {
-                let y = size.height - CGFloat(i + 1) * step + Self.gap, height = step - Self.gap
+                let row = Self.row(i, in: size), y = row.minY, height = row.height
                 guard level >= Double(i) + 0.5 else {
-                    context.fill(Path(CGRect(x: left, y: y, width: wide, height: height)), with: .color(.white.opacity(0.14)))
+                    context.fill(Path(CGRect(x: left, y: y, width: wide, height: height)), with: .color(Surface.unlit))
                     continue
                 }
                 var x: CGFloat = 0

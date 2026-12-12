@@ -157,6 +157,9 @@ struct GlanceShell: View {
             isOpen: state.isOpen, hover: state.hover)
             .opacity(state.isOpen ? 1 : 0)
             .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
+            .background(alignment: .top) {
+                Backdrop(quiet: state.notch.height, radius: 30).frame(width: open.width, height: open.height)
+            }
             .background(.black)
             .clipShape(NotchShape(flare: Self.flare, radius: state.isOpen ? 30 : 10))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
