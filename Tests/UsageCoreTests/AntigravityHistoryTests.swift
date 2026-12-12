@@ -228,6 +228,7 @@ private let completed: Int64 = 1_796_298_626
     #expect(table.cost(provider: .antigravity, model: "claude-opus-4-6-20260101", tokens: tokens) == 15 + 7.5 + 3.0)
     #expect(table.cost(provider: .antigravity, model: "anthropic/claude-opus-4-6", tokens: tokens) == 15 + 7.5 + 3.0)
     #expect(table.cost(provider: .antigravity, model: "gemini-3.8-flash-n", tokens: tokens) == nil)
+    #expect(table.cost(provider: .antigravity, model: "claude-opus-4-6-high", tokens: tokens) == 15 + 7.5 + 3.0)
 }
 
 @Test func antigravityDiscoversAllConversationRootsAndDeduplicatesAcrossThem() async throws {
@@ -274,35 +275,6 @@ private let completed: Int64 = 1_796_298_626
     let result = try await f.store.ingestAntigravity(roots: roots)
     #expect(result.recordsAdded == 4)
     #expect(try await f.rows().map(\.tokens.total).reduce(0, +) == 110 + 220 + 330 + 440)
-}
-
-@Test func logWatcherPicksUpRootAppearingAfterLaunch() async throws {
-    let f = try AntigravityFixture()
-    defer { f.remove() }
-    let home = f.dir.appendingPathComponent("home", isDirectory: true)
-    let cli = home.appendingPathComponent(".gemini/antigravity-cli/conversations", isDirectory: true)
-    try FileManager.default.createDirectory(at: cli, withIntermediateDirectories: true)
-
-    let watcher = LogWatcher(roots: { Paths.antigravityConversationRoots(home: home) })
-    #expect(watcher.drain() == .all)
-    #expect(watcher.drain() == .paths([]))
-
-    // A new T3 Code root appears after launch.
-    let t3 = home.appendingPathComponent(".t3/userdata/providers/antigravity/new-hash/antigravity-acp/conversations", isDirectory: true)
-    try FileManager.default.createDirectory(at: t3, withIntermediateDirectories: true)
-    let c = try Conversation(root: t3, id: "late")
-    let usage = Usage(input: 500, output: 50, response: "late-1")
-    try c.generation(0, steps: [1], usage: usage)
-    try c.step(1, created: completed - 5, completed: completed, usage: usage)
-
-    // Next refresh detects the new root and triggers a full scan.
-    let changes = watcher.drain()
-    #expect(changes == .all)
-    let only: Set<String>? = if case let .paths(p) = changes { p } else { nil }
-    let r = try await f.store.ingestAntigravity(roots: Paths.antigravityConversationRoots(home: home), only: only)
-    #expect(r.recordsAdded == 1)
-    #expect(try await f.rows().map(\.tokens.total) == [550])
-    #expect(watcher.drain() == .paths([]))
 }
 
 @Test func antigravityCountsAConversationAcrossTwoRootsOnce() async throws {

@@ -62,11 +62,18 @@ func usage() async throws {
     let store = try UsageStore(path: dbURL)
     let pricing = PricingService()
     let prices = await pricing.refreshIfNeeded()
-    let rows = try await store.daily(since: DayKey.daysAgo(29))
-    for range in UsageRange.allCases {
-        let s = UsageSummary.build(rows: rows, range: range, prices: prices)
-        print("\(range.label): \(Format.tokens(s.totalTokens)) tokens, \(Format.cost(s.cost))\(s.hasUnpriced ? " (+unpriced)" : "")")
-        for m in s.models.prefix(4) { print("   model   \(m.name): \(Format.tokens(m.tokens)) \(Format.cost(m.cost))") }
+    for days in [1, 7, 30] {
+        var models: [String: (tokens: Int64, cost: Double?)] = [:]
+        for row in try await store.daily(since: DayKey.daysAgo(days - 1)) {
+            let sum = models["\(row.provider.rawValue) \(row.model)"] ?? (0, nil)
+            let cost = prices.cost(row)
+            models["\(row.provider.rawValue) \(row.model)"] = (
+                sum.tokens + row.tokens.total, cost == nil ? sum.cost : (sum.cost ?? 0) + cost!)
+        }
+        print("\(days)d: \(Format.cost(models.values.reduce(0) { $0 + ($1.cost ?? 0) }))")
+        for (name, sum) in models.sorted(by: { $0.value.tokens > $1.value.tokens }) {
+            print("   \(name): \(Format.tokens(sum.tokens)) \(Format.cost(sum.cost))")
+        }
     }
 }
 

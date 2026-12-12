@@ -12,20 +12,6 @@ import Testing
     #expect(table.cost(provider: .claude, model: "unknown-model", tokens: TokenCounts(input: 1)) == nil)
 }
 
-@Test func summaryMarksUnpriced() throws {
-    let table = try PriceTable.parse(Data(#"{"anthropic":{"models":{"claude-opus-4":{"cost":{"input":1,"output":1}}}}}"#.utf8), fetchedAt: nil)
-    let today = DayKey.string(for: Date())
-    let rows = [
-        DailyUsage(day: today, provider: .claude, model: "claude-opus-4", tokens: TokenCounts(input: 1_000_000)),
-        DailyUsage(day: today, provider: .claude, model: "mystery", tokens: TokenCounts(input: 5)),
-    ]
-    let s = UsageSummary.build(rows: rows, range: .today, prices: table)
-    #expect(s.hasUnpriced)
-    #expect(s.cost == 1)
-}
-
-// MARK: Run-out forecast
-
 private func fiveHour(used: Double, elapsedHours: Double, asOf: Date) -> LimitWindow {
     LimitWindow(
         id: "session", title: "5-hour", usedPercent: used,

@@ -35,13 +35,18 @@ extension UsageStore {
             // A database that can't be read now keeps its cursor and is tried on its next change.
             if let reading = AntigravityHistory.read(database: URL(fileURLWithPath: file.path), from: file.next) {
                 try db.transaction {
+                    var hours = StatBatch()
                     for row in reading.rows {
                         try db.run("INSERT OR IGNORE INTO antigravity_response (key) VALUES (?)", [.text(row.key)])
                         guard db.changes > 0 else { continue }
                         try addTokens(day: DayKey.string(for: row.record.timestamp), provider: .antigravity,
                                       model: row.record.model, row.record.tokens)
+                        let hour = StatKey.hourTokens(Calendar.current.component(.hour, from: row.record.timestamp))
+                        hours.add(StatEvent(timestamp: row.record.timestamp, values: [hour: row.record.tokens.total]),
+                                  provider: .antigravity, model: row.record.model)
                         result.recordsAdded += 1
                     }
+                    try write(hours)
                     try db.run("INSERT OR REPLACE INTO antigravity_cursor (path, inode, stamp, next) VALUES (?, ?, ?, ?)",
                                [.text(file.path), .int(file.inode), .text(file.stamp), .int(reading.next)])
                 }

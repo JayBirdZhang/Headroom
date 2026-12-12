@@ -9,4 +9,5 @@ let package = Package(
         .executableTarget(name: "UsageChecker", dependencies: ["UsageCore"]),
         .executableTarget(name: "usage-cli", dependencies: ["UsageCore"]),
         .testTarget(name: "UsageCoreTests", dependencies: ["UsageCore"]),
+        .testTarget(name: "UsageCheckerTests", dependencies: ["UsageChecker", "UsageCore"]),
     ])
