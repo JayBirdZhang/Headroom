@@ -348,7 +348,7 @@ enum MessageData {
     ) rethrows -> (model: Int64, tokens: TokenCounts, stats: MessageStats?)? {
         var reader = ByteReader(bytes)
         guard let (model, tokens) = usage(&reader), let flags = reader.byte() else { return nil }
-        guard flags & 1 != 0 else { return (model, tokens, nil) }
+        guard flags & 1 != 0 else { return flags == 0 && reader.isAtEnd ? (model, tokens, nil) : nil }
         var count = Int(flags >> 4)
         if count == 15 {
             guard let more = reader.varint().flatMap({ Int(exactly: $0) }) else { return nil }
