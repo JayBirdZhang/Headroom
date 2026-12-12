@@ -157,5 +157,38 @@
       "claude_usage_peak_memory": 12.25,
       "parts_1x": 1.51
     }
+  },
+  {
+    "id": "step-02-appkit-greeting",
+    "timestamp": "2026-12-12T03:24:30-08:00",
+    "commit": "96048c6",
+    "status": "kept",
+    "model": "gemini-4-neon",
+    "provider": "google",
+    "reviewed_by": "claude-sonnet-5-5",
+    "title": "Render 2.2s launch Greeting in pure AppKit/CoreAnimation (no SwiftUI hosting view at launch)",
+    "notes": "Cross-company reviewed by Claude Sonnet 5.5; fixed presentation-layer path animation, discrete keyTimes=[0,t,1], Dither tiling readiness, and UsageModel(showing:) LimitCache read. Pixel MAE vs SwiftUI Greeting: 0.080/255 (solid), 0.115/255 (dither).",
+    "metrics": {
+      "launch": {
+        "window_visible_ms": 114.1,
+        "inside_panel_ordered_front_ms": 92.1,
+        "cpu_ms": 59.0,
+        "greeting_open_peak_phys_footprint_bytes": 16320000,
+        "phys_footprint_bytes": 15600000,
+        "peak_phys_footprint_bytes": 16340000
+      },
+      "idle": {
+        "idle_cpu_ms": 1.39,
+        "idle_interrupt_wakeups_count": 5,
+        "idle_pkg_wakeups_count": 1,
+        "idle_phys_footprint_bytes": 13060000
+      }
+    },
+    "speedups_vs_baseline": {
+      "launch_peak_memory": 5.13,
+      "launch_settled_memory": 1.99,
+      "launch_cpu": 1.96,
+      "idle_memory": 2.14
+    }
   }
 ]
