@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Measures the platform floor: an empty AppKit and an empty SwiftUI accessory app, built and
+bundled the way Headroom is, in a plain and a size-optimised release.
+
+    Scripts/bench-floors [--runs 5] [--idle-seconds 5] [--out floors.json]
+    Scripts/bench-floors --swift-flags "-Xswiftc -Osize" --strip=-x   # Headroom's final flags
+
+The optimised build takes --swift-flags and --strip, so the floor can be rebuilt with whatever
+Headroom ships with. Everything it writes is under .build/bench. It opens its own small black
+windows for a moment, and only ever signals the processes it started.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import plistlib
+import shlex
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CONTROLS = ROOT / "Scripts" / "bench" / "controls"
+WORK = ROOT / ".build" / "bench" / "floors"
+SANDBOX = ROOT / ".build" / "bench" / "floor-sandbox"
+
+APPS = {"empty-appkit": "EmptyAppKit", "empty-swiftui": "EmptySwiftUI"}
+OPTIMIZED_FLAGS = "-Xswiftc -Osize -Xlinker -dead_strip"
+# No arguments to strip removes every symbol it can; -x would keep the global ones.
+OPTIMIZED_STRIP = ""
+# Timestamps that only mean something next to the spawn time.
+ABSOLUTE = {"launch.main_uptime_ns", "launch.launched_uptime_ns"}
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def output(*command, **options):
+    result = subprocess.run([str(c) for c in command], capture_output=True, text=True, **options)
+    if result.returncode != 0:
+        sys.exit(f"failed: {shlex.join(str(c) for c in command)}\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def build(app, flags):
+    """A release build from an empty scratch directory. Returns the binary and the seconds."""
+    name, config = app
+    package = CONTROLS / name
+    scratch = WORK / "build" / f"{name}-{config}"
+    shutil.rmtree(scratch, ignore_errors=True)
+    command = ["swift", "build", "-c", "release", "--package-path", package, "--scratch-path", scratch, *flags]
+    # SwiftPM caches compiled manifests outside the scratch directory; warm that before timing.
+    output("swift", "package", "--package-path", package, "--scratch-path", scratch, "dump-package")
+    shutil.rmtree(scratch, ignore_errors=True)
+    start = time.monotonic()
+    output(*command)
+    seconds = time.monotonic() - start
+    return Path(output(*command, "--show-bin-path").strip()) / APPS[name], seconds
+
+
+def bundle(name, config, binary, strip):
+    """The same layout as build/Headroom.app, ad-hoc signed. `strip` is None to leave symbols in."""
+    executable = APPS[name]
+    app = WORK / "apps" / config / f"{executable}.app"
+    shutil.rmtree(app, ignore_errors=True)
+    macos = app / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    shutil.copy2(binary, macos / executable)
+    with open(app / "Contents" / "Info.plist", "wb") as file:
+        plistlib.dump({
+            "CFBundleExecutable": executable,
+            "CFBundleIdentifier": f"local.headroom.floor.{name}",
+            "CFBundleName": executable,
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "1",
+            "LSMinimumSystemVersion": "14.0",
+            "LSUIElement": True,
+        }, file)
+    if strip is not None:
+        output("strip", *strip, macos / executable)
+    output("codesign", "--force", "--sign", "-", app)
+    return app
+
+
+def sizes(app):
+    executable = app / "Contents" / "MacOS" / app.stem
+    segments, sections = {}, {}
+    segment = None
+    for line in output("size", "-m", executable).splitlines():
+        words = line.split()
+        if words[:1] == ["Segment"]:
+            segment = words[1].rstrip(":")
+            if segment != "__PAGEZERO":
+                segments[segment] = int(words[2])
+        elif words[:1] == ["Section"] and segment:
+            sections[f"{segment},{words[1].rstrip(':')}"] = int(words[2])
+    zipped = app.with_suffix(".zip")
+    zipped.unlink(missing_ok=True)
+    output("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, zipped)
+    libraries = output("otool", "-L", executable)
+    return {
+        "binary_bytes": executable.stat().st_size,
+        "bundle_bytes": sum(f.stat().st_size for f in app.rglob("*") if f.is_file()),
+        "zipped_bytes": zipped.stat().st_size,
+        "segment_bytes": segments,
+        "text_section_bytes": sections.get("__TEXT,__text", 0),
+        "links_swiftui": "SwiftUI.framework" in libraries,
+    }
+
+
+def run(app, idle_seconds, settle_seconds):
+    """One launch of a bundle's binary with its own empty home."""
+    executable = app / "Contents" / "MacOS" / app.stem
+    environment = dict(os.environ, HOME=str(SANDBOX), CFFIXED_USER_HOME=str(SANDBOX))
+    command = [str(executable), "--bench-floor",
+               "--idle-seconds", str(idle_seconds), "--settle-seconds", str(settle_seconds)]
+    spawned = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+    process = subprocess.Popen(command, env=environment, cwd=SANDBOX, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        stdout, stderr = process.communicate(timeout=idle_seconds + 5 * settle_seconds + 60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if process.returncode != 0:
+        sys.exit(f"{app.name} exited {process.returncode}\n{stderr}")
+    report = json.loads(stdout)
+    launch = report["launch"]
+    launch["spawn_to_main_ms"] = (launch["main_uptime_ns"] - spawned) / 1e6
+    launch["spawn_to_launched_ms"] = (launch["launched_uptime_ns"] - spawned) / 1e6
+    return report
+
+
+def leaves(value, prefix=""):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from leaves(child, f"{prefix}{key}.")
+    else:
+        yield prefix[:-1], value
+
+
+def summarise(runs):
+    """Median and interquartile range of every number, nested as the runs are."""
+    summary = {}
+    flat = [dict(leaves(r)) for r in runs]
+    for path in flat[0]:
+        if path in ABSOLUTE:
+            continue
+        values = [f[path] for f in flat]
+        q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive") if len(values) > 1 else values * 3
+        node = summary
+        *parents, key = path.split(".")
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node[key] = {"median": round(statistics.median(values), 3), "iqr": round(q3 - q1, 3)}
+    return summary
+
+
+def machine():
+    return {
+        "model": output("sysctl", "-n", "hw.model").strip(),
+        "chip": output("sysctl", "-n", "machdep.cpu.brand_string").strip(),
+        "macos": output("sw_vers", "-productVersion").strip(),
+        "macos_build": output("sw_vers", "-buildVersion").strip(),
+        "swift": output("swift", "--version").splitlines()[0],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--runs", type=int, default=5, help="measured runs of each bundle (default 5)")
+    parser.add_argument("--idle-seconds", type=float, default=5)
+    parser.add_argument("--settle-seconds", type=float, default=1,
+                        help="wait before idle, and before each memory reading")
+    parser.add_argument("--out", type=Path, help="write the JSON report here instead of stdout")
+    parser.add_argument("--swift-flags", default=OPTIMIZED_FLAGS,
+                        help=f"swift build flags for optimized_release (default: {OPTIMIZED_FLAGS})")
+    parser.add_argument("--strip", default=OPTIMIZED_STRIP,
+                        help="strip arguments for optimized_release, or 'none' (default: no arguments)")
+    # argparse takes a lone "-x" for an option of its own.
+    arguments = sys.argv[1:]
+    for index in range(len(arguments) - 2, -1, -1):
+        if arguments[index] in ("--strip", "--swift-flags"):
+            arguments[index:index + 2] = [f"{arguments[index]}={arguments[index + 1]}"]
+    options = parser.parse_args(arguments)
+    if options.runs < 1:
+        parser.error("--runs must be at least 1")
+
+    configs = {
+        "default_release": ([], None),
+        "optimized_release": (shlex.split(options.swift_flags),
+                              None if options.strip == "none" else shlex.split(options.strip)),
+    }
+    SANDBOX.mkdir(parents=True, exist_ok=True)
+    # Raise instead of dying, so a running control is killed on the way out.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
+
+    report = {
+        "schema_version": 1,
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "machine": machine(),
+        "settings": {"runs": options.runs, "warmup_runs": 1, "idle_seconds": options.idle_seconds,
+                     "settle_seconds": options.settle_seconds},
+        "controls": {name: {} for name in APPS},
+    }
+    apps = {}
+    for config, (flags, strip) in configs.items():
+        for name in APPS:
+            log(f"building {name} {config}")
+            binary, seconds = build((name, config), flags)
+            apps[name, config] = app = bundle(name, config, binary, strip)
+            report["controls"][name][config] = {
+                "build": {"swift_flags": flags, "strip_args": strip, "clean_build_seconds": round(seconds, 2)},
+                "size": sizes(app),
+            }
+
+    # The first launch of a freshly signed app is much slower than the rest, so it isn't counted.
+    runs = {key: [] for key in apps}
+    for index in range(options.runs + 1):
+        log("warm-up run" if index == 0 else f"run {index} of {options.runs}")
+        # Taking turns, so a busy moment on this Mac doesn't land on one app only.
+        for key, app in apps.items():
+            result = run(app, options.idle_seconds, options.settle_seconds)
+            if index > 0:
+                runs[key].append(result)
+    for (name, config), results in runs.items():
+        report["controls"][name][config]["runtime"] = {"summary": summarise(results), "runs": results}
+
+    text = json.dumps(report, indent=2) + "\n"
+    if options.out:
+        options.out.parent.mkdir(parents=True, exist_ok=True)
+        options.out.write_text(text)
+        log(f"wrote {options.out}")
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()
