@@ -109,7 +109,7 @@ final class UsageModel {
     }
 
     private func syncAntigravityState() {
-        antigravityNeedsSignIn = limits.problems[.antigravity] == "Sign in"
+        antigravityNeedsSignIn = limits.problems[.antigravity] == Gauge.signIn
     }
 
     func setGauges(_ next: [Gauge]) {
