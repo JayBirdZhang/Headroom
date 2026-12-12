@@ -1,26 +1,27 @@
 # Plan
 
 ## What it shows
-**Glance (hover the notch):** one headline sentence, then each app's five-hour limit drawn as 20
-blocks of 5% or a ring of 40 lines (Meters or Rings, chosen in Settings). They are coloured by
+**Glance (hover the notch):** each app's five-hour limit drawn as 20 blocks of 5% or a ring of 40
+lines (Meters or Rings, chosen in Settings), with the time left until it resets. They are coloured by
 which models used the window, estimated from this Mac's history, with a small mark where steady use
-would be. Pointing at one turns it into the weekly limit; Antigravity's also names how much of
-Claude's separate allowance is used. Red only means a limit runs out early or is used up. Click anywhere
-for the dashboard, or the gear for Settings.
+would be. Pointing at one turns it into the weekly limit; Antigravity's also lights one segment at the
+level of Claude's separate allowance. A sentence appears on top only when a limit is used up or will run
+out early, and red only means that. Click anywhere for the dashboard, the gear for Settings, or the power
+button to quit.
 
 **Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks
 stacked by model that can show cost or tokens, a model list that filters everything, density by
 weekday and hour, and agent time, tool calls and lines changed. Point at a day to see that day;
 click it to see its hours.
 
-**Settings (the gear):** look (Meters or Rings), palette, background (Solid, Dither, Glass or Glass fade; also in the notch's right-click menu), which limits to show, alerts, moving the
+**Settings (the gear):** look (Meters or Rings), palette, background (Solid or Glass fade; also in the notch's right-click menu), chart (Bars or Line), which limits to show and their sign-ins, alerts, moving the
 pointer out from behind the notch, and open at login.
 
 ## Where numbers come from
 | | Limits | Tokens and cost |
 |---|---|---|
 | Claude | Claude Code's login, Anthropic's usage endpoint | `~/.claude/projects` |
-| Gemini app | gemini.google.com's own usage request, with the browser login | not available |
+| Gemini app | gemini.google.com's own usage request, signed in through a Google window in the app (or with the browser's login) | not available |
 | Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
 
 While alerts are on, Claude is checked about every 20 minutes in the background. Antigravity is
