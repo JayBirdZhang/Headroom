@@ -88,7 +88,9 @@ private func makeGauge(
     #expect(data.days[5].total().linesAdded == 12)
     #expect(data.days[5].total().linesRemoved == 4)
     #expect(data.days[5].total().agentSeconds == 90)
-    #expect(data.days[1].total().hours[23] == 7)
+    // The other model that day has no hours of its own, so it follows the one that does.
+    #expect(data.days[1].total().hours[23] == 1_000_007)
+    #expect(data.days[1].models[.sonnet]?.hours[23] == 7)
 
     // Estimated hourly cost splits daily cost by hour tokens, and is 0 without hourly data or out of range.
     let opusToday = data.days[6].models[.opus]!
@@ -113,7 +115,7 @@ private func makeGauge(
 
     #expect(data.heat()[4][9] == 40)       // Friday
     #expect(data.heat()[4][14] == 60)
-    #expect(data.heat()[6][23] == 7)       // Sunday
+    #expect(data.heat()[6][23] == 1_000_007)  // Sunday
     #expect(data.heat(.opus)[4][9] == 40)
     #expect(data.heat(.opus)[6][23] == 0)
     #expect(data.families == [.opus, .sonnet, .neon, .other])
