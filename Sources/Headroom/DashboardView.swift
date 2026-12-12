@@ -16,6 +16,9 @@ struct DashboardView: View {
 
     static let width: CGFloat = 840
     private static let side: CGFloat = 200
+    /// Fixed, so the window is the same size while history is still being read.
+    private static let top: CGFloat = 252
+    private static let bottom: CGFloat = 196
     private var motion: Animation? { reduceMotion ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.28) }
 
     /// For snapshots, which have no pointer.
@@ -38,20 +41,22 @@ struct DashboardView: View {
                 let day = (openDay ?? pointedDay).flatMap { data.days.indices.contains($0) ? data.days[$0] : nil }
                 header(data, day: day)
                 HStack(alignment: .top, spacing: 40) {
-                    chart(data).frame(height: 232)
+                    chart(data)
                     ModelList(data: data, day: day, only: $only).frame(width: Self.side)
                 }
+                .frame(height: Self.top, alignment: .top)
                 HStack(alignment: .top, spacing: 40) {
                     HeatGrid(heat: data.heat(only), days: data.days, color: only.map(Preferences.shared.palette.color), pointed: $pointedCell)
                     stats(day?.total(only) ?? data.total(only)).frame(width: Self.side, alignment: .leading)
                 }
+                .frame(height: Self.bottom, alignment: .top)
             } else {
                 header(nil, day: nil)
                 VStack(spacing: 10) {
                     if let progress { ProgressView(value: progress).frame(width: 220) } else { ProgressView() }
                     Text("Reading your history").foregroundStyle(Surface.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 460)
+                .frame(maxWidth: .infinity, minHeight: Self.top + 28 + Self.bottom)
             }
         }
         .font(.system(size: 13))
@@ -59,6 +64,7 @@ struct DashboardView: View {
         .padding(EdgeInsets(top: 12, leading: 32, bottom: 28, trailing: 32))
         .frame(width: Self.width)
         .background(Surface.page)
+        .animation(motion, value: data?.range)
         .animation(motion, value: only)
         .animation(motion, value: openDay)
         .animation(motion, value: pointedDay)

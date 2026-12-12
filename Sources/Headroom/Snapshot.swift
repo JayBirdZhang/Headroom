@@ -135,20 +135,20 @@ enum Snapshot {
     }
 }
 
-/// A meter, half full.
+/// Three levels.
 private struct AppIcon: View {
     var body: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 16) {
             ForEach(0..<7, id: \.self) { row in
-                HStack(spacing: 26) {
+                HStack(spacing: 28) {
                     ForEach(Array([ModelFamily.opus, .sonnet, .fable].enumerated()), id: \.offset) { i, family in
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(row >= [3, 1, 4][i] ? Palette.lagoon.onBlack(family) : .white.opacity(0.1))
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(row >= [1, 4, 3][i] ? Palette.lagoon.onBlack(family) : .white.opacity(0.1))
                     }
                 }
             }
         }
-        .padding(150)
+        .padding(160)
         .frame(width: 824, height: 824)
         .background(Color(hex: 0x141415), in: .rect(cornerRadius: 186, style: .continuous))
         .padding(100)

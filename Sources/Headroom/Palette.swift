@@ -62,7 +62,7 @@ extension Color {
 
 extension Font {
     /// Figures are set wide, like the lettering on audio gear.
-    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold).width(.expanded).monospacedDigit() }
+    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold).width(.expanded) }
 }
 
 /// The models the app tells apart, in the order they stack.

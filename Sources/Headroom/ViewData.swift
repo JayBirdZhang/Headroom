@@ -56,7 +56,8 @@ struct Headline: Equatable {
             return Headline(subject: early.count == 2 ? "\(early[0].fullName) and \(early[1].fullName)" : "\(early.count) limits", warning: "run out early")
         }
         if gauges.contains(where: { $0.used != nil }) { return Headline(rest: "Everything lasts until it resets") }
-        return Headline(rest: gauges.isEmpty ? "No limits chosen in Settings" : "Reading your limits")
+        if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
+        return Headline(rest: gauges.allSatisfy { $0.problem != nil } ? "Couldn't read your limits" : "Reading your limits")
     }
 }
 
@@ -123,8 +124,12 @@ struct DashboardData: Equatable {
     func total(_ only: ModelFamily? = nil) -> Activity { days.reduce(into: Activity()) { $0 += $1.total(only) } }
 
     var families: [ModelFamily] {
-        let used = Set(days.flatMap { $0.models.filter { $0.value.cost >= 0.005 || $0.value.tokens > 0 }.keys })
-        return ModelFamily.allCases.filter(used.contains)
+        let total = total().cost
+        // A model with a few cents in hundreds of dollars isn't worth a row. One without a price is.
+        return ModelFamily.allCases.filter { family in
+            let sum = self.total(family)
+            return sum.cost > total / 1000 || (sum.cost == 0 && sum.tokens > 0)
+        }
     }
 
     /// Tokens by weekday and hour.

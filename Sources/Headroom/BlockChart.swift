@@ -17,7 +17,8 @@ struct BlockChart: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshot) private var isSnapshot
 
-    private static let blocks = 30
+    /// The most blocks a bar can have. The tallest bar always fills the chart.
+    private static let most = 30.0
     private static let axis: CGFloat = 22
     /// Room above the tallest bar for its amount.
     private static let top: CGFloat = 20
@@ -26,10 +27,12 @@ struct BlockChart: View {
         let totals = values.map { $0.values.reduce(0, +) }
         let peak = totals.max() ?? 0
         let size = Self.blockSize(peak: peak, unit: unit)
+        let blocks = max((peak / size).rounded(.up), 8)
         let marked = pointed ?? local
         VStack(spacing: 0) {
             GeometryReader { geo in
                 let slot = geo.size.width / CGFloat(max(values.count, 1))
+                let inset: CGFloat = unit == .money ? 22 : 38
                 let plot = geo.size.height - Self.top
                 ZStack(alignment: .topLeading) {
                     if let marked, values.indices.contains(marked) {
@@ -38,21 +41,23 @@ struct BlockChart: View {
                             .offset(x: slot * (CGFloat(marked) + 0.5) - (max(slot, 8) + 2) / 2)
                     }
                     ForEach(ModelFamily.allCases) { family in
-                        Blocks(levels: BarLevels(values, family: family, block: size), progress: isSnapshot || reduceMotion ? 1 : progress, blocks: Self.blocks)
+                        Blocks(levels: BarLevels(values, family: family, block: size), progress: isSnapshot || reduceMotion ? 1 : progress, blocks: blocks)
                             .fill(Preferences.shared.palette.color(family))
                             .frame(height: plot)
                             .offset(y: Self.top)
-                            .animation(reduceMotion ? nil : .linear(duration: 0.28), value: BarLevels(values, family: family, block: size))
+                            .animation(reduceMotion ? nil : .linear(duration: 0.28), value: values)
+                            .animation(.linear(duration: 0.7), value: progress)
                     }
                     if let mark = marked ?? totals.firstIndex(of: peak), totals[mark] > 0 {
-                        let height = CGFloat((totals[mark] / size).rounded(.up)) / CGFloat(Self.blocks) * plot
+                        let height = CGFloat(max((totals[mark] / size).rounded(), 1) / blocks) * plot
                         Text(unit == .money ? money(totals[mark]) : tokens(totals[mark]))
                             .font(.system(size: 11, weight: .medium)).monospacedDigit()
                             .foregroundStyle(marked == nil ? Surface.secondary : Surface.primary)
                             .fixedSize()
-                            .position(x: min(max(slot * (CGFloat(mark) + 0.5), 28), geo.size.width - 28), y: max(plot - height, 0) + Self.top - 10)
+                            .position(x: min(max(slot * (CGFloat(mark) + 0.5), inset), geo.size.width - inset), y: max(plot - height, 0) + Self.top - 10)
                             .opacity(isSnapshot || reduceMotion ? 1 : progress)
                             .animation(nil, value: marked)
+                            .animation(.linear(duration: 0.2).delay(0.6), value: progress)
                     }
                 }
                 .contentShape(.rect)
@@ -77,7 +82,8 @@ struct BlockChart: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(Surface.secondary)
-        .onAppear { withAnimation(.linear(duration: 0.7)) { progress = 1 } }
+        // Not `withAnimation`: that would also animate the window settling into its size.
+        .onAppear { progress = 1 }
         .accessibilityElement()
         .accessibilityLabel(unit == .money ? "Cost per day by model" : "Tokens per hour by model")
         .accessibilityValue("Highest \(unit == .money ? money(peak) : tokens(peak))")
@@ -91,7 +97,7 @@ struct BlockChart: View {
 
     /// A round amount that fits the tallest bar into the blocks there are.
     static func blockSize(peak: Double, unit: Unit) -> Double {
-        let least = max(peak / Double(blocks), unit == .money ? 0.01 : 1)
+        let least = max(peak / most, unit == .money ? 0.01 : 1)
         let power = pow(10, floor(log10(least)))
         return ([1, 2, 5, 10].first { $0 * power >= least * 0.999_999 } ?? 10) * power
     }
@@ -109,7 +115,7 @@ struct BarLevels: VectorArithmetic {
         ends = values.flatMap { bar -> [Double] in
             let total = bar.values.reduce(0, +)
             guard total > 0 else { return [0, 0] }
-            let count = (total / block).rounded(.up)
+            let count = max((total / block).rounded(), 1)
             func blocks(upTo limit: Int) -> Double {
                 let sum = bar.reduce(0) { $0 + ($1.key.rawValue < limit ? $1.value : 0) }
                 return (sum / total * count).rounded()
@@ -135,11 +141,11 @@ private struct Blocks: Shape {
     var levels: BarLevels
     /// 0...1 over the whole entrance.
     var progress: Double
-    var blocks: Int
+    var blocks: Double
 
-    var animatableData: AnimatablePair<BarLevels, Double> {
-        get { .init(levels, progress) }
-        set { levels = newValue.first; progress = newValue.second }
+    var animatableData: AnimatablePair<BarLevels, AnimatablePair<Double, Double>> {
+        get { .init(levels, .init(progress, blocks)) }
+        set { levels = newValue.first; progress = newValue.second.first; blocks = newValue.second.second }
     }
 
     func path(in rect: CGRect) -> Path {
@@ -147,10 +153,10 @@ private struct Blocks: Shape {
         let bars = levels.ends.count / 2
         guard bars > 0 else { return path }
         let slot = rect.width / CGFloat(bars), gap: CGFloat = bars > 60 ? 2 : bars > 10 ? 4 : 12
-        let step = rect.height / CGFloat(blocks)
+        let step = rect.height / CGFloat(max(blocks, 1))
         for bar in 0..<bars {
             // Each bar starts a little after the one before it and climbs at the same speed.
-            let reach = (progress * 1.6 - 0.6 * Double(bar) / Double(bars)) * Double(blocks)
+            let reach = (progress * 1.6 - 0.6 * Double(bar) / Double(bars)) * blocks
             let from = Int(levels.ends[bar * 2].rounded()), to = Int(min(levels.ends[bar * 2 + 1], reach).rounded())
             guard to > from else { continue }
             for block in from..<to {
