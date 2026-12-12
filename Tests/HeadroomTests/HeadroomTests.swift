@@ -936,3 +936,105 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     a -= Steps([1, 1])
     #expect(a == (Steps([1, 2]) + b) - Steps([1, 1]))
 }
+
+private struct StubUsageProvider: UsageProvider {
+    let id: ProviderID
+    let onFetch: @Sendable () async throws -> ProviderSnapshot
+    func isConfigured() -> Bool { true }
+    func fetch() async throws -> ProviderSnapshot { try await onFetch() }
+}
+
+@MainActor @Test func antigravitySignInOpensURLForgetsItAndRefreshesImmediately() async throws {
+    let now = Date()
+    let signInURL = URL(string: "https://accounts.google.com/o/oauth2/v2/auth?state=synthetic")!
+    var initial = LimitCache()
+    // Recent snapshot (within 300 s maxAge) plus a long backoff — sign-in success must skip both.
+    initial.snapshots[.antigravity] = ProviderSnapshot(
+        provider: .antigravity, plan: nil,
+        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 10, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
+        source: .cliProcess, fetchedAt: now)
+    initial.problems[.antigravity] = "Sign in"
+
+    final class FetchCounter: @unchecked Sendable {
+        let lock = NSLock()
+        var count = 0
+        func increment() { lock.withLock { count += 1 } }
+        func value() -> Int { lock.withLock { count } }
+    }
+    let fetches = FetchCounter()
+    let refreshedSnapshot = ProviderSnapshot(
+        provider: .antigravity, plan: nil,
+        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 42, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
+        source: .cliProcess, fetchedAt: now)
+
+    final class SignInGate: @unchecked Sendable {
+        let lock = NSLock()
+        private var cont: CheckedContinuation<Bool, Never>?
+        var isWaiting: Bool { lock.withLock { cont != nil } }
+        func store(_ c: CheckedContinuation<Bool, Never>) { lock.withLock { cont = c } }
+        func resume(_ value: Bool) {
+            let c = lock.withLock {
+                let next = cont
+                cont = nil
+                return next
+            }
+            c?.resume(returning: value)
+        }
+    }
+
+    var opened: [URL] = []
+    let gate = SignInGate()
+    let model = UsageModel(
+        limits: initial,
+        notBefore: [.antigravity: now.addingTimeInterval(3600)],
+        makeProviders: { _, _ in
+            [(StubUsageProvider(id: .antigravity) {
+                fetches.increment()
+                return refreshedSnapshot
+            }, 300)]
+        },
+        runAntigravitySignIn: { onURL in
+            onURL(signInURL)
+            return await withCheckedContinuation { gate.store($0) }
+        },
+        openURL: { opened.append($0) })
+
+    #expect(model.antigravityNeedsSignIn)
+    #expect(!model.isSigningInAntigravity)
+    #expect(model.antigravitySignInURL == nil)
+
+    model.signInAntigravity()
+    #expect(model.isSigningInAntigravity)
+
+    for _ in 0..<50 where !gate.isWaiting || model.antigravitySignInURL == nil {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(model.antigravitySignInURL == signInURL)
+    #expect(opened == [signInURL])
+
+    // Sign-in fails first: forgets URL, stays signed out, does not refresh.
+    gate.resume(false)
+    for _ in 0..<50 where model.isSigningInAntigravity {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(!model.isSigningInAntigravity)
+    #expect(model.antigravitySignInURL == nil)
+    #expect(model.antigravityNeedsSignIn)
+    #expect(fetches.value() == 0)
+
+    // Sign-in succeeds: forgets URL, skips both wait times, refreshes immediately.
+    model.signInAntigravity()
+    for _ in 0..<50 where !gate.isWaiting || model.antigravitySignInURL == nil {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(model.antigravitySignInURL == signInURL)
+    gate.resume(true)
+    for _ in 0..<100 where model.isSigningInAntigravity || fetches.value() == 0 || model.gauges.first(where: { $0.id == "antigravity" })?.fiveHour.used != 0.42 {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(!model.isSigningInAntigravity)
+    #expect(model.antigravitySignInURL == nil)
+    #expect(!model.antigravityNeedsSignIn)
+    #expect(fetches.value() == 1)
+    #expect(model.gauges.first(where: { $0.id == "antigravity" })?.fiveHour.used == 0.42)
+}

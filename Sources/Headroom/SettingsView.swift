@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import SwiftUI
 
@@ -11,6 +12,8 @@ struct SettingsView: View {
     @State private var asksAboutGemini = false
     @State private var problem: String?
     @State private var pointed: Gauge.ID?
+    @State private var copiedAntigravityLink = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     private static let width: CGFloat = 560
 
@@ -42,7 +45,7 @@ struct SettingsView: View {
             }
             section("In the notch") {
                 ForEach(LimitCache.sources) { source in
-                    row(source.name, detail: source.provider == .gemini ? "Uses your browser's Google login, so macOS asks you first" : nil, isOn: shows(source))
+                    sourceRow(source)
                     if source.id != LimitCache.sources.last?.id { line }
                 }
             }
@@ -75,6 +78,17 @@ struct SettingsView: View {
                 problem = error.localizedDescription
                 opensAtLogin = SMAppService.mainApp.status == .enabled
             }
+        }
+        .onChange(of: model.isSigningInAntigravity) { _, signingIn in
+            if !signingIn {
+                copiedAntigravityLink = false
+                copyResetTask?.cancel()
+                copyResetTask = nil
+            }
+        }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
         }
         .alert("Read Gemini limits with your browser's login?", isPresented: $asksAboutGemini) {
             Button("Continue") { model.usesGemini = true }
@@ -131,6 +145,91 @@ struct SettingsView: View {
         }
         .toggleStyle(Switch())
         .frame(height: detail == nil ? 36 : 48)
+    }
+
+    @ViewBuilder
+    private func sourceRow(_ source: LimitCache.Source) -> some View {
+        if source.provider == .antigravity {
+            if model.isSigningInAntigravity {
+                actionRow(
+                    source.name, detail: "Finish in your browser",
+                    actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
+                    actionEnabled: model.antigravitySignInURL != nil,
+                    isOn: shows(source), action: copyAntigravityLink)
+            } else if model.antigravityNeedsSignIn {
+                actionRow(
+                    source.name, detail: "Signed out",
+                    actionTitle: "Sign in", actionEnabled: true,
+                    isOn: shows(source)) { model.signInAntigravity() }
+            } else {
+                row(source.name, isOn: shows(source))
+            }
+        } else {
+            row(source.name, detail: source.provider == .gemini ? "Uses your browser's Google login, so macOS asks you first" : nil, isOn: shows(source))
+        }
+    }
+
+    private func actionRow(
+        _ title: String, detail: String, actionTitle: String, actionEnabled: Bool,
+        isOn: Binding<Bool>, action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 12) {
+            Button { isOn.wrappedValue.toggle() } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(detail).font(.system(size: 11)).foregroundStyle(Surface.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+            Toggle(isOn: isOn) { EmptyView() }
+                .toggleStyle(Switch())
+                .accessibilityLabel(title)
+        }
+        .frame(height: 48)
+    }
+
+    private func copyAntigravityLink() {
+        guard let url = model.antigravitySignInURL else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(url.absoluteString, forType: .string)
+        // Mark transient so clipboard history managers don't archive the one-time sign-in URL.
+        pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        copiedAntigravityLink = true
+        copyResetTask?.cancel()
+        copyResetTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copiedAntigravityLink = false
+        }
+    }
+}
+
+/// A small quiet button that sits inside a settings row alongside its switch.
+private struct RowActionButton: View {
+    var title: String
+    var isEnabled: Bool
+    var action: () -> Void
+    @State private var isPointed = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isEnabled ? (isPointed ? Surface.primary : Surface.secondary) : Surface.secondary.opacity(0.5))
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(isPointed && isEnabled ? Surface.chosen : Surface.raised, in: .rect(cornerRadius: 7))
+                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.hairline) }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .onHover { isPointed = $0 }
+        .animation(.easeOut(duration: 0.12), value: isPointed)
     }
 }
 
