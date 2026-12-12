@@ -15,7 +15,7 @@ public struct Release: Sendable, Hashable, Codable {
 public enum ReleaseCheck {
     static let latestURL = URL(string: "https://api.github.com/repos/ThiloReintjes/tinybar/releases/latest")!
 
-    public static func latest(session: URLSession = .tinybar) async throws -> Release {
+    public static func latest(session: URLSession = .usageChecker) async throws -> Release {
         var request = URLRequest(url: latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("UsageChecker", forHTTPHeaderField: "User-Agent")

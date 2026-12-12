@@ -249,7 +249,7 @@ private func authFile(_ provider: ProviderID = .claude, in home: URL) -> URL {
     #expect(unreadable.folders.map(\.url) == [CLIProxyAPI.defaultFolder(home: home), added])
     #expect(unreadable.folders.last?.hasLogins == false)
     #expect(unreadable.unreadable == [.codex: [addedCodex]])
-    let prompt = AddedLoginFolders.agentPrompt(domain: "com.example.tinybar")
+    let prompt = AddedLoginFolders.agentPrompt(domain: "com.example.usageChecker")
     #expect(prompt.contains("auth-dir"))
     #expect(prompt.contains("cliproxyapi.conf"))
     #expect(prompt.contains("by name only"))

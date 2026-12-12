@@ -7,11 +7,11 @@ public struct GrokProvider: UsageProvider {
     private let logins: GrokLogins
     private let session: URLSession
 
-    public init(session: URLSession = .tinybar) {
+    public init(session: URLSession = .usageChecker) {
         self.init(logins: GrokLogins(), session: session)
     }
 
-    init(logins: GrokLogins, session: URLSession = .tinybar) {
+    init(logins: GrokLogins, session: URLSession = .usageChecker) {
         self.logins = logins
         self.session = session
     }

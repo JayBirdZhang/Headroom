@@ -8,7 +8,7 @@ public struct CodexProvider: UsageProvider {
     private let allowBrowser: @Sendable () -> Bool
     private let home: URL?
 
-    public init(session: URLSession = .tinybar, home: URL? = nil, allowBrowser: @escaping @Sendable () -> Bool = { false }) {
+    public init(session: URLSession = .usageChecker, home: URL? = nil, allowBrowser: @escaping @Sendable () -> Bool = { false }) {
         self.session = session
         self.home = home
         self.allowBrowser = allowBrowser
@@ -66,7 +66,7 @@ public struct CodexProvider: UsageProvider {
 
 extension URLSession {
     /// Ephemeral: no cookie jar, no URL cache on disk.
-    public static let tinybar: URLSession = {
+    public static let usageChecker: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCache = nil

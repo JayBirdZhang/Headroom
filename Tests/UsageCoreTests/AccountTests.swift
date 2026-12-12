@@ -442,8 +442,8 @@ private func folder(_ path: String, in home: URL) throws -> URL {
 }
 
 @Test func theAgentPromptAddsWithoutReadingTokens() {
-    let prompt = AddedLoginFolders.agentPrompt(domain: "com.tinybar.app")
-    #expect(prompt.contains("defaults write com.tinybar.app addedLoginFolders -array-add"))
+    let prompt = AddedLoginFolders.agentPrompt(domain: "com.usageChecker.app")
+    #expect(prompt.contains("defaults write com.usageChecker.app addedLoginFolders -array-add"))
     #expect(prompt.contains("by name only"))
     for variable in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "COPILOT_HOME", "XDG_DATA_HOME"] {
         #expect(prompt.contains(variable))

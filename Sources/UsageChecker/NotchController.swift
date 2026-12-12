@@ -1,0 +1,215 @@
+import AppKit
+import SwiftUI
+
+/// Watches the notch and opens the glance under it.
+///
+/// Closed, this is one empty window the size of the notch with a tracking area, so macOS tells us
+/// when the pointer arrives and nothing runs in between. The SwiftUI views exist only while open.
+@MainActor
+final class NotchController {
+    private let panel = NotchPanel()
+    private let model: UsageModel
+    private let state = GlanceState()
+    private var pending: Task<Void, Never>?
+    private var isShown = false
+
+    /// Long enough that a pointer crossing to a menu doesn't open it.
+    private static let dwell = Duration.milliseconds(90)
+    private static let linger = Duration.milliseconds(160)
+    private static let closing = Duration.milliseconds(320)
+
+    init(model: UsageModel, openDashboard: @escaping () -> Void, menu: @escaping () -> NSMenu) {
+        self.model = model
+        panel.sensor.onEnter = { [weak self] in self?.pointerEntered() }
+        panel.sensor.onExit = { [weak self] in self?.pointerLeft() }
+        panel.sensor.onClick = { [weak self] in
+            guard let self, isShown else { return }
+            close()
+            openDashboard()
+        }
+        panel.sensor.makeMenu = menu
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.placeClosed() } }
+        placeClosed()
+        panel.orderFrontRegardless()
+    }
+
+    private func pointerEntered() {
+        pending?.cancel()
+        guard !state.isOpen else { return }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: Self.dwell)
+            guard !Task.isCancelled else { return }
+            self?.open()
+        }
+    }
+
+    private func pointerLeft() {
+        pending?.cancel()
+        guard isShown else { return }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: Self.linger)
+            guard !Task.isCancelled else { return }
+            self?.close()
+        }
+    }
+
+    private func open() {
+        guard let screen = Self.screen else { return }
+        let notch = screen.notchSize
+        let size = CGSize(width: GlanceView.size.width + 2 * GlanceShell.flare, height: GlanceView.size.height + notch.height)
+        if !isShown {
+            isShown = true
+            state.notch = notch
+            panel.sensor.isHidden = false
+            panel.setFrame(screen.topCentre(size), display: false)
+            panel.sensor.show(NSHostingView(rootView: GlanceShell(model: model, state: state)))
+        }
+        model.refresh()
+        // One turn of the run loop, so the first frame is the closed shape and the opening animates.
+        DispatchQueue.main.async { self.state.isOpen = true }
+    }
+
+    private func close() {
+        pending?.cancel()
+        state.isOpen = false
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: Self.closing)
+            guard !Task.isCancelled, let self else { return }
+            isShown = false
+            panel.sensor.show(nil)
+            placeClosed()
+        }
+    }
+
+    private func placeClosed() {
+        guard !isShown, let screen = Self.screen else { return }
+        // Without a notch, a thin strip at the very top does the same job and covers nothing.
+        let size = screen.hasNotch ? screen.notchSize : CGSize(width: 200, height: 3)
+        panel.setFrame(screen.topCentre(size), display: true)
+    }
+
+    /// The built-in display if it has a notch, otherwise the one with the menu bar.
+    private static var screen: NSScreen? { NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first }
+}
+
+@MainActor @Observable
+final class GlanceState {
+    var isOpen = false
+    var notch = CGSize.zero
+}
+
+/// The black shape that grows out of the notch, with the glance inside.
+struct GlanceShell: View {
+    /// How far the top corners curve outwards to meet the screen edge.
+    static let flare: CGFloat = 8
+    var model: UsageModel
+    var state: GlanceState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let open = CGSize(width: GlanceView.size.width, height: GlanceView.size.height + state.notch.height)
+        let size = state.isOpen ? open : state.notch
+        GlanceView(gauges: model.gauges, notchHeight: state.notch.height, isOpen: state.isOpen)
+            .opacity(state.isOpen ? 1 : 0)
+            .frame(width: size.width + 2 * Self.flare, height: size.height, alignment: .top)
+            .background(.black)
+            .clipShape(NotchShape(flare: Self.flare, radius: state.isOpen ? 30 : 10))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.32, bounce: state.isOpen ? 0.16 : 0), value: state.isOpen)
+            .ignoresSafeArea()
+    }
+}
+
+struct NotchShape: Shape {
+    var flare: CGFloat
+    var radius: CGFloat
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let left = rect.minX + flare, right = rect.maxX - flare
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: left, y: rect.minY + flare), control: CGPoint(x: left, y: rect.minY))
+        p.addArc(tangent1End: CGPoint(x: left, y: rect.maxY), tangent2End: CGPoint(x: right, y: rect.maxY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: right, y: rect.maxY), tangent2End: CGPoint(x: right, y: rect.minY), radius: radius)
+        p.addLine(to: CGPoint(x: right, y: rect.minY + flare))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: right, y: rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// A window that floats over the menu bar on every space and never takes focus.
+private final class NotchPanel: NSPanel {
+    let sensor = SensorView()
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 8)
+        collectionBehavior = [.fullScreenAuxiliary, .stationary, .canJoinAllSpaces, .ignoresCycle]
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        animationBehavior = .none
+        contentView = sensor
+    }
+
+    override var canBecomeKey: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+/// Reports the pointer arriving, leaving and clicking.
+private final class SensorView: NSView {
+    var onEnter: () -> Void = {}
+    var onExit: () -> Void = {}
+    var onClick: () -> Void = {}
+    var makeMenu: () -> NSMenu = { NSMenu() }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Barely there, so the window server counts the window as something the pointer can be over.
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.01).cgColor
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ view: NSView?) {
+        subviews.forEach { $0.removeFromSuperview() }
+        guard let view else { return }
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { onEnter() }
+    override func mouseExited(with event: NSEvent) { onExit() }
+    override func mouseUp(with event: NSEvent) { onClick() }
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu() }
+}
+
+extension NSScreen {
+    var hasNotch: Bool { safeAreaInsets.top > 0 && auxiliaryTopLeftArea != nil }
+
+    /// The notch, or a size like it on displays without one.
+    var notchSize: CGSize {
+        guard hasNotch, let left = auxiliaryTopLeftArea, let right = auxiliaryTopRightArea else {
+            return CGSize(width: 185, height: 6)
+        }
+        return CGSize(width: frame.width - left.width - right.width, height: safeAreaInsets.top)
+    }
+
+    func topCentre(_ size: CGSize) -> NSRect {
+        NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height)
+    }
+}

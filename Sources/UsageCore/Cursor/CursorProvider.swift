@@ -17,7 +17,7 @@ public struct CursorProvider: UsageProvider {
     private let cache: SafeStorage.Cache
     private let isOptedIn: @Sendable () -> Bool
 
-    public init(isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .tinybar) {
+    public init(isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .usageChecker) {
         self.init(
             session: session, storedToken: { CursorAppAuth.storedAccessToken() },
             browserCookie: {

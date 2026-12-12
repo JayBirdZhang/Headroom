@@ -21,6 +21,7 @@ public enum BrowserCookies {
     }
 
     public static let browsers: [Browser] = [
+        Browser(name: "Ardia", root: "com.ardia.browser/Chromium", keychainService: "Ardia Safe Storage", keychainAccount: "Ardia"),
         Browser(name: "Chrome", root: "Google/Chrome", keychainService: "Chrome Safe Storage", keychainAccount: "Chrome"),
         Browser(name: "Arc", root: "Arc/User Data", keychainService: "Arc Safe Storage", keychainAccount: "Arc"),
         Browser(name: "Dia", root: "Dia/User Data", keychainService: "Dia Safe Storage", keychainAccount: "Dia"),
@@ -51,6 +52,25 @@ public enum BrowserCookies {
             }
         }
         return nil
+    }
+
+    /// Every signed-in profile of the first browser that has one, with the cookies for all of
+    /// `domains`. Stopping at one browser keeps macOS from asking for another browser's key.
+    static func sessions(domains: [String], required: String) -> [(profile: String, cookies: [String: String])] {
+        for browser in browsers {
+            var found: [(profile: String, cookies: [String: String])] = []
+            var sawLogin = false
+            for db in cookieDatabases(browser) {
+                let rows = domains.flatMap { readRows(db: db, domain: $0, firefox: browser.isFirefox) ?? [] }
+                guard rows.contains(where: { $0.name == required }) else { continue }
+                sawLogin = true
+                let cookies = browser.isFirefox ? plaintext(rows) : decrypt(rows, browser: browser, db: db)
+                guard let cookies, cookies[required] != nil else { continue }
+                found.append((db.deletingLastPathComponent().lastPathComponent, cookies))
+            }
+            if sawLogin { return found }
+        }
+        return []
     }
 
     /// A required name also matches its chunked form ("name.0", "name.1", …).
@@ -393,7 +413,7 @@ enum CredentialDatabase {
 
 /// Fetches limits using only the browser session (for diagnostics and the settings screen).
 public enum BrowserFallback {
-    public static func fetch(_ provider: ProviderID, session: URLSession = .tinybar) async throws -> (browser: String, snapshot: ProviderSnapshot) {
+    public static func fetch(_ provider: ProviderID, session: URLSession = .usageChecker) async throws -> (browser: String, snapshot: ProviderSnapshot) {
         switch provider {
         case .claude:
             guard let found = BrowserCookies.find(domain: "claude.ai", required: ["sessionKey"]),

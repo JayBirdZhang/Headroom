@@ -7,11 +7,11 @@ public struct OpenCodeProvider: UsageProvider {
     private let data: OpenCodeData
     private let session: URLSession
 
-    public init(session: URLSession = .tinybar) {
+    public init(session: URLSession = .usageChecker) {
         self.init(data: OpenCodeData(), session: session)
     }
 
-    init(data: OpenCodeData, session: URLSession = .tinybar) {
+    init(data: OpenCodeData, session: URLSession = .usageChecker) {
         self.data = data
         self.session = session
     }
