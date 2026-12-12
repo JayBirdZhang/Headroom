@@ -1,0 +1,124 @@
+import Foundation
+
+/// The app's own sign-in to the Gemini app, made in its Google window (ADR 0005). It belongs to no
+/// browser, so it works whatever browser, profile or space the user has.
+///
+/// Whoever has these cookies is signed in to that Google account, so the file is the user's alone, stays
+/// out of backups, and holds as few of them as Google accepts.
+public struct GeminiSession: Codable, Sendable, Equatable {
+    public var email: String?
+    var cookies: [String: String]
+
+    static let login = "__Secure-1PSID", stamp = "__Secure-1PSIDTS"
+
+    /// Whether Google has signed this session in.
+    public static func isSignedIn(_ cookies: [HTTPCookie]) -> Bool { cookies.contains { $0.name == login && isForGemini($0) } }
+    /// Google's short-lived proof that goes with the login. It can arrive a moment later.
+    public static func isComplete(_ cookies: [HTTPCookie]) -> Bool { isSignedIn(cookies) && cookies.contains { $0.name == stamp && isForGemini($0) } }
+
+    private static func isForGemini(_ cookie: HTTPCookie) -> Bool {
+        ["google.com", "gemini.google.com"].contains(cookie.domain.trimmingPrefix(".")) && cookie.path == "/"
+    }
+
+    /// Reads the limits with what the window collected. nil when the account has none to show.
+    public static func connect(_ cookies: [HTTPCookie], email: String?) async throws -> (session: GeminiSession, snapshot: ProviderSnapshot)? {
+        try await connect(cookies, email: email, over: .headroom)
+    }
+
+    static func connect(_ cookies: [HTTPCookie], email: String?, over urls: URLSession) async throws -> (session: GeminiSession, snapshot: ProviderSnapshot)? {
+        let all = Dictionary(cookies.filter(isForGemini).map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first })
+        // Two are usually enough. Keep the rest only if Google insists.
+        for kept in [all.filter { $0.key == login || $0.key == stamp }, all] {
+            let session = GeminiSession(email: email, cookies: kept)
+            if let windows = try await session.windows(over: urls) { return (session, GeminiSessionProvider.snapshot(windows)) }
+        }
+        return nil
+    }
+
+    private var header: String {
+        cookies.filter { HTTP.isHeaderSafe($0.key) && HTTP.isHeaderSafe($0.value) }.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    /// nil when signed out, or when the account has no limits.
+    func windows(over urls: URLSession) async throws -> [LimitWindow]? {
+        do {
+            return try GeminiAppAPI.windows(from: try await HTTP.send(
+                GeminiAppAPI.request(cookieHeader: header, account: 0), session: urls, providerName: "Gemini"))
+        } catch ProviderError.loginExpired { return nil }
+    }
+
+    /// Asks Google for a new stamp, as its own pages do every few minutes. nil when the sign-in has ended.
+    func renewed(over urls: URLSession) async throws -> GeminiSession? {
+        let url = URL(string: "https://accounts.google.com/RotateCookies")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue(header, forHTTPHeaderField: "Cookie")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(#"[000,"-0000000000000000000"]"#.utf8)
+        let response: HTTPURLResponse
+        do { (_, response) = try await HTTP.exchange(request, session: urls, providerName: "Gemini") } catch ProviderError.loginExpired { return nil }
+        var fresh = self
+        let fields = response.allHeaderFields.reduce(into: [String: String]()) { $0["\($1.key)"] = "\($1.value)" }
+        for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) where Self.isForGemini(cookie) {
+            if cookies[cookie.name] != nil || cookie.name == Self.stamp { fresh.cookies[cookie.name] = cookie.value }
+        }
+        return fresh == self ? nil : fresh
+    }
+
+    // MARK: File
+
+    static var file: URL { Paths.appSupport.appendingPathComponent("gemini-session.json") }
+
+    static func load(from file: URL = file) -> GeminiSession? {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(GeminiSession.self, from: $0) }
+    }
+
+    public func save() throws { try save(to: Self.file) }
+
+    func save(to file: URL) throws {
+        let folder = file.deletingLastPathComponent(), files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        var draft = folder.appendingPathComponent(".gemini-session-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: draft) }
+        // Private from its first byte, then swapped in.
+        guard files.createFile(atPath: draft.path, contents: try JSONEncoder().encode(self), attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try draft.setResourceValues(values)
+        guard rename(draft.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    public static func forget() { try? FileManager.default.removeItem(at: file) }
+}
+
+/// The Gemini app's limits, read with the app's own sign-in.
+public struct GeminiSessionProvider: UsageProvider {
+    public let id = ProviderID.gemini
+    private let urls: URLSession
+    private let file: URL
+
+    public init() { self.init(urls: .headroom, file: GeminiSession.file) }
+
+    init(urls: URLSession, file: URL) {
+        self.urls = urls
+        self.file = file
+    }
+
+    public func isConfigured() -> Bool { true }
+
+    public func fetch() async throws -> ProviderSnapshot {
+        guard let session = GeminiSession.load(from: file) else { throw ProviderError.loginExpired }
+        if let windows = try await session.windows(over: urls) { return Self.snapshot(windows) }
+        guard let fresh = try await session.renewed(over: urls), let windows = try await fresh.windows(over: urls) else { throw ProviderError.loginExpired }
+        // Signed out, or in as someone else, while this was on its way: leave that alone.
+        if GeminiSession.load(from: file) == session { try? fresh.save(to: file) }
+        return Self.snapshot(windows)
+    }
+
+    static func snapshot(_ windows: [LimitWindow]) -> ProviderSnapshot {
+        ProviderSnapshot(provider: .gemini, plan: nil, windows: windows, source: .browser)
+    }
+}

@@ -134,8 +134,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         app.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
         app.addItem(withTitle: "Quit Headroom", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        // For the Google sign-in page.
+        let edit = NSMenu(title: "Edit")
+        for (title, action, key) in [
+            ("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a"),
+        ] { edit.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key) }
         let menu = NSMenu()
         menu.addItem(withTitle: "Headroom", action: nil, keyEquivalent: "").submenu = app
+        menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         return menu
     }
 }

@@ -91,7 +91,7 @@ struct SettingsView: View {
             copyResetTask = nil
         }
         .alert("Read Gemini limits with your browser's login?", isPresented: $asksAboutGemini) {
-            Button("Continue") { model.usesGemini = true }
+            Button("Continue") { model.useBrowserForGemini() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("""
@@ -105,7 +105,7 @@ struct SettingsView: View {
 
     private func shows(_ source: LimitCache.Source) -> Binding<Bool> {
         if source.provider == .gemini {
-            return Binding { model.usesGemini } set: { on in if on { asksAboutGemini = true } else { model.usesGemini = false } }
+            return Binding { model.gemini != .off } set: { on in if on { signInGemini() } else { model.turnOffGemini() } }
         }
         return Binding { !preferences.hiddenGauges.contains(source.id) } set: { on in
             if on { preferences.hiddenGauges.remove(source.id) } else { preferences.hiddenGauges.insert(source.id) }
@@ -164,9 +164,20 @@ struct SettingsView: View {
             } else {
                 row(source.name, isOn: shows(source))
             }
+        } else if source.provider == .gemini {
+            switch model.gemini {
+            case .off: row(source.name, detail: "Asks you to sign in to Google", isOn: shows(source))
+            case .signedOut: actionRow(source.name, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, isOn: shows(source), action: signInGemini)
+            case let .signedIn(email): row(source.name, detail: email, isOn: shows(source))
+            case .browser: row(source.name, detail: "Uses your browser's Google login", isOn: shows(source))
+            }
         } else {
-            row(source.name, detail: source.provider == .gemini ? "Uses your browser's Google login, so macOS asks you first" : nil, isOn: shows(source))
+            row(source.name, isOn: shows(source))
         }
+    }
+
+    private func signInGemini() {
+        Task { if await model.signInGemini() { asksAboutGemini = true } }
     }
 
     private func actionRow(
