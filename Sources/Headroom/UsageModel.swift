@@ -12,8 +12,11 @@ final class UsageModel {
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
+    private(set) var gemini = GeminiState.off
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
+    @ObservationIgnored private var isSigningInGemini = false
+    @ObservationIgnored private var geminiRound = 0
     /// In-memory only: never logged, never saved, cleared as soon as sign-in ends.
     private(set) var antigravitySignInURL: URL?
     var range = DashboardRange(rawValue: UserDefaults.standard.integer(forKey: "range")) ?? .month {
@@ -39,6 +42,7 @@ final class UsageModel {
     @ObservationIgnored private let makeProviders: (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)]
     @ObservationIgnored private let runAntigravitySignIn: @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private let forgetGemini: () -> Void
     @ObservationIgnored private let loadParts: @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]]
 
     init(isDemo: Bool) {
@@ -48,13 +52,14 @@ final class UsageModel {
         self.runAntigravitySignIn = { onURL in await AntigravityProvider.signIn(onURL: onURL) }
         self.openURL = { NSWorkspace.shared.open($0) }
         self.loadParts = { await DashboardLoader.parts(of: $0) }
+        self.forgetGemini = GeminiSession.forget
         if isDemo {
             limits = LimitCache()
             setGauges(Snapshot.sampleGauges(Date()))
             dashboard = Snapshot.sampleDashboard(Date(), range: range)
         } else {
             limits = LimitCache.load()
-            syncAntigravityState()
+            syncSignIns()
             setGauges(limits.gauges())
             // Ready before the first glance, if saved readings exist.
             if !limits.snapshots.isEmpty {
@@ -72,6 +77,7 @@ final class UsageModel {
         runAntigravitySignIn = { _ in false }
         openURL = { _ in }
         loadParts = { _ in [:] }
+        forgetGemini = {}
         setGauges(gauges)
     }
 
@@ -83,7 +89,8 @@ final class UsageModel {
         makeProviders: @escaping (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)],
         runAntigravitySignIn: @escaping @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool = { _ in false },
         openURL: @escaping @MainActor (URL) -> Void = { _ in },
-        loadParts: @escaping @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]] = { _ in [:] }
+        loadParts: @escaping @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]] = { _ in [:] },
+        forgetGemini: @escaping () -> Void = {}
     ) {
         self.isDemo = false
         self.limits = limits
@@ -93,7 +100,8 @@ final class UsageModel {
         self.runAntigravitySignIn = runAntigravitySignIn
         self.openURL = openURL
         self.loadParts = loadParts
-        syncAntigravityState()
+        self.forgetGemini = forgetGemini
+        syncSignIns()
         setGauges(limits.gauges())
     }
 
@@ -103,13 +111,18 @@ final class UsageModel {
     ) -> [(any UsageProvider, TimeInterval)] {
         var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
         if limits.usesGemini {
-            providers.append((GeminiAppProvider(known: limits.geminiAccount, found: onGeminiAccount), 120))
+            let gemini: any UsageProvider = limits.geminiUsesBrowser == true ? GeminiAppProvider(known: limits.geminiAccount, found: onGeminiAccount) : GeminiSessionProvider()
+            providers.append((gemini, 120))
         }
         return providers
     }
 
-    private func syncAntigravityState() {
+    private func syncSignIns() {
         antigravityNeedsSignIn = limits.problems[.antigravity] == Gauge.signIn
+        gemini = !limits.usesGemini ? .off
+            : limits.geminiUsesBrowser == true ? .browser
+            : limits.problems[.gemini] == Gauge.signIn ? .signedOut
+            : .signedIn(limits.geminiEmail)
     }
 
     func setGauges(_ next: [Gauge]) {
@@ -134,11 +147,14 @@ final class UsageModel {
                 if let wait = notBefore[id], now < wait { continue }
             }
             fetching.insert(id)
+            let round = geminiRound
             Task {
                 let result = await Task.detached(priority: .userInitiated) { () -> Result<ProviderSnapshot, any Error> in
                     do { return .success(try await provider.fetch()) } catch { return .failure(error) }
                 }.value
                 fetching.remove(id)
+                // Read with a sign-in that has been replaced since.
+                if id == .gemini, round != geminiRound { return refreshLimits(only: [id]) }
                 switch result {
                 case let .success(snapshot):
                     limits.snapshots[id] = snapshot
@@ -152,7 +168,7 @@ final class UsageModel {
                     limits.problems[id] = words
                     notBefore[id] = Date().addingTimeInterval(wait)
                 }
-                syncAntigravityState()
+                syncSignIns()
                 saveLimits(limits)
                 setGauges(limits.gauges())
                 onReading(gauges)
@@ -184,7 +200,7 @@ final class UsageModel {
             guard ok, let self else { return }
             self.limits.problems[.antigravity] = nil
             self.notBefore[.antigravity] = nil
-            self.syncAntigravityState()
+            self.syncSignIns()
             self.saveLimits(self.limits)
             self.setGauges(self.limits.gauges())
             self.refreshLimits(only: [.antigravity], force: true)
@@ -218,21 +234,42 @@ final class UsageModel {
         await task.value
     }
 
-    /// Gemini has no login of its own to read, only the browser's, so the user turns it on (ADR 0005).
-    var usesGemini: Bool {
-        // Through the gauges, which the views can observe, so the switch goes back off if macOS's question is declined.
-        get { gauges.contains { $0.id == "gemini" } }
-        set {
-            guard !isDemo else { return }
-            limits.usesGemini = newValue
-            limits.snapshots[.gemini] = nil
-            limits.problems[.gemini] = nil
-            limits.geminiAccount = nil
-            notBefore[.gemini] = nil
-            saveLimits(limits)
-            setGauges(limits.gauges())
-            if newValue { refreshLimits() }
+    /// Gemini has no login on this Mac to read, so the user makes one, or lends the browser's (ADR 0005).
+    enum GeminiState: Equatable { case off, signedOut, signedIn(String?), browser }
+
+    /// Opens Google's sign-in page in a window of the app. True when the user would rather use the browser's login.
+    func signInGemini() async -> Bool {
+        guard !isDemo, !isSigningInGemini else { return false }
+        isSigningInGemini = true
+        defer { isSigningInGemini = false }
+        switch await GeminiSignIn.run() {
+        case let .signedIn(session, snapshot):
+            do { try session.save() } catch { return false }
+            setGemini(on: true, email: session.email, snapshot: snapshot)
+        case .useBrowser: return true
+        case .cancelled: break
         }
+        return false
+    }
+
+    func useBrowserForGemini() { setGemini(on: true, usesBrowser: true) }
+    func turnOffGemini() { setGemini(on: false) }
+
+    private func setGemini(on: Bool, usesBrowser: Bool = false, email: String? = nil, snapshot: ProviderSnapshot? = nil) {
+        guard !isDemo else { return }
+        geminiRound += 1
+        if snapshot == nil { forgetGemini() }
+        limits.usesGemini = on
+        limits.geminiUsesBrowser = usesBrowser
+        limits.geminiEmail = email
+        limits.snapshots[.gemini] = snapshot
+        limits.problems[.gemini] = nil
+        limits.geminiAccount = nil
+        notBefore[.gemini] = nil
+        syncSignIns()
+        saveLimits(limits)
+        setGauges(limits.gauges())
+        if on { refreshLimits() }
     }
 
     /// A few words for the glance, and how long to wait before trying again.
@@ -290,7 +327,7 @@ final class UsageModel {
 }
 
 /// The last readings, kept on disk so the glance has numbers the moment it opens.
-/// Percentages and reset times only: no logins.
+/// Percentages, reset times and the name of the Gemini account: no logins.
 struct LimitCache: Codable {
     /// One graphic the glance can show.
     struct Source: Identifiable {
@@ -309,6 +346,9 @@ struct LimitCache: Codable {
     var problems: [ProviderID: String] = [:]
     var usesGemini = false
     var geminiAccount: GeminiAppProvider.Account?
+    /// The browser's login instead of the app's own.
+    var geminiUsesBrowser: Bool?
+    var geminiEmail: String?
     /// Optional so that a file from an older version still loads.
     var parts: [String: [Gauge.Part]]?
 

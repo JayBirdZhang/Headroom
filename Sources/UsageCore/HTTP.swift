@@ -56,6 +56,13 @@ enum HTTP {
     static func send(
         _ request: URLRequest, session: URLSession, providerName: String, passing: Set<Int> = []) async throws -> Data
     {
+        try await exchange(request, session: session, providerName: providerName, passing: passing).0
+    }
+
+    /// The same, with the response's headers.
+    static func exchange(
+        _ request: URLRequest, session: URLSession, providerName: String, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse)
+    {
         let data: Data
         let response: URLResponse
         do {
@@ -69,7 +76,7 @@ enum HTTP {
         guard let http = response as? HTTPURLResponse else { throw ProviderError.unexpected("No HTTP response") }
         if passing.contains(http.statusCode) { throw Status(code: http.statusCode, body: data) }
         switch http.statusCode {
-        case 200..<300: return data
+        case 200..<300: return (data, http)
         case 401, 403: throw ProviderError.loginExpired
         case 429:
             let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap { retryAfter($0) }

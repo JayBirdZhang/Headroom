@@ -1038,3 +1038,23 @@ private struct StubUsageProvider: UsageProvider {
     #expect(fetches.value() == 1)
     #expect(model.gauges.first(where: { $0.id == "antigravity" })?.fiveHour.used == 0.42)
 }
+
+@MainActor @Test func geminiSaysWhoseLimitsItShows() {
+    var cache = LimitCache()
+    func model(_ cache: LimitCache, forget: @escaping () -> Void = {}) -> UsageModel {
+        UsageModel(limits: cache, makeProviders: { _, _ in [] }, forgetGemini: forget)
+    }
+    #expect(model(cache).gemini == .off)
+    cache.usesGemini = true
+    cache.geminiEmail = "a@b.c"
+    #expect(model(cache).gemini == .signedIn("a@b.c"))
+    cache.problems[.gemini] = Gauge.signIn
+    #expect(model(cache).gemini == .signedOut)
+
+    var forgotten = 0
+    let chosen = model(cache) { forgotten += 1 }
+    chosen.useBrowserForGemini()
+    #expect(chosen.gemini == .browser && chosen.gauges.contains { $0.id == "gemini" && $0.problem == nil })
+    chosen.turnOffGemini()
+    #expect(chosen.gemini == .off && !chosen.gauges.contains { $0.id == "gemini" } && forgotten == 2)
+}
