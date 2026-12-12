@@ -20,6 +20,19 @@ enum BenchDriver {
     /// Raised when a metric changes meaning, so an old baseline isn't compared with a new number.
     nonisolated static let version = 1
 
+    static func runIfRequestedSync() {
+        guard let command = BenchOptions.string("bench") else { return }
+        // Launch is timed from the kernel's start of this process, so it does as little as possible first.
+        if command == "launch" {
+            BenchLaunch.arm()
+            return
+        }
+        Task { @MainActor in
+            await runIfRequested()
+        }
+        RunLoop.main.run()
+    }
+
     static func runIfRequested() async {
         guard let command = BenchOptions.string("bench") else { return }
         // Launch is timed from the kernel's start of this process, so it does as little as possible first.

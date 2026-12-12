@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 @MainActor
@@ -90,9 +91,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// A window is thrown away when closed, so its memory is too.
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === settings { settings = nil; return }
-        dashboard = nil
-        model.isDashboardOpen = false
+        if notification.object as? NSWindow === settings {
+            settings = nil
+        } else {
+            dashboard = nil
+            model.isDashboardOpen = false
+        }
+        DispatchQueue.main.async { malloc_zone_pressure_relief(nil, 0) }
     }
 
     // MARK: Menus

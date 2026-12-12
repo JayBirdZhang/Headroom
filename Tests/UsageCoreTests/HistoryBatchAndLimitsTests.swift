@@ -609,3 +609,40 @@ private func assistantJSON(
     let maxSlot = StatBatch.Slot(day: "2026-09-25", provider: .claude, model: "claude-opus-4-6", key: StatKey.contextMax)
     #expect(batch.maxima[maxSlot] == tokens.context)
 }
+
+@Test func iterativeSkipValueValidatesContainersTrailingCommasAndMaxDepth() {
+    let valid: [String] = [
+        "{}",
+        "[]",
+        #"{"a":1,"b":[true,false,null,{"c":"hello\"world","d":[{},[]]}]}"#,
+        String(repeating: "[", count: 120) + "42" + String(repeating: "]", count: 120),
+    ]
+    for s in valid {
+        let data = Data(s.utf8)
+        let ok = data.withUnsafeBytes { buf -> Bool in
+            guard var sc = JSONScanner(buf) else { return false }
+            return sc.skipValue(depth: 0) && sc.isAtEndAfterWhitespace()
+        }
+        #expect(ok, "Expected valid JSON to skip: \(s)")
+    }
+
+    let invalid: [String] = [
+        "{,}",
+        "[,]",
+        #"{"a":1,}"#,
+        "[1,]",
+        #"{"a" 1}"#,
+        #"{"a":}"#,
+        "[1, 2}",
+        #"{"a": [1, 2]}"# + "!",
+        String(repeating: "[", count: JSONScanner.maxDepth + 2) + String(repeating: "]", count: JSONScanner.maxDepth + 2),
+    ]
+    for s in invalid {
+        let data = Data(s.utf8)
+        let ok = data.withUnsafeBytes { buf -> Bool in
+            guard var sc = JSONScanner(buf) else { return false }
+            return sc.skipValue(depth: 0) && sc.isAtEndAfterWhitespace()
+        }
+        #expect(!ok, "Expected invalid JSON to fail skip: \(s)")
+    }
+}

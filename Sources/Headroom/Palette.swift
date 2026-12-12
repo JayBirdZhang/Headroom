@@ -118,6 +118,10 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
     var id: Int { rawValue }
 
     init(model: String) {
+        if let asciiMatch = Self.matchASCII(model) {
+            self = asciiMatch
+            return
+        }
         let name = model.lowercased()
         self = switch true {
         case name.contains("opus"): .opus
@@ -126,6 +130,51 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
         case name.contains("neon"): .neon
         case name.contains("carbon"): .carbon
         default: .other
+        }
+    }
+
+    private static func matchASCII(_ model: String) -> ModelFamily? {
+        var str = model
+        return str.withUTF8 { buf -> ModelFamily? in
+            let n = buf.count
+            guard let base = buf.baseAddress else { return .other }
+            for i in 0..<n where base[i] >= 0x80 { return nil }
+            var found: UInt8 = 0
+            // Bit flags: 1=opus, 2=sonnet, 4=fable, 8=neon, 16=carbon (precedence: lowest bit).
+            var i = 0
+            while i + 4 <= n {
+                let c0 = base[i] | 0x20
+                if c0 == 0x6F { // 'o' -> opus
+                    if (base[i + 1] | 0x20) == 0x70 && (base[i + 2] | 0x20) == 0x75 && (base[i + 3] | 0x20) == 0x73 {
+                        return .opus
+                    }
+                } else if c0 == 0x73 && (found & 2) == 0 && i + 6 <= n { // 's' -> sonnet
+                    if (base[i + 1] | 0x20) == 0x6F && (base[i + 2] | 0x20) == 0x6E &&
+                       (base[i + 3] | 0x20) == 0x6E && (base[i + 4] | 0x20) == 0x65 && (base[i + 5] | 0x20) == 0x74 {
+                        found |= 2
+                    }
+                } else if c0 == 0x66 && (found & 6) == 0 && i + 5 <= n { // 'f' -> fable
+                    if (base[i + 1] | 0x20) == 0x61 && (base[i + 2] | 0x20) == 0x62 &&
+                       (base[i + 3] | 0x20) == 0x6C && (base[i + 4] | 0x20) == 0x65 {
+                        found |= 4
+                    }
+                } else if c0 == 0x6E && (found & 14) == 0 { // 'n' -> neon
+                    if (base[i + 1] | 0x20) == 0x65 && (base[i + 2] | 0x20) == 0x6F && (base[i + 3] | 0x20) == 0x6E {
+                        found |= 8
+                    }
+                } else if c0 == 0x63 && (found & 30) == 0 && i + 6 <= n { // 'c' -> carbon
+                    if (base[i + 1] | 0x20) == 0x61 && (base[i + 2] | 0x20) == 0x72 &&
+                       (base[i + 3] | 0x20) == 0x62 && (base[i + 4] | 0x20) == 0x6F && (base[i + 5] | 0x20) == 0x6E {
+                        found |= 16
+                    }
+                }
+                i += 1
+            }
+            if (found & 2) != 0 { return .sonnet }
+            if (found & 4) != 0 { return .fable }
+            if (found & 8) != 0 { return .neon }
+            if (found & 16) != 0 { return .carbon }
+            return .other
         }
     }
 
