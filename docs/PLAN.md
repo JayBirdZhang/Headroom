@@ -21,7 +21,7 @@ pointer out from behind the notch, and open at login.
 |---|---|---|
 | Claude | Claude Code's login, Anthropic's usage endpoint | `~/.claude/projects` |
 | Gemini app | gemini.google.com's own usage request, with the browser login | not available |
-| Antigravity | `agy -p /usage --output-format json` | conversation databases (desktop, CLI, T3 Code) |
+| Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
 
 While alerts are on, Claude is checked about every 20 minutes in the background. Antigravity is
 only checked when the glance opens, and at most every 5 minutes: asking it starts Google's `agy`
