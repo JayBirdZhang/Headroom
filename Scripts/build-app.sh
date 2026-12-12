@@ -14,6 +14,8 @@ swift build "${FLAGS[@]}"
 BIN="$(swift build "${FLAGS[@]}" --show-bin-path)/Headroom"
 APP="build/Headroom.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# A new file, so a Headroom that's running keeps the one it started from.
+rm -f "$APP/Contents/MacOS/Headroom"
 cp "$BIN" "$APP/Contents/MacOS/Headroom"
 strip "$APP/Contents/MacOS/Headroom"
 cp Resources/Info.plist "$APP/Contents/Info.plist"

@@ -37,6 +37,10 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
     private static func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // macOS lets only browsers use passkeys for other sites, yet the page sees support for them and starts
+        // with one, which fails. This tells it the truth, so it asks for the password.
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "delete window.PublicKeyCredential", injectionTime: .atDocumentStart, forMainFrameOnly: false))
         return WKWebView(frame: CGRect(x: 0, y: 0, width: 480, height: 640), configuration: configuration)
     }
 
