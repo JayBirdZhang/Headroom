@@ -27,34 +27,32 @@ enum BenchDriver {
             BenchLaunch.arm()
             return
         }
-        Task { @MainActor in
-            await runIfRequested()
-        }
-        RunLoop.main.run()
-    }
-
-    static func runIfRequested() async {
-        guard let command = BenchOptions.string("bench") else { return }
-        // Launch is timed from the kernel's start of this process, so it does as little as possible first.
-        if command == "launch" { return BenchLaunch.arm() }
         BenchSandbox.enter()
         let report = BenchReport(command: command)
         switch command {
-        case "check": BenchSandbox.describe(report)
-        case "fixtures": BenchFixtures.generate(report)
-        case "seed": await BenchPrepare.seed(report)
-        case "database": await BenchPrepare.database(report)
-        case "floors": BenchFloors.run(report)
-        case "history": await BenchHistory.run(report)
-        case "limits": await BenchLimits.run(report)
-        case "probe": BenchProbe.run(report)
-        case "import": await BenchHistory.importOnce(report)
+        case "check": BenchSandbox.describe(report); report.finish()
+        case "fixtures": BenchFixtures.generate(report); report.finish()
+        case "floors": BenchFloors.run(report); report.finish()
+        case "probe": BenchProbe.run(report); report.finish()
         case "glance": BenchApp.run(report, BenchGlance.run)
         case "dashboard": BenchApp.run(report, BenchDashboard.run)
         case "memory": BenchApp.run(report, BenchMemory.run)
-        default: BenchSandbox.fail("unknown command \(command)")
+        case "seed", "database", "history", "limits", "import":
+            Task { @MainActor in
+                switch command {
+                case "seed": await BenchPrepare.seed(report)
+                case "database": await BenchPrepare.database(report)
+                case "history": await BenchHistory.run(report)
+                case "limits": await BenchLimits.run(report)
+                case "import": await BenchHistory.importOnce(report)
+                default: break
+                }
+                report.finish()
+            }
+            RunLoop.main.run()
+        default:
+            BenchSandbox.fail("unknown command \(command)")
         }
-        report.finish()
     }
 }
 

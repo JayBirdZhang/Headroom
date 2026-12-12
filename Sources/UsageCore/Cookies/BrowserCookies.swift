@@ -214,10 +214,10 @@ public enum BrowserCookies {
         out.reserveCapacity(rows.count)
         let keyCount = key.count
         key.withUnsafeBytes { keyBuf in
-            guard let keyPtr = keyBuf.baseAddress else { return }
+            let keyPtr = keyBuf.baseAddress
             for row in rows {
                 if !row.value.isEmpty { out[row.name] = row.value; continue }
-                if let s = SafeStorage.decryptUTF8(row.encrypted, keyPtr: keyPtr, keyCount: keyCount, stripPrefix: stripsHostHash ? 32 : 0) {
+                if let keyPtr, let s = SafeStorage.decryptUTF8(row.encrypted, keyPtr: keyPtr, keyCount: keyCount, stripPrefix: stripsHostHash ? 32 : 0) {
                     out[row.name] = s
                 }
             }
