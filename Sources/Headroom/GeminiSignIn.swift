@@ -12,9 +12,10 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
     private(set) var web: WKWebView
     /// Below the page, when there's something to say.
     private(set) var message: String?
-    private(set) var isReading = false
     @ObservationIgnored private var window: NSWindow?
+    /// Gone once the window has done its job. Whatever is still running then has to stop.
     @ObservationIgnored private var finish: ((Outcome) -> Void)?
+    @ObservationIgnored private var reading: Task<Void, Never>?
 
     private static let start = URL(string: "https://accounts.google.com/ServiceLogin?continue=https://gemini.google.com/app")!
 
@@ -69,17 +70,38 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
         finish = nil
     }
 
-    private func close() {
+    private func dropPage() {
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
+    }
+
+    private func close() {
+        reading?.cancel()
+        dropPage()
         window?.delegate = nil
         window?.contentViewController = nil
         window?.close()
         window = nil
     }
 
-    func useBrowser() { end(.useBrowser) }
+    func useBrowser() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Read Gemini limits with your browser's login?"
+        alert.informativeText = """
+            Google has no other way to see them. The app reads the Google cookies your browser saved and sends them \
+            only to gemini.google.com, to ask for your limits. It never saves them.
+
+            macOS will ask for your browser's “Safe Storage” key next. Choose Always Allow, or Deny to leave Gemini off.
+            """
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .alertFirstButtonReturn { self?.end(.useBrowser) }
+        }
+    }
+
     func windowWillClose(_ notification: Notification) { end(.cancelled) }
 
     // MARK: The page
@@ -96,8 +118,11 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         showAddress()
-        guard webView.url?.host() == "gemini.google.com", !isReading else { return }
-        Task { await read(webView) }
+        guard webView.url?.host() == "gemini.google.com", reading == nil else { return }
+        reading = Task {
+            await read(webView)
+            reading = nil
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
@@ -112,21 +137,24 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
     }
 
     private func read(_ webView: WKWebView) async {
-        isReading = true
-        defer { isReading = false }
         let store = webView.configuration.websiteDataStore.httpCookieStore
         var cookies = await store.allCookies()
-        guard GeminiSession.isSignedIn(cookies) else { return }
+        guard finish != nil, GeminiSession.isSignedIn(cookies) else { return }
         message = "Reading your limits"
         for _ in 0..<10 where !GeminiSession.isComplete(cookies) {
             try? await Task.sleep(for: .milliseconds(400))
+            guard finish != nil else { return }
             cookies = await store.allCookies()
         }
         let email = (try? await webView.evaluateJavaScript("window.WIZ_global_data && WIZ_global_data.oPEP7c")) as? String
         let name = email.flatMap { $0.contains("@") && $0.count < 100 ? $0 : nil }
+        guard finish != nil else { return }
         do {
-            if let (session, snapshot) = try await GeminiSession.connect(cookies, email: name) { return end(.signedIn(session, snapshot)) }
+            let connected = try await GeminiSession.connect(cookies, email: name)
+            guard finish != nil else { return }
+            if let (session, snapshot) = connected { return end(.signedIn(session, snapshot)) }
             message = "\(name ?? "That account") has no Gemini limits. Try another account."
+            dropPage()
             web = Self.makeWebView()
             load()
         } catch {

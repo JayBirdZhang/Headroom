@@ -1066,3 +1066,70 @@ private struct StubUsageProvider: UsageProvider {
     expect(GlanceView.plainHeight)
     controller.close()
 }
+
+@Test func aForecastThatHasPassedIsNotAWarning() {
+    let read = parseISODate("2026-12-11T12:00:00Z")!, resets = read + 3 * 3600
+    var cache = LimitCache()
+    cache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [
+        LimitWindow(id: "session", title: "5-hour", usedPercent: 85, resetsAt: resets, durationSeconds: 5 * 3600),
+    ], fetchedAt: read)
+    let soon = cache.gauges(now: read + 60), late = cache.gauges(now: read + 2.5 * 3600)
+    #expect(soon[0].fiveHour.runsOutAt != nil && !Headline.make(soon, now: read + 60).isEmpty)
+    #expect(late[0].fiveHour.runsOutAt == nil && Headline.make(late, now: read + 2.5 * 3600).isEmpty)
+    #expect(late[0].fiveHour.used == 0.85)
+    // The same when time passes with the glance open.
+    #expect(Headline.make(soon, now: read + 2.5 * 3600).isEmpty)
+}
+
+@MainActor @Test func aReadingFromBeforeASignInDoesNotUndoIt() async throws {
+    actor Agy {
+        var calls = 0
+        var isSignedIn = false
+        func signIn() { isSignedIn = true }
+        func read() async throws -> ProviderSnapshot {
+            calls += 1
+            let wasSignedIn = isSignedIn
+            if calls == 1 { try await Task.sleep(for: .milliseconds(250)) }
+            guard wasSignedIn else { throw ProviderError.loginExpired }
+            return ProviderSnapshot(provider: .antigravity, plan: nil, windows: [
+                LimitWindow(id: "session", title: "5-hour", usedPercent: 42, resetsAt: Date() + 3600, durationSeconds: 5 * 3600),
+            ], source: .cliProcess)
+        }
+    }
+    let agy = Agy()
+    let model = UsageModel(
+        limits: LimitCache(), makeProviders: { _, _ in [(StubUsageProvider(id: .antigravity) { try await agy.read() }, 300)] },
+        runAntigravitySignIn: { _ in await agy.signIn(); return true })
+    model.refreshLimits()
+    while await agy.calls == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    model.signInAntigravity()
+    for _ in 0..<100 where model.gauges.first(where: { $0.id == "antigravity" })?.fiveHour.used != 0.42 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(model.gauges.first { $0.id == "antigravity" }?.fiveHour.used == 0.42)
+    #expect(!model.antigravityNeedsSignIn)
+}
+
+@MainActor @Test func theFirstWarningFitsEvenWhenOpeningChangesTheReadings() async throws {
+    guard let notch = (NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first)?.notchSize.height else { return }
+    @Sendable nonisolated func reading(_ used: Double, resets: TimeInterval) -> ProviderSnapshot {
+        ProviderSnapshot(provider: .claude, plan: nil, windows: [
+            LimitWindow(id: "session", title: "5-hour", usedPercent: used, resetsAt: Date() + resets, durationSeconds: 5 * 3600),
+        ], fetchedAt: Date() - 600)
+    }
+    // Used up when last seen, but that window ends before the glance opens.
+    var cache = LimitCache()
+    cache.snapshots[.claude] = reading(100, resets: 0.2)
+    let model = UsageModel(limits: cache, makeProviders: { _, _ in
+        [(StubUsageProvider(id: .claude) {
+            try await Task.sleep(for: .milliseconds(150))
+            return reading(100, resets: 3600)
+        }, 60)]
+    })
+    #expect(!Headline.make(model.gauges).isEmpty)
+    try await Task.sleep(for: .milliseconds(250))
+    let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
+    controller.open()
+    #expect(controller.heights.panel == GlanceView.plainHeight + notch)
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(controller.heights.panel == GlanceView.sentenceHeight + notch && controller.heights.content == controller.heights.panel)
+    controller.close()
+}

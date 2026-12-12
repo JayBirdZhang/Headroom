@@ -44,8 +44,13 @@ public struct GeminiSession: Codable, Sendable, Equatable {
     func windows(over urls: URLSession) async throws -> [LimitWindow]? {
         do {
             return try GeminiAppAPI.windows(from: try await HTTP.send(
-                GeminiAppAPI.request(cookieHeader: header, account: 0), session: urls, providerName: "Gemini"))
-        } catch ProviderError.loginExpired { return nil }
+                GeminiAppAPI.request(cookieHeader: header, account: 0), session: urls, providerName: "Gemini", passing: [302]))
+        } catch ProviderError.loginExpired {
+            return nil
+        } catch is HTTP.Status {
+            // On its way to the sign-in page.
+            return nil
+        }
     }
 
     /// Asks Google for a new stamp, as its own pages do every few minutes. nil when the sign-in has ended.
@@ -57,7 +62,13 @@ public struct GeminiSession: Codable, Sendable, Equatable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(#"[000,"-0000000000000000000"]"#.utf8)
         let response: HTTPURLResponse
-        do { (_, response) = try await HTTP.exchange(request, session: urls, providerName: "Gemini") } catch ProviderError.loginExpired { return nil }
+        do {
+            (_, response) = try await HTTP.exchange(request, session: urls, providerName: "Gemini", passing: [302, 400])
+        } catch ProviderError.loginExpired {
+            return nil
+        } catch is HTTP.Status {
+            return nil
+        }
         var fresh = self
         let fields = response.allHeaderFields.reduce(into: [String: String]()) { $0["\($1.key)"] = "\($1.value)" }
         for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) where Self.isForGemini(cookie) {
@@ -68,6 +79,10 @@ public struct GeminiSession: Codable, Sendable, Equatable {
 
     // MARK: File
 
+    /// Reading, writing and deleting take turns, so a renewal that's under way can't bring back a login
+    /// that was deleted or replaced meanwhile.
+    private static let turn = NSLock()
+
     static var file: URL { Paths.appSupport.appendingPathComponent("gemini-session.json") }
 
     static func load(from file: URL = file) -> GeminiSession? {
@@ -76,7 +91,14 @@ public struct GeminiSession: Codable, Sendable, Equatable {
 
     public func save() throws { try save(to: Self.file) }
 
-    func save(to file: URL) throws {
+    func save(to file: URL) throws { try Self.turn.withLock { try write(to: file) } }
+
+    /// Saves this in place of `old`, unless that isn't what's there any more.
+    func save(to file: URL, replacing old: GeminiSession) {
+        Self.turn.withLock { if Self.load(from: file) == old { try? write(to: file) } }
+    }
+
+    private func write(to file: URL) throws {
         let folder = file.deletingLastPathComponent(), files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         var draft = folder.appendingPathComponent(".gemini-session-\(UUID().uuidString)")
@@ -91,7 +113,8 @@ public struct GeminiSession: Codable, Sendable, Equatable {
         guard rename(draft.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    public static func forget() { try? FileManager.default.removeItem(at: file) }
+    public static func forget() { forget(file) }
+    static func forget(_ file: URL) { turn.withLock { try? FileManager.default.removeItem(at: file) } }
 }
 
 /// The Gemini app's limits, read with the app's own sign-in.
@@ -113,8 +136,7 @@ public struct GeminiSessionProvider: UsageProvider {
         guard let session = GeminiSession.load(from: file) else { throw ProviderError.loginExpired }
         if let windows = try await session.windows(over: urls) { return Self.snapshot(windows) }
         guard let fresh = try await session.renewed(over: urls), let windows = try await fresh.windows(over: urls) else { throw ProviderError.loginExpired }
-        // Signed out, or in as someone else, while this was on its way: leave that alone.
-        if GeminiSession.load(from: file) == session { try? fresh.save(to: file) }
+        fresh.save(to: file, replacing: session)
         return Self.snapshot(windows)
     }
 
