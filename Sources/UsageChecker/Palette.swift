@@ -7,7 +7,7 @@ import SwiftUI
 enum Palette {
     static let opus = adaptive(light: 0x7C4FE0, dark: 0x9166F2)
     static let sonnet = adaptive(light: 0xCF5FAE, dark: 0xD66FB6)
-    static let otherClaude = adaptive(light: 0x5040C4, dark: 0x5F50D2)
+    static let fable = adaptive(light: 0x5040C4, dark: 0x5F50D2)
     static let neon = adaptive(light: 0x1F7FD6, dark: 0x2493EA)
     static let otherGemini = adaptive(light: 0x0F9488, dark: 0x12A99A)
     static let unknown = adaptive(light: 0x8A8A90, dark: 0x85858C)
@@ -32,7 +32,7 @@ extension Color {
 
 /// The groups the dashboard tells apart, in the order they stack.
 enum ModelFamily: Int, CaseIterable, Identifiable {
-    case opus, sonnet, otherClaude, neon, otherGemini, unknown
+    case opus, sonnet, fable, neon, otherGemini, unknown
 
     var id: Int { rawValue }
 
@@ -40,8 +40,8 @@ enum ModelFamily: Int, CaseIterable, Identifiable {
         let name = model.lowercased()
         self = if name.contains("opus") { .opus }
             else if name.contains("sonnet") { .sonnet }
-            else if name.contains("claude") { .otherClaude }
-            else if name.contains("gemini"), name.contains("neon") { .neon }
+            else if name.contains("fable") { .fable }
+            else if name.contains("neon") { .neon }
             else if name.contains("gemini") { .otherGemini }
             else { .unknown }
     }
@@ -50,7 +50,7 @@ enum ModelFamily: Int, CaseIterable, Identifiable {
         switch self {
         case .opus: "Opus"
         case .sonnet: "Sonnet"
-        case .otherClaude: "Other Claude"
+        case .fable: "Fable"
         case .neon: "Gemini Neon"
         case .otherGemini: "Other Gemini"
         case .unknown: "Other"
@@ -61,7 +61,7 @@ enum ModelFamily: Int, CaseIterable, Identifiable {
         switch self {
         case .opus: Palette.opus
         case .sonnet: Palette.sonnet
-        case .otherClaude: Palette.otherClaude
+        case .fable: Palette.fable
         case .neon: Palette.neon
         case .otherGemini: Palette.otherGemini
         case .unknown: Palette.unknown
