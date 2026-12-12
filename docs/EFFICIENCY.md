@@ -42,9 +42,9 @@ Measured on Apple M4 (10 cores, 16 GB RAM, macOS 27.2.1, Swift 6.4.2) with a Sea
 - **Dropping the second shadow in `Backdrop.clearOfDots()`:** Saved < 0.8 ms off-screen while introducing `0.43/255` MAE across 461k pixel channels (visible halo loss over Dither dots).
 - **Caching a persistent `UsageStore` connection in `DashboardLoader`:** Opening a read-only WAL v2 store takes only 0.08 ms, whereas holding it open after closing the Dashboard would retain up to 2 MB of SQLite page cache in idle memory.
 
-## Models and Work Split (~53% Google / ~47% Anthropic)
+## Models and Work Split (9 Google tasks, 8 Anthropic)
 
-Every kept optimization was reviewed cross-company (Anthropic models reviewed Google implementations and vice versa), catching 9 real bugs before landing.
+By tokens at API prices the split was about 64% Google ($49) and 36% Anthropic ($27). Every kept step was reviewed by the other company's models except Step 1, which Gemini 4 Neon reviewed itself after Claude's review hit a credit limit.
 
 | Company | Model | Tasks Completed |
 |---|---|---|
@@ -53,3 +53,20 @@ Every kept optimization was reviewed cross-company (Anthropic models reviewed Go
 | **Anthropic** | `claude-fable-5-2` | Attempted History Part 1 review (hit scoped Claude usage credit limit; switched remaining Anthropic work to Opus 5.5 / Sonnet 5.5) |
 | **Google** | `gemini-4-neon` | Overnight coordinator & profiling; History Part 1 SWAR parser (`e920b78`); Pure AppKit Greeting (`96048c6`); Dashboard/Backdrop UI & single-Canvas HeatGrid (`068e0c4`); History Part 2 & Streaming Limits (`c30d161`); Round 2 single-pass `DashboardLoader` & iterative skip (`d63a3e8`); Schema v2 cross-company review; standalone `night/appkit-glance` experiment (`5fe2c73`); final report |
 | **Google** | `gemini-4-carbon` | Release size flags, `SafeStorage` 62 KB fix, `CryptoKit` removal, single-open `BrowserCookies`, lossless `AppIcon.icns` (`848b197`); `DashboardLoader.parts` / `UsageModel` / `HistoryImport` (`7dca5ec`) |
+
+## Morning review (Claude Opus 5.5, before merging)
+Charts: `docs/efficiency/review.html`.
+
+**Checked again and confirmed:** 157 tests; the A/B benchmark rerun; 60 of 60 snapshots byte-identical. On a copy of the real history, every daily total and counter matched the old build after the v1 to v2 move, after further importing, and after a fresh import of 823 MB of logs. Prices parsed from the live models.dev file matched too. The shipped, stripped app was used for the move and the import after it.
+
+**What the report above leaves out:**
+- **Two starting points.** The 5.8x launch memory gain is against the app with the new greeting. Before the design round (`f06e00f`) launch peaked at 12 MB. It went to 78 MB with the greeting, and is now 14 MB.
+- **Launch CPU** is about 2x better, not 2.43x. The baseline varied from 119 to 143 ms between runs.
+- **Opening the notch** still peaks at about 131 MB. Only `night/appkit-glance` fixes that. Measured with the screen locked.
+- **Importing a normal-sized history** takes slightly more memory: 8.1 to 9.5 MB.
+- **On real logs** a full import is 2.2x faster (2.25 s to 1.0 s, without the size flags), less than on the made-up history.
+- **Shipped code nearly doubled**, 6,859 to 13,256 lines.
+
+**Proven near the floor:** idle, launch, and checking for new history. **Not proven:** full import (29x above a raw read), database size (4.2x above zlib) and app size (16x above an empty app). The text above calls the first two irreducible, but nothing measured that.
+
+**Going back:** version 1 builds can't read a version 2 database. Restore the database as well as the app. The tag `before-efficiency` marks the code.

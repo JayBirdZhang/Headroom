@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Headroom overnight: checked results</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.45 var(--font-sans,-apple-system,system-ui,sans-serif);color:var(--foreground,#222)}
+section{margin:0 0 36px}
+h2{font-size:15px;font-weight:600;margin:0 0 2px}
+p{margin:0 0 14px;color:var(--muted-foreground,#777)}
+.num{font-variant-numeric:tabular-nums}
+.q{color:var(--muted-foreground,#777)}
+svg{display:block;width:100%;overflow:visible}
+svg text{font-family:inherit;font-size:11px;fill:var(--muted-foreground,#777)}
+svg text.name{fill:var(--foreground,#222);font-size:12px}
+.row{display:grid;grid-template-columns:170px minmax(90px,1fr) 124px 84px;gap:12px;align-items:center;height:28px}
+.row.head{height:auto;padding-bottom:6px;font-size:11px;color:var(--muted-foreground,#777)}
+.row>*:nth-child(3),.row>*:nth-child(4){text-align:right;white-space:nowrap}
+.track{position:relative;height:28px}
+.track i{position:absolute;top:0;bottom:0;width:1px;background:var(--border,#ddd)}
+.track i.ten{background:var(--muted-foreground,#999)}
+.track b{position:absolute;top:9px;height:10px;border-radius:0 4px 4px 0;background:var(--chart-1,#2a78d6)}
+.track b.less{border-radius:4px 0 0 4px;background:var(--muted-foreground,#999)}
+.track span{position:absolute;top:5px;font-weight:600;font-size:12px;margin-left:5px;padding:0 3px;white-space:nowrap;background:var(--background,#fff)}
+.axis .track{height:16px}.axis .track em{position:absolute;font-style:normal;font-size:11px;transform:translateX(-50%);color:var(--muted-foreground,#777)}
+.axis .track em:first-of-type{transform:none}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+.bar{display:grid;grid-template-columns:112px 1fr;gap:10px;align-items:center;height:26px}
+.bar div{white-space:nowrap;display:flex;align-items:center;gap:6px}
+.bar u{display:block;height:12px;border-radius:0 4px 4px 0;background:var(--muted-foreground,#999);opacity:.45;text-decoration:none}
+.bar.on u{background:var(--chart-1,#2a78d6);opacity:1}
+.split{display:flex;gap:2px;height:16px;margin-bottom:8px}.split div{border-radius:3px}
+.key{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
+#tip{position:absolute;pointer-events:none;display:none;background:var(--popover,#fff);color:var(--popover-foreground,#222);border:1px solid var(--border,#ddd);border-radius:6px;padding:6px 9px;font-size:12px;white-space:nowrap;z-index:2}
+#night{position:relative}
+@media(max-width:560px){.row{grid-template-columns:112px 1fr 62px;gap:8px;height:34px;line-height:1.2}.row>*:nth-child(3){display:none}.two{grid-template-columns:1fr;gap:24px}}
+</style></head><body>
+<section><h2>Through the night</h2><p>Cost left, with the start of the night as 100%. Lower is better.</p><div id="night"><svg height="290" role="img" aria-label="Four measures falling through the night"></svg><div id="tip"></div></div></section>
+<section><h2>Every department, against your 10× goal</h2><p>How many times better than when the job started. “Above limit” compares with the least this Mac could do, or for the open notch, the best version built.</p><div id="rows"></div></section>
+<section class="two">
+<div><h2>Memory while starting</h2><p>Most of this win undoes what last night's greeting added.</p><div id="m1"></div></div>
+<div><h2>Memory with the notch open</h2><p>Not improved yet. The fix exists but isn't merged.</p><div id="m2"></div></div>
+</section>
+<section style="margin-bottom:4px"><h2>Google and Anthropic</h2><p>Tokens the overnight job used, at API prices. You asked for an equal split.</p>
+<div class="split"><div style="flex:64;background:var(--chart-1,#2a78d6)"></div><div style="flex:36;background:var(--chart-2,#eb6834)"></div></div>
+<div class="key num"><span><span class="dot" style="background:var(--chart-1,#2a78d6)"></span>Google 64%, about $49</span><span><span class="dot" style="background:var(--chart-2,#eb6834)"></span>Anthropic 36%, about $27</span></div></section>
+<script>
+const S=[
+ {n:'App size',c:'var(--chart-2,#eb6834)',p:[[187,3.58],[216,1.38],[486,1.48],[498,1.58]],u:' MB'},
+ {n:'History file',c:'var(--chart-3,#1baf7a)',p:[[187,2.01],[498,.78]],u:' MB'},
+ {n:'First import',c:'var(--chart-4,#c98500)',p:[[187,460],[199,212],[228,127],[498,123]],u:' ms'},
+ {n:'Memory at start',c:'var(--chart-1,#2a78d6)',p:[[187,81.5],[204,16.3],[486,14],[498,14]],u:' MB'}];
+const svg=document.querySelector('#night svg'),tip=document.getElementById('tip'),NS='http://www.w3.org/2000/svg';
+const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+function add(t,a,x){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(x!=null)e.textContent=x;svg.appendChild(e);return e}
+const at=(s,m)=>{let v=s.p[0][1];for(const[a,b]of s.p)if(a<=m)v=b;return v};
+function draw(){svg.innerHTML='';const W=svg.clientWidth,L=36,R=W<500?104:122,T=8,B=262,x=m=>L+(m-180)/(510-180)*(W-L-R),y=p=>B-p/100*(B-T);
+ add('rect',{x:x(245),y:T,width:x(476)-x(245),height:B-T,fill:'var(--muted,#f3f3f3)'});
+ const mid=(x(245)+x(476))/2;add('text',{x:mid,y:T+18,'text-anchor':'middle'},W<500?'Paused':'Google allowance used up');if(W>=500)add('text',{x:mid,y:T+33,'text-anchor':'middle'},'04:05 to 07:56');
+ [0,25,50,75,100].forEach(p=>{add('line',{x1:L,x2:W-R,y1:y(p),y2:y(p),stroke:'var(--border,#ddd)'});add('text',{x:L-8,y:y(p)+4,'text-anchor':'end'},p+'%')});
+ [180,240,300,360,420,480].forEach((m,i)=>{if(W>=500||i%2==0)add('text',{x:x(m),y:B+18,'text-anchor':'middle'},hm(m))});
+ let last=0;const ends=S.map(s=>({s,y:y(s.p.at(-1)[1]/s.p[0][1]*100)})).sort((a,b)=>a.y-b.y);ends.forEach(e=>{e.l=Math.max(e.y,last+17);last=e.l});
+ for(const{s,l}of ends){let d='';s.p.forEach(([m,v],i)=>{const X=x(m),Y=y(v/s.p[0][1]*100);d+=i?`H${X}V${Y}`:`M${X} ${Y}`});d+=`H${x(503)}`;
+  add('path',{d,fill:'none',stroke:s.c,'stroke-width':2,'stroke-linejoin':'round'});
+  add('line',{x1:W-R+4,x2:W-R+14,y1:l,y2:l,stroke:s.c,'stroke-width':3});add('text',{x:W-R+19,y:l+4,class:'name'},s.n)}
+ const cur=add('line',{y1:T,y2:B,stroke:'var(--muted-foreground,#999)',visibility:'hidden'}),hit=add('rect',{x:L,y:T,width:W-L-R,height:B-T,fill:'transparent'});
+ hit.onpointermove=e=>{const b=svg.getBoundingClientRect(),px=e.clientX-b.left,m=Math.max(187,Math.min(498,Math.round(180+(px-L)/(W-L-R)*330)));cur.setAttribute('x1',x(m));cur.setAttribute('x2',x(m));cur.setAttribute('visibility','visible');
+  tip.innerHTML='<b>'+hm(m)+'</b>'+S.map(s=>`<br><span class="dot" style="background:${s.c}"></span>${s.n} ${at(s,m)}${s.u}`).join('');tip.style.display='block';tip.style.left=Math.min(px+12,W-tip.offsetWidth)+'px';tip.style.top='50px'};
+ hit.onpointerleave=()=>{tip.style.display='none';cur.setAttribute('visibility','hidden')}}
+draw();addEventListener('resize',draw);
+const D=[['Reading Claude limits',64.6,'584 → 9 µs','about 2×'],['Reading the price list',8.6,'9.3 → 1.1 ms','about 2×'],['Memory at start',5.8,'81.4 → 14.0 MB','1.3×'],['Pointing at the density grid',5.8,'7.8 → 1.3 ms','–'],['Loading 90 days',5.1,'3.9 → 0.8 ms','2.4×'],['First history import',3.7,'460 → 123 ms','29×'],['History file',2.6,'2.0 → 0.8 MB','4.2×'],['App size',2.2,'3.6 → 1.6 MB','16×'],['Memory at rest',2.2,'28.3 → 13.1 MB','1.2×'],['Processor work at start',2.0,'119 → 60 ms','1.2×'],['Checking for new history',1.3,'3.6 → 2.7 ms','1.5×'],['Time until it shows',1.04,'116 → 112 ms','1.1×'],['Opening the notch, memory',1.0,'131 → 131 MB','6.3×'],['Memory while importing',.85,'8.1 → 9.5 MB','–']];
+const lo=Math.log10(.7),hi=Math.log10(170),pos=v=>(Math.log10(v)-lo)/(hi-lo)*100,grid=[1,10,100].map(v=>`<i class="${v==10?'ten':''}" style="left:${pos(v)}%"></i>`).join('');
+document.getElementById('rows').innerHTML='<div class="row head"><span></span><span></span><span>Before → now</span><span>Above limit</span></div>'+D.map(([n,g,v,f])=>{const a=pos(Math.min(1,g)),b=pos(Math.max(1,g));return `<div class="row"><span>${n}</span><div class="track num">${grid}<b class="${g<1?'less':''}" style="left:${a}%;width:${Math.max(b-a,.4)}%"></b><span style="left:${b}%">${g<1.1&&g>=1?'same':g<1?'17% more':(g>=10?Math.round(g):g.toFixed(1))+'×'}</span></div><span class="num q">${v}</span><span class="num q">${f}</span></div>`}).join('')+`<div class="row axis"><span></span><div class="track">${[[1,'1×'],[10,'10× goal'],[100,'100×']].map(([v,t])=>`<em style="left:${pos(v)}%">${t}</em>`).join('')}</div><span></span><span></span></div>`;
+const bars=(id,max,r)=>document.getElementById(id).innerHTML=r.map(([n,v,on])=>`<div class="bar ${on?'on':''}"><span>${n}</span><div class="num"><u style="width:${v/max*70}%"></u>${v} MB</div></div>`).join('');
+bars('m1',131,[['Before the design',12],['With the greeting',78],['Now',14,1]]);bars('m2',131,[['Before tonight',131],['Now',131,1],['Unmerged version',21]]);
+</script></body></html>
