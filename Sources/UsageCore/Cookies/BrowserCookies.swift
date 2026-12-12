@@ -42,10 +42,12 @@ public enum BrowserCookies {
     public static func find(domain: String, required: [String]) -> Found? {
         for browser in browsers {
             for db in cookieDatabases(browser) {
-                guard let rows = readRows(db: db, domain: domain, firefox: browser.isFirefox),
-                      hasAll(required, in: rows.map(\.name))
+                guard let snapshot = readSnapshot(db: db, domains: [domain], firefox: browser.isFirefox),
+                      hasAll(required, in: snapshot.rows.map(\.name))
                 else { continue }
-                let cookies = browser.isFirefox ? plaintext(rows) : decrypt(rows, browser: browser, db: db)
+                let cookies = browser.isFirefox
+                    ? plaintext(snapshot.rows)
+                    : decrypt(snapshot.rows, browser: browser, metaVersion: snapshot.metaVersion)
                 if let cookies, hasAll(required, in: Array(cookies.keys)) {
                     return Found(browser: browser.name, cookies: cookies)
                 }
@@ -56,15 +58,26 @@ public enum BrowserCookies {
 
     /// Every signed-in profile of the first browser that has one, with the cookies for all of
     /// `domains`. Stopping at one browser keeps macOS from asking for another browser's key.
-    static func sessions(domains: [String], required: String) -> [(profile: String, cookies: [String: String])] {
+    static func sessions(
+        domains: [String],
+        required: String,
+        browsers: [Browser] = browsers,
+        databases: (Browser) -> [URL] = cookieDatabases,
+        readPassword: (String, String) -> Data? = SafeStorage.keychainPassword,
+        cache: SafeStorage.Cache = SafeStorage.shared,
+        now: Date = Date()
+    ) -> [(profile: String, cookies: [String: String])] {
         for browser in browsers {
             var found: [(profile: String, cookies: [String: String])] = []
             var sawLogin = false
-            for db in cookieDatabases(browser) {
-                let rows = domains.flatMap { readRows(db: db, domain: $0, firefox: browser.isFirefox) ?? [] }
-                guard rows.contains(where: { $0.name == required }) else { continue }
+            for db in databases(browser) {
+                guard let snapshot = readSnapshot(db: db, domains: domains, firefox: browser.isFirefox, now: now),
+                      snapshot.rows.contains(where: { $0.name == required })
+                else { continue }
                 sawLogin = true
-                let cookies = browser.isFirefox ? plaintext(rows) : decrypt(rows, browser: browser, db: db)
+                let cookies = browser.isFirefox
+                    ? plaintext(snapshot.rows)
+                    : decrypt(snapshot.rows, browser: browser, metaVersion: snapshot.metaVersion, readPassword: readPassword, cache: cache)
                 guard let cookies, cookies[required] != nil else { continue }
                 found.append((db.deletingLastPathComponent().lastPathComponent, cookies))
             }
@@ -123,20 +136,41 @@ public enum BrowserCookies {
     /// WAL contents are read from a private copy, never by opening the browser's live sidecars.
     static func readRows(db: URL, domain: String, firefox: Bool, now: Date = Date()) -> [Row]? {
         CredentialDatabase.read(db) { handle in
-            let sql = firefox
-                ? "SELECT host, name, value, NULL FROM moz_cookies WHERE (host = ? OR host = ?) AND expiry > ?"
-                : "SELECT host_key, name, value, encrypted_value FROM cookies WHERE (host_key = ? OR host_key = ?) AND (expires_utc = 0 OR expires_utc > ?)"
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-            defer { sqlite3_finalize(stmt) }
-            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            queryRows(handle, domains: [domain], firefox: firefox, now: now)
+        }
+    }
+
+    static func metaVersion(db: URL) -> Int {
+        CredentialDatabase.read(db, queryMetaVersion) ?? 0
+    }
+
+    /// Reads rows for all `domains` and Chromium's `meta.version` in a single DB open/clone.
+    static func readSnapshot(db: URL, domains: [String], firefox: Bool, now: Date = Date()) -> (rows: [Row], metaVersion: Int)? {
+        CredentialDatabase.read(db) { handle in
+            guard let rows = queryRows(handle, domains: domains, firefox: firefox, now: now) else { return nil }
+            let version = firefox ? 0 : (queryMetaVersion(handle) ?? 0)
+            return (rows, version)
+        }
+    }
+
+    private static func queryRows(_ handle: OpaquePointer, domains: [String], firefox: Bool, now: Date) -> [Row]? {
+        guard !domains.isEmpty else { return [] }
+        let sql = firefox
+            ? "SELECT host, name, value, NULL FROM moz_cookies WHERE (host = ? OR host = ?) AND expiry > ?"
+            : "SELECT host_key, name, value, encrypted_value FROM cookies WHERE (host_key = ? OR host_key = ?) AND (expires_utc = 0 OR expires_utc > ?)"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        // Firefox uses Unix seconds; Chromium uses microseconds since 1601 (zero is a session cookie).
+        let expiry = firefox ? now.timeIntervalSince1970 : (now.timeIntervalSince1970 + 11_644_473_600) * 1_000_000
+
+        var rows: [Row] = []
+        for domain in domains {
+            sqlite3_reset(stmt)
             sqlite3_bind_text(stmt, 1, domain, -1, transient)
             sqlite3_bind_text(stmt, 2, "." + domain, -1, transient)
-            // Firefox uses Unix seconds; Chromium uses microseconds since 1601 (zero is a session cookie).
-            let expiry = firefox ? now.timeIntervalSince1970 : (now.timeIntervalSince1970 + 11_644_473_600) * 1_000_000
             sqlite3_bind_double(stmt, 3, expiry)
-
-            var rows: [Row] = []
             while sqlite3_step(stmt) == SQLITE_ROW {
                 let text: (Int32) -> String = { i in sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? "" }
                 var encrypted = Data()
@@ -145,18 +179,16 @@ public enum BrowserCookies {
                 }
                 rows.append(Row(host: text(0), name: text(1), value: text(2), encrypted: encrypted))
             }
-            return rows
         }
+        return rows
     }
 
-    static func metaVersion(db: URL) -> Int {
-        CredentialDatabase.read(db) { handle in
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(handle, "SELECT value FROM meta WHERE key = 'version'", -1, &stmt, nil) == SQLITE_OK else { return nil }
-            defer { sqlite3_finalize(stmt) }
-            guard sqlite3_step(stmt) == SQLITE_ROW, let v = sqlite3_column_text(stmt, 0) else { return nil }
-            return Int(String(cString: v))
-        } ?? 0
+    private static func queryMetaVersion(_ handle: OpaquePointer) -> Int? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT value FROM meta WHERE key = 'version'", -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW, let v = sqlite3_column_text(stmt, 0) else { return nil }
+        return Int(String(cString: v))
     }
 
     // MARK: Decryption
@@ -166,8 +198,18 @@ public enum BrowserCookies {
     }
 
     static func decrypt(_ rows: [Row], browser: Browser, db: URL) -> [String: String]? {
-        guard let key = key(for: browser) else { return nil }
-        let stripsHostHash = metaVersion(db: db) >= 24
+        decrypt(rows, browser: browser, metaVersion: metaVersion(db: db))
+    }
+
+    static func decrypt(
+        _ rows: [Row],
+        browser: Browser,
+        metaVersion: Int,
+        readPassword: (String, String) -> Data? = SafeStorage.keychainPassword,
+        cache: SafeStorage.Cache = SafeStorage.shared
+    ) -> [String: String]? {
+        guard let key = key(for: browser, readPassword: readPassword, cache: cache) else { return nil }
+        let stripsHostHash = metaVersion >= 24
         var out: [String: String] = [:]
         for row in rows {
             if !row.value.isEmpty { out[row.name] = row.value; continue }
@@ -179,9 +221,13 @@ public enum BrowserCookies {
         return out
     }
 
-    static func key(for browser: Browser, readPassword: (String, String) -> Data? = SafeStorage.keychainPassword) -> Data? {
+    static func key(
+        for browser: Browser,
+        readPassword: (String, String) -> Data? = SafeStorage.keychainPassword,
+        cache: SafeStorage.Cache = SafeStorage.shared
+    ) -> Data? {
         guard let service = browser.keychainService, let account = browser.keychainAccount else { return nil }
-        return SafeStorage.key(service: service, account: account, readPassword: readPassword)
+        return SafeStorage.key(service: service, account: account, readPassword: readPassword, cache: cache)
     }
 }
 
@@ -230,22 +276,19 @@ enum SafeStorage {
         }
     }
 
-    private static func deriveKey(_ password: Data) -> Data? {
-        var derived = Data(count: kCCKeySizeAES128)
-        let salt = Data("saltysalt".utf8)
-        let status = derived.withUnsafeMutableBytes { out in
-            salt.withUnsafeBytes { s in
-                password.withUnsafeBytes { p in
-                    CCKeyDerivationPBKDF(
-                        CCPBKDFAlgorithm(kCCPBKDF2),
-                        p.baseAddress?.assumingMemoryBound(to: CChar.self), password.count,
-                        s.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
-                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003,
-                        out.baseAddress?.assumingMemoryBound(to: UInt8.self), kCCKeySizeAES128)
-                }
-            }
+    static func deriveKey(_ password: Data) -> Data? {
+        let pw = password.map { CChar(bitPattern: $0) }
+        let salt: [UInt8] = Array("saltysalt".utf8)
+        var derived = [UInt8](repeating: 0, count: kCCKeySizeAES128)
+        let status = pw.withUnsafeBufferPointer { p in
+            CCKeyDerivationPBKDF(
+                CCPBKDFAlgorithm(kCCPBKDF2),
+                pw.isEmpty ? nil : p.baseAddress, pw.count,
+                salt, salt.count,
+                CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003,
+                &derived, kCCKeySizeAES128)
         }
-        return status == kCCSuccess ? derived : nil
+        return status == kCCSuccess ? Data(derived) : nil
     }
 
     static func keychainPassword(service: String, account: String) -> Data? {
@@ -262,26 +305,18 @@ enum SafeStorage {
     }
 
     static func aes128CBCDecrypt(_ data: Data, key: Data) -> Data? {
-        let iv = Data(repeating: 0x20, count: kCCBlockSizeAES128)
-        var out = Data(count: data.count + kCCBlockSizeAES128)
+        let input = [UInt8](data)
+        let keyBytes = [UInt8](key)
+        let iv = [UInt8](repeating: 0x20, count: kCCBlockSizeAES128)
+        var out = [UInt8](repeating: 0, count: input.count + kCCBlockSizeAES128)
         var outLength = 0
-        let outCapacity = out.count
-        let status = out.withUnsafeMutableBytes { o in
-            data.withUnsafeBytes { d in
-                key.withUnsafeBytes { k in
-                    iv.withUnsafeBytes { v in
-                        CCCrypt(
-                            CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
-                            k.baseAddress, key.count, v.baseAddress,
-                            d.baseAddress, data.count,
-                            o.baseAddress, outCapacity, &outLength)
-                    }
-                }
-            }
-        }
+        let status = CCCrypt(
+            CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+            keyBytes, keyBytes.count, iv,
+            input, input.count,
+            &out, out.count, &outLength)
         guard status == kCCSuccess else { return nil }
-        out.count = outLength
-        return out
+        return Data(out.prefix(outLength))
     }
 }
 
