@@ -230,7 +230,8 @@ struct GaugeColumn: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 5) { percent; window }
                 .fixedSize()
-                .frame(height: 20)
+                // Room to spill over, so the blocks don't move for a wide number.
+                .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
             MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, colors: gauge.colors(week: isWeek), peak: peak(of: MeterBlocks.count))
