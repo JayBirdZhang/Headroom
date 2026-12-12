@@ -615,7 +615,7 @@ private func assistantJSON(
         "{}",
         "[]",
         #"{"a":1,"b":[true,false,null,{"c":"hello\"world","d":[{},[]]}]}"#,
-        String(repeating: "[", count: 120) + "42" + String(repeating: "]", count: 120),
+        String(repeating: "[", count: JSONScanner.maxDepth - 1) + "42" + String(repeating: "]", count: JSONScanner.maxDepth - 1),
     ]
     for s in valid {
         let data = Data(s.utf8)
@@ -635,7 +635,7 @@ private func assistantJSON(
         #"{"a":}"#,
         "[1, 2}",
         #"{"a": [1, 2]}"# + "!",
-        String(repeating: "[", count: JSONScanner.maxDepth + 2) + String(repeating: "]", count: JSONScanner.maxDepth + 2),
+        String(repeating: "[", count: JSONScanner.maxDepth) + String(repeating: "]", count: JSONScanner.maxDepth),
     ]
     for s in invalid {
         let data = Data(s.utf8)
