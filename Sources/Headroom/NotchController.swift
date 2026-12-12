@@ -52,8 +52,7 @@ final class NotchController {
 
     private func gauge(at point: CGPoint) -> Gauge.ID? {
         let gauges = model.visibleGauges
-        let below = CGPoint(x: point.x - GlanceShell.flare, y: panel.frame.height - state.notch.height - point.y)
-        return GlanceView.gauge(at: below, count: gauges.count).map { gauges[$0].id }
+        return GlanceShell.gauge(atPanel: point, count: gauges.count).map { gauges[$0].id }
     }
 
     private func pointerEntered() {
@@ -155,6 +154,12 @@ final class GlanceState {
 struct GlanceShell: View {
     /// How far the top corners curve outwards to meet the screen edge.
     static let flare: CGFloat = 8
+
+    /// Which gauge is at a point measured from the open panel's bottom left.
+    static func gauge(atPanel point: CGPoint, count: Int) -> Int? {
+        GlanceView.gauge(at: CGPoint(x: point.x - flare, y: GlanceView.size.height - point.y), count: count)
+    }
+
     var model: UsageModel
     var state: GlanceState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

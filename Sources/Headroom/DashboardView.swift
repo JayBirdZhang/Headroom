@@ -228,7 +228,7 @@ struct Stat: View {
 }
 
 extension View {
-    /// New words replace the old ones without a dissolve.
+    /// Two sentences in one place are unreadable halfway through a crossfade, so this one just switches.
     func switchesAtOnce() -> some View { transaction { $0.animation = nil } }
 }
 

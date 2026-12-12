@@ -17,6 +17,24 @@ enum DashboardLoader {
         return try? path.map { try UsageStore(path: $0) } ?? UsageStore()
     }
 
+    /// The stats, plus hours for models that have none. Claude's advisor calls are saved with tokens but
+    /// without a time, so they're spread over the hours that provider was busy that day.
+    static func withEveryHour(_ stats: [DailyStat], usage: [DailyUsage]) -> [DailyStat] {
+        struct Day: Hashable { var day: String, provider: ProviderID }
+        var busy: [Day: [String: Double]] = [:], known: [Day: Set<String>] = [:]
+        for stat in stats where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
+            let day = Day(day: stat.day, provider: stat.provider)
+            busy[day, default: [:]][stat.key, default: 0] += Double(stat.value)
+            known[day, default: []].insert(stat.model)
+        }
+        return stats + usage.flatMap { row -> [DailyStat] in
+            let day = Day(day: row.day, provider: row.provider)
+            guard !row.tokens.isZero, let hours = busy[day], known[day]?.contains(row.model) == false else { return [] }
+            let total = hours.values.reduce(0, +)
+            return hours.map { DailyStat(day: row.day, provider: row.provider, model: row.model, key: $0, value: Int64((Double(row.tokens.total) * $1 / total).rounded())) }
+        }
+    }
+
     static func build(
         usage: [DailyUsage], stats: [DailyStat], prices: PriceTable, range: DashboardRange,
         now: Date = Date(), calendar: Calendar = .current
@@ -36,7 +54,7 @@ enum DashboardLoader {
             if cost == nil { data.hasUnpriced = true }
             data.days[i].models[ModelFamily(model: row.model), default: Activity()] += Activity(cost: cost ?? 0, tokens: Double(row.tokens.total))
         }
-        for stat in stats {
+        for stat in withEveryHour(stats, usage: usage) {
             guard let i = index[stat.day] else { continue }
             var add = Activity()
             if stat.key.hasPrefix(StatKey.hourTokensPrefix) {
@@ -106,7 +124,7 @@ enum DashboardLoader {
 
         struct ModelDay: Hashable { var day: String; var provider: ProviderID; var model: String }
         var hourTokens: [ModelDay: [Int: Double]] = [:]
-        for stat in stats where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
+        for stat in withEveryHour(stats, usage: rows) where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
             guard let hour = Int(stat.key.dropFirst(StatKey.hourTokensPrefix.count)), (0..<24).contains(hour) else { continue }
             let key = ModelDay(day: stat.day, provider: stat.provider, model: stat.model)
             hourTokens[key, default: [:]][hour, default: 0] += Double(stat.value)

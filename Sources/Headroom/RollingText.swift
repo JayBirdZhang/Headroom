@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Text whose digits turn like an odometer's when they change. Nothing fades: a digit is only ever
-/// covered by the edge of its own slot. It's all one drawing, so old and new never overlap.
+/// Text whose digits turn like an odometer's when they change. A digit is covered by the
+/// edge of its own slot. It's all one drawing, so old and new never overlap.
 struct RollingText: View {
     var text: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
