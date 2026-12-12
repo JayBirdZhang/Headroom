@@ -10,16 +10,13 @@ struct GlanceView: View {
     var isOpen: Bool
     var hover = GlanceHover.none
 
-    private static let column: CGFloat = 110
+    private static let width: CGFloat = 520
     private static let row: CGFloat = 40
     static let padding: CGFloat = 20
 
     /// The size below the notch.
     static func size(gauges: Int, layout: GlanceLayout) -> CGSize {
-        switch layout {
-        case .meters: CGSize(width: max(CGFloat(gauges) * column + 2 * padding, 380), height: 250)
-        case .rows: CGSize(width: 480, height: 102 + CGFloat(max(gauges, 1)) * row)
-        }
+        CGSize(width: width, height: layout == .meters ? 262 : 106 + CGFloat(max(gauges, 1)) * row)
     }
 
     /// The gear, measured from the panel's bottom right corner. Everything else opens the dashboard.
@@ -56,7 +53,7 @@ struct GlanceView: View {
         case .meters:
             HStack(alignment: .top, spacing: 0) {
                 ForEach(items, id: \.element.id) { i, gauge in
-                    MeterColumn(gauge: gauge, isFilled: isOpen, delay: Double(i) * 0.06).frame(width: Self.column, alignment: .leading)
+                    MeterColumn(gauge: gauge, isFilled: isOpen, delay: Double(i) * 0.06).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         case .rows:
@@ -70,7 +67,7 @@ struct GlanceView: View {
 
     private var footer: some View {
         let families = ModelFamily.allCases.filter { f in gauges.contains { $0.parts.contains { $0.family == f } } }
-        return HStack(spacing: 10) {
+        return HStack(spacing: 9) {
             ForEach(families) { family in
                 HStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 1.5).fill(Preferences.shared.palette.onBlack(family)).frame(width: 8, height: 8)
@@ -83,7 +80,7 @@ struct GlanceView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 4) {
-                Text("Open dashboard")
+                Text("Dashboard")
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
             }
             .font(.system(size: 11, weight: .semibold))
@@ -112,7 +109,7 @@ struct GlanceView: View {
 enum GlanceHover { case none, dashboard, settings }
 
 extension Gauge {
-    var percent: String { used.map { "\(Int(($0 * 100).rounded()))%" } ?? "–" }
+    var percent: String { used.map { $0 > 0 && $0 < 0.005 ? "<1%" : "\(Int(($0 * 100).rounded()))%" } ?? "–" }
 
     /// The day that matters for this limit: when it empties, or when it fills up again.
     var status: String {
@@ -141,11 +138,13 @@ struct MeterColumn: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(gauge.percent).font(.figure(18)).foregroundStyle(.white)
-                Text("used").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
+                if gauge.used != nil { Text("used").font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)) }
             }
             .frame(height: 20)
             Meter(gauge: gauge, isFilled: isFilled, delay: delay, axis: .vertical)
-                .frame(width: 88, height: 20 * 3.5 + 19 * 1.5)
+                .frame(maxWidth: 150)
+                .frame(height: 20 * 3.5 + 19 * 1.5)
+                .padding(.trailing, 16)
                 .padding(.top, 6)
             MeterLabel(gauge: gauge).padding(.top, 8)
         }
@@ -181,7 +180,7 @@ struct MeterLabel: View {
         VStack(alignment: .leading, spacing: 1) {
             (Text(gauge.name).fontWeight(.semibold).foregroundStyle(.white)
                 + Text(gauge.place.map { " in \($0)" } ?? "").foregroundStyle(.white.opacity(0.65)))
-                .font(.system(size: 11.5))
+                .font(.system(size: 11))
             Text(gauge.status).font(.system(size: 11))
                 .foregroundStyle(gauge.needsAttention ? Surface.warningOnBlack : .white.opacity(0.65))
         }
@@ -203,7 +202,7 @@ struct Meter: View {
     var body: some View {
         MeterBlocks(level: isFilled ? Double(lit) : 0, pace: gauge.pace, colors: gauge.colors, axis: axis)
             // Steady, like a level climbing: every block takes the same time.
-            .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.12 + Double(lit) * 0.032).delay(0.1 + delay), value: isFilled)
+            .animation(reduceMotion || !isFilled ? nil : .linear(duration: 0.12 + Double(lit) * 0.04).delay(0.1 + delay), value: isFilled)
             .animation(reduceMotion ? nil : .linear(duration: 0.3), value: lit)
     }
 

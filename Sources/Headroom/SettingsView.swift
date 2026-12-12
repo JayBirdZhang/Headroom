@@ -12,18 +12,29 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Look") {
-                Picker("Limits are drawn as", selection: $preferences.layout) {
-                    ForEach(GlanceLayout.allCases) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.segmented)
+            Section {
                 HStack(spacing: 8) {
-                    ForEach(Palette.allCases) { palette in
-                        Button { preferences.palette = palette } label: { swatch(palette) }.buttonStyle(.plain)
-                            .accessibilityAddTraits(palette == preferences.palette ? .isSelected : [])
+                    ForEach(GlanceLayout.allCases) { layout in
+                        card(layout.name, isChosen: layout == preferences.layout) { preferences.layout = layout } picture: { picture(layout) }
                     }
                 }
                 .padding(.vertical, 4)
+                HStack(spacing: 8) {
+                    ForEach(Palette.allCases) { palette in
+                        card(palette.name, isChosen: palette == preferences.palette) { preferences.palette = palette } picture: {
+                            HStack(spacing: 2) {
+                                ForEach(ModelFamily.allCases.filter { $0 != .other }) { family in
+                                    RoundedRectangle(cornerRadius: 2).fill(palette.color(family)).frame(width: 16, height: 22)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            } header: { Text("Look") } footer: {
+                Text("Each color is a model. Limits don't say which models used them, so the split is estimated from the work done on this Mac.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             }
             Section {
                 ForEach(LimitCache.sources) { source in
@@ -33,7 +44,7 @@ struct SettingsView: View {
                     }
                 }
             } header: { Text("Limits in the notch") }
-            Section("Behaviour") {
+            Section("Behavior") {
                 Toggle(isOn: $preferences.sendsAlerts) {
                     Text("Warn me when a limit will run out early")
                     Text("Once a week at most for each limit. Antigravity is checked when you open the notch.")
@@ -82,20 +93,40 @@ struct SettingsView: View {
         }
     }
 
-    private func swatch(_ palette: Palette) -> some View {
-        let isChosen = palette == preferences.palette
-        return VStack(spacing: 6) {
-            HStack(spacing: 2) {
-                ForEach(ModelFamily.allCases.filter { $0 != .other }) { family in
-                    RoundedRectangle(cornerRadius: 2).fill(palette.color(family)).frame(width: 16, height: 22)
+    /// A choice you can see, drawn with the real colours.
+    private func card(_ name: String, isChosen: Bool, choose: @escaping () -> Void, @ViewBuilder picture: () -> some View) -> some View {
+        Button(action: choose) {
+            VStack(spacing: 8) {
+                picture()
+                Text(name).font(.system(size: 11, weight: isChosen ? .semibold : .regular))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color.primary.opacity(isChosen ? 0.08 : 0), in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(isChosen ? 0.35 : 0.08)) }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    /// Three little levels, standing or lying down.
+    private func picture(_ layout: GlanceLayout) -> some View {
+        let isUpright = layout == .meters
+        let levels: [(ModelFamily, Int)] = [(.opus, 5), (.sonnet, 2), (.fable, 4)]
+        let outer = isUpright ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))
+        let inner = isUpright ? AnyLayout(VStackLayout(spacing: 1.5)) : AnyLayout(HStackLayout(spacing: 1.5))
+        return outer {
+            ForEach(levels, id: \.0) { family, level in
+                inner {
+                    ForEach(0..<8, id: \.self) { i in
+                        Rectangle()
+                            .fill((isUpright ? 8 - i : i + 1) <= level ? preferences.palette.color(family) : Color.primary.opacity(0.1))
+                            .frame(width: isUpright ? 18 : 10, height: isUpright ? 3.5 : 8)
+                    }
                 }
             }
-            Text(palette.name).font(.system(size: 11, weight: isChosen ? .semibold : .regular))
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(isChosen ? 0.08 : 0), in: .rect(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(isChosen ? 0.35 : 0.08)) }
-        .contentShape(.rect)
+        .frame(height: 40)
     }
 }

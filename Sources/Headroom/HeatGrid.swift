@@ -13,6 +13,8 @@ struct HeatGrid: View {
     var color: Color?
     @Binding var pointed: Cell?
 
+    @Environment(\.colorScheme) private var scheme
+
     private static let initials = ["M", "T", "W", "T", "F", "S", "S"]
     private static let gap: CGFloat = 3
     private static let label: CGFloat = 20
@@ -27,6 +29,7 @@ struct HeatGrid: View {
                         Text(Self.initials[day])
                             .fontWeight(pointed?.day == day ? .semibold : .regular)
                             .foregroundStyle(pointed?.day == day ? Surface.primary : Surface.secondary)
+                            .fixedSize()
                             .frame(height: step - Self.gap)
                             .offset(y: CGFloat(day) * step)
                         ForEach(0..<24, id: \.self) { hour in
@@ -42,7 +45,7 @@ struct HeatGrid: View {
                         }
                     }
                     ForEach([0, 6, 12, 18], id: \.self) { hour in
-                        Text(hourLabel(hour)).offset(x: Self.label + CGFloat(hour) * step, y: 7 * step + 2)
+                        Text(hourLabel(hour)).fixedSize().offset(x: Self.label + CGFloat(hour) * step, y: 7 * step + 2)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -56,7 +59,7 @@ struct HeatGrid: View {
                     if cell != pointed { pointed = cell }
                 }
             }
-            .aspectRatio(CGSize(width: 24, height: 7.9), contentMode: .fit)
+            .aspectRatio(CGSize(width: 24, height: 7.6), contentMode: .fit)
             Text(caption).foregroundStyle(pointed == nil ? Surface.secondary : Surface.primary)
         }
         .font(.system(size: 11))
@@ -67,7 +70,7 @@ struct HeatGrid: View {
 
     /// The whole story of one cell, which the colour alone can't tell.
     private var caption: String {
-        guard let pointed else { return "Brighter means more tokens at that hour" }
+        guard let pointed else { return "\(scheme == .dark ? "Brighter" : "Darker") means more tokens at that hour" }
         let name = Calendar(identifier: .gregorian).weekdaySymbols[(pointed.day + 1) % 7]
         let when = "\(name)s, \(hourLabel(pointed.hour)) to \(hourLabel(pointed.hour + 1))"
         let value = heat[pointed.day][pointed.hour]
@@ -89,6 +92,6 @@ struct HeatGrid: View {
         guard value > 0 else { return Surface.unlit }
         let step = min(max((sqrt(value / peak) * 5).rounded(.up), 1), 5)
         // All models together are no model's colour.
-        return (color ?? Surface.primary).opacity(0.12 + step * 0.16)
+        return (color ?? Surface.primary).opacity(color == nil ? 0.1 + step * 0.12 : 0.15 + step * 0.17)
     }
 }
