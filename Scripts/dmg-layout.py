@@ -20,8 +20,9 @@ from pathlib import Path
 VOLUME, PICTURE = "Headroom", ".background/background.tiff"
 # The middle of each icon, from the top left. dmg-background.swift draws around the same places.
 ICONS = {"Headroom.app": (160, 190), "Applications": (440, 190)}
-# The second height is the picture's part that shows, plus the title bar.
-WINDOW = "{{200, 300}, {600, 428}}"
+# The second height includes Finder's own bars. They take 28 points, or almost 60 on some Macs, so the picture keeps
+# room at the bottom for both.
+WINDOW = "{{200, 300}, {600, 454}}"
 MAC_EPOCH, COCOA_EPOCH = 2082844800, 978307200
 
 

@@ -41,7 +41,7 @@ func draw() {
             fill(NSRect(x: x + CGFloat(column) * step - step, y: iconY - tile / 2 + CGFloat(row) * step, width: tile, height: tile), radius: 2, white: 0.08)
         }
     }
-    text(note, y: 330, font: .systemFont(ofSize: 13), white: 0.36)
+    text(note, y: 328, font: .systemFont(ofSize: 11), white: 0.36)
 }
 
 for scale in [1, 2] {
