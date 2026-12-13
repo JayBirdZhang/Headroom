@@ -23,6 +23,13 @@ their order and sign-ins (with clear next steps when a reading fails), alerts, m
 from behind the notch, open at login, and reporting a bug (pre-filled GitHub issue or Google Form, shown
 and editable before opening the browser).
 
+**First run (once, after the hello):** where the app lives (the notch, or the top edge without one), Rings or Meters and
+Line or Bars drawn side by side with made-up numbers, what was found on this Mac, a button to sign in to Gemini, and open
+at login. Looking for providers only checks for files. Nothing reads a login until the glance opens, and Claude's is read
+through `security`, which Claude Code already allows, so macOS normally asks nothing; the window says it may. It shows
+when there's no saved choice and no `limits.json`, and never with `--demo` alone. `--first-run` shows it again, and with
+`--demo` it saves nothing.
+
 ## Where numbers come from
 | | Limits | Tokens and cost |
 |---|---|---|
