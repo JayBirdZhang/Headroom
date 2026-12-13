@@ -38,6 +38,14 @@ import Testing
     let otherSeries = LineChart.series(from: withOther)
     #expect(otherSeries.map(\.maker) == [.other])
     #expect(otherSeries[0].family == .other)
+
+    // OpenAI groups GPT/Codex models under the OpenAI maker.
+    let withOpenAI: [[ModelFamily: Double]] = [[.opus: 5, .gpt: 9], [.gpt: 3]]
+    let openAISeries = LineChart.series(from: withOpenAI)
+    #expect(openAISeries.map(\.maker) == [.claude, .openai])
+    #expect(openAISeries[1].maker.name == "OpenAI")
+    #expect(openAISeries[1].family == .gpt)
+    #expect(openAISeries[1].values == [9, 3])
 }
 
 @MainActor

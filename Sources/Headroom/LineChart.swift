@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Who makes each model family, for grouping the line chart's curves.
 enum Maker: Int, CaseIterable, Identifiable, Hashable {
-    case claude, google, other
+    case claude, google, openai, other
 
     var id: Int { rawValue }
 
@@ -10,6 +10,7 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
         switch self {
         case .claude: "Claude"
         case .google: "Google"
+        case .openai: "OpenAI"
         case .other: "Other"
         }
     }
@@ -18,6 +19,7 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
         switch family {
         case .opus, .sonnet, .fable: self = .claude
         case .neon, .carbon: self = .google
+        case .gpt: self = .openai
         case .other: self = .other
         }
     }
@@ -26,6 +28,7 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
         switch self {
         case .claude: .opus
         case .google: .neon
+        case .openai: .gpt
         case .other: .other
         }
     }

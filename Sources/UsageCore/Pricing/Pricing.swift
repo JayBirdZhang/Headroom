@@ -93,7 +93,7 @@ public struct PriceTable: Sendable {
     }
 
     /// models.dev provider ids for each Provider.
-    static let sourceProviders: [ProviderID: String] = [.claude: "anthropic", .antigravity: "google"]
+    static let sourceProviders: [ProviderID: String] = [.claude: "anthropic", .antigravity: "google", .codex: "openai"]
 
     private enum RateField {
         case absent
@@ -362,6 +362,8 @@ public struct PriceTable: Sendable {
                     provider = .claude
                 } else if s.equals(key, ascii: "google") {
                     provider = .antigravity
+                } else if s.equals(key, ascii: "openai") {
+                    provider = .codex
                 } else {
                     provider = nil
                 }
@@ -440,8 +442,8 @@ public actor PricingService {
         func encode(to encoder: Encoder) throws { try price.encode(to: encoder) }
     }
 
-    /// 4 since Antigravity replaced Gemini as the key for Google prices.
-    private static let format = 4
+    /// 5 since OpenAI prices were added for Codex.
+    private static let format = 5
 
     private struct CacheFile: Codable {
         var fetchedAt: Date?

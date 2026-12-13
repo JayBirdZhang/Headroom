@@ -87,8 +87,9 @@ public actor UsageStore {
     }
 
     public static var claudeRoots: [URL] { Paths.claudeLogRoots() }
+    public static var codexRoots: [URL] { Paths.codexLogRoots() }
     public static var antigravityRoots: [URL] { AntigravityHistory.conversationsRoots() }
-    public static var logRoots: [URL] { claudeRoots + antigravityRoots }
+    public static var logRoots: [URL] { claudeRoots + codexRoots + antigravityRoots }
 
     /// Ingests every source. With `only`, just those log paths are checked instead of walking every root.
     @discardableResult
@@ -96,12 +97,14 @@ public actor UsageStore {
         only: Set<String>? = nil,
         progress: (@Sendable (IngestProgress) -> Void)? = nil) throws -> IngestResult
     {
-        try ingestAll(only: only, claudeRoots: Self.claudeRoots, antigravityRoots: Self.antigravityRoots, progress: progress)
+        try ingestAll(
+            only: only, claudeRoots: Self.claudeRoots, codexRoots: Self.codexRoots,
+            antigravityRoots: Self.antigravityRoots, progress: progress)
     }
 
     @discardableResult
     func ingestAll(
-        only: Set<String>?, claudeRoots: [URL], antigravityRoots: [URL],
+        only: Set<String>?, claudeRoots: [URL], codexRoots: [URL] = [], antigravityRoots: [URL],
         progress: (@Sendable (IngestProgress) -> Void)? = nil
     ) throws -> IngestResult {
         var total = try ingestAntigravity(roots: antigravityRoots, only: only, progress: progress)
@@ -109,8 +112,152 @@ public actor UsageStore {
         total.filesScanned += claude.filesScanned
         total.bytesRead += claude.bytesRead
         total.recordsAdded += claude.recordsAdded
+        if !codexRoots.isEmpty {
+            let codex = try ingestCodex(roots: codexRoots, only: only, progress: progress)
+            total.filesScanned += codex.filesScanned
+            total.bytesRead += codex.bytesRead
+            total.recordsAdded += codex.recordsAdded
+        }
         try pruneClaudeMessagesDaily()
         return total
+    }
+
+    /// Reads only bytes appended since the last run of each changed Codex rollout log.
+    /// Returns immediately with zero database work when `roots` is empty.
+    @discardableResult
+    public func ingestCodex(
+        roots: [URL] = UsageStore.codexRoots,
+        only: Set<String>? = nil,
+        progress: (@Sendable (IngestProgress) -> Void)? = nil) throws -> IngestResult
+    {
+        var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
+        guard !roots.isEmpty else { return result }
+
+        var changed: [(String, FileStamp)] = []
+        var knownStamps: [String: FileStamp]?
+        if let only {
+            let rootPaths = roots.map { $0.path + "/" }
+            for path in only where path.hasSuffix(".jsonl") && rootPaths.contains(where: path.hasPrefix) {
+                if let stamp = Self.stamp(path), try savedCodexCursor(path)?.stamp != stamp { changed.append((path, stamp)) }
+            }
+        } else {
+            let known = try savedStamps()
+            for root in roots {
+                try Self.walkJSONL(root.path) { path, stamp in
+                    if known[path] != stamp { changed.append((path, stamp)) }
+                }
+            }
+            knownStamps = known
+        }
+        guard !changed.isEmpty else { return result }
+        changed.sort { $0.1.mtime < $1.1.mtime }
+
+        let isLarge = changed.count > 50
+        if isLarge { try? db.exec("PRAGMA cache_size=-8000") }
+        defer {
+            if isLarge {
+                try? db.exec("PRAGMA cache_size=-2000; PRAGMA shrink_memory")
+                malloc_zone_pressure_relief(nil, 0)
+            }
+        }
+
+        let batchSize = 200
+        nonisolated(unsafe) let readBuffer = JSONLReader.Buffer()
+        var index = 0
+        while index < changed.count {
+            let files = changed[index..<min(index + batchSize, changed.count)]
+            try write {
+                var tokens = TokenBatch()
+                var stats = StatBatch()
+                var cursors: [(path: String, stamp: FileStamp, offset: Int64, state: [UInt8])] = []
+                cursors.reserveCapacity(files.count)
+
+                for (path, stamp) in files {
+                    let (read, added, endOffset, state) = try autoreleasepool {
+                        let isNew = knownStamps.map { $0[path] == nil } ?? false
+                        let cursor = isNew ? nil : try savedCodexCursor(path)
+                        var parser = CodexLogParser()
+                        var offset: Int64 = 0
+                        if let cursor {
+                            if cursor.continues(to: stamp), let decoded = cursor.parser {
+                                parser = decoded
+                                offset = cursor.offset
+                            } else if let decoded = cursor.parser {
+                                parser = CodexLogParser(replaying: decoded)
+                            }
+                        }
+                        var added = 0
+                        let url = URL(fileURLWithPath: path)
+                        let endOffset = try JSONLReader.forEachLine(url: url, from: offset, buffer: readBuffer) { line in
+                            let currentModel = ModelName.normalize(parser.model ?? "unknown")
+                            let record = parser.consume(line: line) { event in
+                                stats.add(event, provider: .codex, model: currentModel)
+                            }
+                            guard let record else { return }
+                            let day = DayKey.string(for: record.timestamp)
+                            let model = ModelName.normalize(record.model)
+                            tokens.addTokens(day: day, provider: .codex, model: model, record.tokens)
+                            stats.addResponse(day: day, provider: .codex, model: model, at: record.timestamp, tokens: record.tokens)
+                            added += 1
+                        }
+                        return (endOffset - offset, added, endOffset, parser.encodeState())
+                    }
+                    cursors.append((path, stamp, endOffset, state))
+                    knownStamps?[path] = stamp
+                    result.filesScanned += 1
+                    result.bytesRead += read
+                    result.recordsAdded += added
+                }
+
+                try flush(tokens)
+                try write(stats)
+                let sortedCursors = try cursors.map { item -> (directory: Int64, name: String, stamp: FileStamp, offset: Int64, state: [UInt8]) in
+                    let p = LogPath(item.path)
+                    return (try names.intern(p.directory, .directory), p.name, item.stamp, item.offset, item.state)
+                }.sorted { ($0.directory, $0.name) < ($1.directory, $1.name) }
+                try db.withPrepared("""
+                INSERT OR REPLACE INTO file_cursor (dir, name, inode, size, mtime, offset, state) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """) { stmt in
+                    for c in sortedCursors {
+                        SQLiteDB.bindInt(stmt, 1, c.directory)
+                        SQLiteDB.bindText(stmt, 2, c.name)
+                        SQLiteDB.bindInt(stmt, 3, c.stamp.inode)
+                        SQLiteDB.bindInt(stmt, 4, c.stamp.size)
+                        SQLiteDB.bindInt(stmt, 5, c.stamp.mtime)
+                        SQLiteDB.bindInt(stmt, 6, c.offset)
+                        SQLiteDB.bindBlob(stmt, 7, c.state)
+                        try db.stepPrepared(stmt)
+                    }
+                }
+            }
+            index += files.count
+            progress?(IngestProgress(filesDone: index, filesTotal: changed.count))
+        }
+        return result
+    }
+
+    private struct CodexCursor {
+        var stamp: FileStamp
+        var offset: Int64
+        var parser: CodexLogParser?
+
+        func continues(to now: FileStamp) -> Bool {
+            stamp.inode == now.inode && (now.size > stamp.size || now == stamp)
+        }
+    }
+
+    private func savedCodexCursor(_ path: String) throws -> CodexCursor? {
+        let p = LogPath(path)
+        guard let directory = try names.find(p.directory, .directory) else { return nil }
+        return try db.queryOne(
+            "SELECT inode, size, mtime, offset, state FROM file_cursor WHERE dir = ? AND name = ?",
+            bind: { SQLiteDB.bindInt($0, 1, directory); SQLiteDB.bindText($0, 2, p.name) }
+        ) { stmt in
+            CodexCursor(
+                stamp: FileStamp(inode: SQLiteDB.columnInt(stmt, 0), size: SQLiteDB.columnInt(stmt, 1), mtime: SQLiteDB.columnInt(stmt, 2)),
+                offset: SQLiteDB.columnInt(stmt, 3),
+                parser: SQLiteDB.columnRawBytes(stmt, 4) { CodexLogParser.decodeState($0) } ?? nil)
+        }
     }
 
     /// Reads only bytes appended since the last run of each changed Claude transcript.

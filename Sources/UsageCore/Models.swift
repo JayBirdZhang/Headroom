@@ -34,7 +34,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     }
 
     /// Whether its logs are read for Activity (ADR 0006).
-    public var hasActivity: Bool { self == .claude }
+    public var hasActivity: Bool { self == .claude || self == .codex }
 
     public static func < (lhs: ProviderID, rhs: ProviderID) -> Bool {
         allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
