@@ -98,7 +98,10 @@ final class Updates {
         guard !isBusy else { return true }
         let before = state
         if asked { state = .checking }
-        guard let (data, response) = try? await URLSession.headroom.data(from: feed) else {
+        let answer = try? await URLSession.headroom.data(from: feed)
+        // Someone else asked in the meantime.
+        guard asked || !isBusy else { return true }
+        guard let (data, response) = answer else {
             state = asked ? .failed("Couldn't check for updates") : before
             return false
         }
@@ -127,6 +130,8 @@ final class Updates {
 
     /// Downloads the new version, then installs it once nothing is open.
     func install(_ next: String, asked: Bool = true) {
+        // Sparkle ignores a request while it's still putting the last one away, and never says so.
+        guard updater?.sessionInProgress != true else { return state = .available(next) }
         wasAsked = asked
         state = .downloading(next)
         guard let updater = updater ?? loadSparkle() else { return state = .failed("\(next) couldn't be installed") }
@@ -154,6 +159,10 @@ final class Updates {
         default: return
         }
         switch news {
+        case .ready where !isAutomatic && !wasAsked:
+            // Turned off while it was downloading.
+            state = .available(next)
+            driver?.answer(.skip)
         case .ready:
             state = .ready(next)
             installIfClosed()

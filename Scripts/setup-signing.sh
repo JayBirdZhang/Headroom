@@ -53,54 +53,69 @@ if has_certificate && [ ! -f "$BACKUP/Headroom Signing.p12" ]; then
   echo "\"$IDENTITY\" is in your keychain, but its backup isn't in $BACKUP. Put the backup there if you have it." >&2
   echo "Otherwise make one in Keychain Access: My Certificates, \"$IDENTITY\", File, Export Items." >&2
 fi
-if ! has_certificate || [ ! -f "$BACKUP/Sparkle key.encrypted" ]; then
+CERTIFICATE="$BACKUP/Headroom Signing.p12"
+KEY="$BACKUP/Sparkle key.encrypted"
+# Never a new key over the only copy of the old one: nobody's Headroom would accept it.
+if { [ -f "$CERTIFICATE" ] && ! has_certificate; } || { [ -f "$KEY" ] && ! has_key; }; then
+  echo "There's a backup in $BACKUP already. Restore it instead of making new keys: see READ ME.txt in there." >&2
+  exit 1
+fi
+cipher() { /usr/bin/openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BACKUP_PASSWORD "$@"; }
+# Whether the password opens what an earlier try left behind, so the two never end up with different ones.
+opens_backup() {
+  [ ! -f "$CERTIFICATE" ] || /usr/bin/openssl pkcs12 -noout -in "$CERTIFICATE" -passin env:BACKUP_PASSWORD 2>/dev/null || return 1
+  [ ! -f "$KEY" ] || cipher -d -in "$KEY" >/dev/null 2>&1
+}
+
+if ! has_certificate || [ ! -f "$KEY" ]; then
   umask 077
   mkdir -p "$BACKUP"
-  if [ -f "$BACKUP/Headroom Signing.p12" ] && ! has_certificate; then
-    echo "There's a backup in $BACKUP already. Restore it instead of making new keys: see READ ME.txt in there." >&2
-    exit 1
-  fi
   bold "A password for the backup"
-  echo "At least 12 characters. Nothing shows while you type. Save it in your password manager now."
+  if [ -f "$CERTIFICATE" ] || [ -f "$KEY" ]; then echo "The one you chose last time. Nothing shows while you type."
+  else echo "At least 12 characters. Nothing shows while you type. Save it in your password manager now."; fi
   while :; do
     read -r -s -p "Password: " password; echo
     read -r -s -p "Again: " again; echo
+    export BACKUP_PASSWORD=$password
     if [ "$password" != "$again" ]; then echo "Those two aren't the same."
     elif [ ${#password} -lt 12 ]; then echo "That's shorter than 12 characters."
+    elif ! opens_backup; then echo "That isn't the password of the backup in $BACKUP."
     else break; fi
   done
-  export BACKUP_PASSWORD=$password
-
-  if ! has_certificate; then
-    bold "The certificate"
-    echo "If it asks for a password, it means the one you log in to this Mac with."
-    ./Scripts/make-certificate.sh "$IDENTITY" "$KEYCHAIN" "$BACKUP/Headroom Signing.p12"
-    echo "Made \"$IDENTITY\"."
-  fi
-
-  bold "Sparkle's key"
-  if ! has_key; then "$KEYS" --account "$ACCOUNT" >/dev/null; fi
-  WORK=$(mktemp -d)
-  trap 'rm -rf "$WORK"' EXIT
-  "$KEYS" --account "$ACCOUNT" -x "$WORK/key" >/dev/null
-  /usr/bin/openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BACKUP_PASSWORD -in "$WORK/key" -out "$BACKUP/Sparkle key.encrypted"
-  rm -rf "$WORK"
   cat > "$BACKUP/READ ME.txt" <<TEXT
 Headroom's signing keys, made $(date +%Y-%m-%d). Both are locked with the password in your password manager.
 Whoever has these and the password can send updates to everyone who has Headroom.
 
-To put them back on a new Mac, open Terminal in Headroom's folder and run:
+To put them back on a new Mac, copy this folder to your home folder, open Terminal in Headroom's folder and run:
 
 1. The certificate. It asks for the backup's password, then for the Mac's.
-   security import "$BACKUP/Headroom Signing.p12" -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+   security import ~/"Headroom signing/Headroom Signing.p12" -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -l "$IDENTITY" ~/Library/Keychains/login.keychain-db
 
 2. Sparkle's key. It asks for the backup's password.
    swift package resolve
-   /usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$BACKUP/Sparkle key.encrypted" -out /tmp/headroom-key
-   $KEYS --account $ACCOUNT -f /tmp/headroom-key
-   rm /tmp/headroom-key
+   (umask 077; key=\$(mktemp -d); trap 'rm -rf "\$key"' EXIT
+   /usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in ~/"Headroom signing/Sparkle key.encrypted" -out "\$key/key" &&
+   $KEYS --account $ACCOUNT -f "\$key/key")
 TEXT
+
+  if ! has_certificate; then
+    bold "The certificate"
+    echo "If it asks for a password, it means the one you log in to this Mac with."
+    ./Scripts/make-certificate.sh "$IDENTITY" "$KEYCHAIN" "$CERTIFICATE"
+    echo "Made \"$IDENTITY\"."
+  fi
+
+  if [ ! -f "$KEY" ]; then
+    bold "Sparkle's key"
+    if ! has_key; then "$KEYS" --account "$ACCOUNT" >/dev/null; fi
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    "$KEYS" --account "$ACCOUNT" -x "$WORK/key" >/dev/null
+    cipher -salt -in "$WORK/key" -out "$WORK/locked"
+    mv "$WORK/locked" "$KEY"
+    rm -rf "$WORK"
+  fi
   echo "Made, and backed up."
 fi
 
