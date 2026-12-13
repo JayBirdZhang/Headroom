@@ -138,6 +138,10 @@ enum Snapshot {
             var pairWarn = pair
             pairWarn[1].week.used = 1
             write(glance(pairWarn, layout: layout), to: folder, "two-warning-\(layout)")
+            var pairStale = pair
+            pairStale[0].problem = ReadingProblem(.offline)
+            pairStale[0].fetchedAt = now - 2 * 3600
+            write(glance(pairStale, layout: layout), to: folder, "two-stale-\(layout)")
         }
         preferences.layout = .rings
         // Unnotched display (narrower) and wider 200 pt Air notch.
@@ -259,6 +263,16 @@ enum Snapshot {
         weekOnly.week.used = 0.78
         weekOnly.week.runsOutAt = now + 2 * 86400
 
+        var stale = samples[0]
+        stale.problem = ReadingProblem(.offline)
+        stale.fetchedAt = now - 2 * 3600
+
+        let codexMonthly = Gauge(
+            id: "codex", name: "Codex",
+            fiveHour: Limit(id: "codex.session", name: "Codex", window: .fiveHour),
+            week: Limit(id: "codex.monthly", name: "Codex", window: .week, label: "30 days", used: 0.44, pace: 0.52, resetsAt: now + 14 * 86400),
+            windows: [.week])
+
         return [
             ("claude", samples[0]),
             ("gemini", samples[1]),
@@ -267,8 +281,10 @@ enum Snapshot {
             ("early", early),
             ("signed-out", signedOut),
             ("reading", reading),
+            ("stale", stale),
             ("fivehour-only", fiveHourOnly),
             ("week-only", weekOnly),
+            ("codex-30d", codexMonthly),
         ]
     }
     #endif

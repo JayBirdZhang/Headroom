@@ -1599,30 +1599,31 @@ private struct StubUsageProvider: UsageProvider {
     #expect(parts[1].family == .sonnet && abs(parts[1].share - 3.0 / 8.0) < 0.01)
 
     // UsageModel.estimateParts skips work when two or more providers are visible, and runs when only one is.
-    let prefs = Preferences.shared
-    prefs.isTemporary = true
-    let savedHidden = prefs.hiddenGauges
-    defer { prefs.hiddenGauges = savedHidden }
-
-    var cache = LimitCache()
     let liveSession = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: Date() + 3600, durationSeconds: 5 * 3600)
-    cache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
-    cache.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [liveSession], fetchedAt: Date())
     actor Counter { var calls = 0; func bump() { calls += 1 } }
     let counter = Counter()
-    let model = UsageModel(
-        limits: cache,
+
+    var twoCache = LimitCache()
+    twoCache.detected = [.claude, .antigravity]
+    twoCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+    twoCache.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [liveSession], fetchedAt: Date())
+    let twoModel = UsageModel(
+        limits: twoCache,
         makeProviders: { _, _ in [] },
         loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
-
-    prefs.hiddenGauges = []
-    await model.estimateParts()
+    await twoModel.estimateParts()
     #expect(await counter.calls == 0)
 
-    prefs.hiddenGauges = ["antigravity"]
-    await model.estimateParts()
+    var oneCache = LimitCache()
+    oneCache.detected = [.claude]
+    oneCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+    let oneModel = UsageModel(
+        limits: oneCache,
+        makeProviders: { _, _ in [] },
+        loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
+    await oneModel.estimateParts()
     #expect(await counter.calls == 1)
-    #expect(model.visibleGauges.first?.parts == parts)
+    #expect(oneModel.visibleGauges.first?.parts == parts)
 }
 
 @MainActor @Test func greetingFollowsOneProviderRuleAndMatchesAppKitPixels() throws {
