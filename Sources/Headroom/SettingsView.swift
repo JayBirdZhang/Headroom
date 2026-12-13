@@ -132,20 +132,29 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func sourceRow(_ source: LimitCache.Source) -> some View {
-        if source.provider == .antigravity {
-            if model.isSigningInAntigravity {
-                actionRow(
-                    source.name, detail: "Finish in your browser",
-                    actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
-                    actionEnabled: model.antigravitySignInURL != nil,
-                    isOn: shows(source), action: copyAntigravityLink)
-            } else if model.antigravityNeedsSignIn {
-                actionRow(
-                    source.name, detail: "Signed out",
-                    actionTitle: "Sign in", actionEnabled: true,
-                    isOn: shows(source)) { model.signInAntigravity() }
+        if source.provider == .antigravity, model.isSigningInAntigravity {
+            actionRow(
+                source.name, detail: "Finish in your browser",
+                actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
+                actionEnabled: model.antigravitySignInURL != nil,
+                isOn: shows(source), action: copyAntigravityLink)
+        } else if source.provider == .gemini, model.gemini == .off {
+            row(source.name, detail: "Asks you to sign in to Google", isOn: shows(source))
+        } else if let problem = model.problems[source.provider] {
+            let usesBrowser = source.provider == .gemini && model.gemini == .browser
+            let detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
+            if source.provider == .antigravity, problem.reason == .signedOut {
+                actionRow(source.name, detail: detail, actionTitle: "Sign in", actionEnabled: true, isOn: shows(source)) {
+                    model.signInAntigravity()
+                }
+            } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
+                actionRow(source.name, detail: detail, actionTitle: "Sign in", actionEnabled: true, isOn: shows(source), action: model.signInGemini)
+            } else if problem.canRetry() {
+                actionRow(source.name, detail: detail, actionTitle: "Retry", actionEnabled: true, isOn: shows(source)) {
+                    model.refreshLimits(only: [source.provider], force: true)
+                }
             } else {
-                row(source.name, isOn: shows(source))
+                row(source.name, detail: detail, isOn: shows(source))
             }
         } else if source.provider == .gemini {
             switch model.gemini {

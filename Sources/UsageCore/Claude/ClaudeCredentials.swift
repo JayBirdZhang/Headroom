@@ -52,6 +52,14 @@ public struct ClaudeCredentials: Sendable {
         return entries.map { keychainService(spelling: $0.spelling) }
     }
 
+    public static func hasConfigDirectory(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        Paths.claudeConfigDirs(home: home, env: env).contains {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+    }
+
     public static func hasStoredLogin() -> Bool {
         if credentialFiles().contains(where: { FileManager.default.fileExists(atPath: $0.path) }) { return true }
         // Attribute-only lookup: never touches the secret, never prompts. Bounded, as for the read,

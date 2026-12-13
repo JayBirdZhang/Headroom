@@ -37,7 +37,8 @@ private func makeGauge(
     fiveHour: Limit? = nil,
     week: Limit? = nil,
     others: [Limit] = [],
-    problem: String? = nil
+    problem: ReadingProblem? = nil,
+    fetchedAt: Date? = nil
 ) -> Gauge {
     Gauge(
         id: id,
@@ -45,7 +46,8 @@ private func makeGauge(
         fiveHour: fiveHour ?? Limit(id: "\(id).session", name: name, window: .fiveHour),
         week: week ?? Limit(id: "\(id).weekly", name: name, window: .week),
         others: others,
-        problem: problem)
+        problem: problem,
+        fetchedAt: fetchedAt)
 }
 
 @Test func dashboardTotalsFiltersAndDaysAgree() {
@@ -164,8 +166,8 @@ private func makeGauge(
     // Nothing to say while things are loading, unreadable or fine. Each gauge says that much itself.
     #expect(headline() == Headline(rest: "No limits chosen in Settings"))
     #expect(headline(makeGauge()).isEmpty)
-    #expect(headline(makeGauge(problem: "Offline")).isEmpty)
-    #expect(headline(makeGauge(fiveHour: limit("Claude", .fiveHour, 0.4, resets: 3)), makeGauge(id: "gemini", name: "Gemini", problem: "Sign in")).isEmpty)
+    #expect(headline(makeGauge(problem: ReadingProblem(.offline))).isEmpty)
+    #expect(headline(makeGauge(fiveHour: limit("Claude", .fiveHour, 0.4, resets: 3)), makeGauge(id: "gemini", name: "Gemini", problem: ReadingProblem(.signedOut))).isEmpty)
 
     // Claude inside Antigravity never takes the sentence.
     let claudeInside = makeGauge(id: "antigravity", name: "Antigravity", others: [
@@ -255,7 +257,7 @@ private func makeGauge(
     #expect(Alerts.due([claude], sent: [:]).count == 1)
     #expect(Alerts.due([claude], sent: [:], hidden: ["claude"]).isEmpty)
     var errored = claude
-    errored.problem = "Offline"
+    errored.problem = ReadingProblem(.offline)
     #expect(Alerts.due([errored], sent: [:]).isEmpty)
 
     // Antigravity's separate Claude weekly allowance alerts under its own id, and respects hiding Antigravity.
@@ -432,7 +434,7 @@ private func cache(
 
     // Gemini stays hidden until enabled; gauge ids match LimitCache.sources; recent reading hides problem.
     var geminiCache = cache(.gemini, weekUsed: 10, sessionUsed: 15, at: now)
-    geminiCache.problems[.gemini] = "Offline"
+    geminiCache.problems[.gemini] = ReadingProblem(.offline, detail: "notConnectedToInternet")
     let withoutGemini = geminiCache.gauges(now: now)
     #expect(!withoutGemini.contains { $0.id == "gemini" })
     #expect(withoutGemini.map(\.id) == LimitCache.sources.filter { $0.id != "gemini" }.map(\.id))
@@ -442,7 +444,9 @@ private func cache(
     #expect(withGemini.map(\.id) == LimitCache.sources.map(\.id))
     let gemini = try #require(withGemini.first { $0.id == "gemini" })
     #expect(gemini.fiveHour.used == 0.15 && gemini.week.used == 0.1 && gemini.problem == nil)
-    #expect(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" }?.problem == "Offline")
+    let staleGemini = try #require(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" })
+    #expect(staleGemini.problem == ReadingProblem(.offline, detail: "notConnectedToInternet"))
+    #expect(staleGemini.status(week: false, now: now + 1800) == "Offline · 30m ago")
 }
 
 private func rgbaBytes(of image: CGImage) -> [UInt8] {
@@ -828,7 +832,7 @@ private struct StubUsageProvider: UsageProvider {
         provider: .antigravity, plan: nil,
         windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 10, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
         source: .cliProcess, fetchedAt: now)
-    initial.problems[.antigravity] = "Sign in"
+    initial.problems[.antigravity] = ReadingProblem(.signedOut)
 
     final class FetchCounter: @unchecked Sendable {
         let lock = NSLock()
@@ -923,7 +927,7 @@ private struct StubUsageProvider: UsageProvider {
     cache.usesGemini = true
     cache.geminiEmail = "a@b.c"
     #expect(model(cache).gemini == .signedIn("a@b.c"))
-    cache.problems[.gemini] = Gauge.signIn
+    cache.problems[.gemini] = ReadingProblem(.signedOut)
     #expect(model(cache).gemini == .signedOut)
 
     var forgotten = 0
@@ -1025,4 +1029,125 @@ private struct StubUsageProvider: UsageProvider {
     try await Task.sleep(for: .milliseconds(400))
     #expect(controller.heights.panel == GlanceView.sentenceHeight + notch && controller.heights.content == controller.heights.panel)
     controller.close()
+}
+
+@MainActor @Test func typedProblemsDecodeLegacyLimitsJSONAndExplainEveryReason() throws {
+    // Legacy limits.json encoded problems as plain strings in an alternating [ProviderID, String] array.
+    let legacyJSON = #"""
+    {
+      "snapshots": [],
+      "problems": ["claude", "Sign in", "gemini", "Offline", "antigravity", "Try later"],
+      "usesGemini": true
+    }
+    """#
+    let decoded = try JSONDecoder().decode(LimitCache.self, from: Data(legacyJSON.utf8))
+    #expect(decoded.problems[.claude] == ReadingProblem(.signedOut))
+    #expect(decoded.problems[.gemini] == ReadingProblem(.offline))
+    #expect(decoded.problems[.antigravity] == ReadingProblem(.rateLimited))
+    #expect(decoded.usesGemini)
+
+    // Unknown future reason falls back gracefully instead of failing limits.json load.
+    let futureJSON = Data(#"{"reason":"brandNewReason","detail":"HTTP 418"}"#.utf8)
+    let future = try JSONDecoder().decode(ReadingProblem.self, from: futureJSON)
+    #expect(future == ReadingProblem(.unavailable, detail: "HTTP 418"))
+
+    // Typed problem round-trips with retryAt and safe technical detail.
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+    var cache = LimitCache()
+    cache.problems[.claude] = ReadingProblem(.rateLimited, retryAt: now + 900, detail: "HTTP 429")
+    cache.problems[.antigravity] = ReadingProblem(.badFormat, detail: "missing usage groups")
+    let roundTripped = try JSONDecoder().decode(LimitCache.self, from: JSONEncoder().encode(cache))
+    #expect(roundTripped.problems == cache.problems)
+
+    // Mapping ProviderError preserves safe technical details and never leaks arbitrary unexpected strings.
+    let cases: [(ProviderError, ReadingProblem.Reason, String?)] = [
+        (.notInstalled, .notInstalled, "CLI not found"),
+        (.notConfigured, .signedOut, "no login"),
+        (.loginExpired, .signedOut, "login expired"),
+        (.unauthorized(status: 401), .signedOut, "HTTP 401"),
+        (.unauthorized(status: 403), .signedOut, "HTTP 403"),
+        (.rateLimited(retryAfter: 900), .rateLimited, "HTTP 429"),
+        (.network("notConnectedToInternet"), .offline, "notConnectedToInternet"),
+        (.unexpectedFormat("HTML instead of JSON"), .badFormat, "HTML instead of JSON"),
+        (.httpStatus(503), .unavailable, "HTTP 503"),
+        (.cliFailed("agy timed out"), .unavailable, "agy timed out"),
+        (.unexpected("/Users/secret/token=abc123"), .unavailable, "unexpected error"),
+    ]
+    for (error, expectedReason, expectedDetail) in cases {
+        let (problem, wait) = UsageModel.explain(error, now: now)
+        #expect(problem.reason == expectedReason)
+        #expect(problem.detail == expectedDetail)
+        #expect(wait > 0)
+        #expect(!(problem.detail ?? "").contains("secret"))
+    }
+    let (rl, rlWait) = UsageModel.explain(ProviderError.rateLimited(retryAfter: 900), now: now)
+    #expect(rl.retryAt == now + 900 && rlWait == 900)
+    let (rlShort, rlShortWait) = UsageModel.explain(ProviderError.rateLimited(retryAfter: 30), now: now)
+    #expect(rlShort.retryAt == now + 300 && rlShortWait == 300)
+    let (rlNone, rlNoneWait) = UsageModel.explain(ProviderError.rateLimited(retryAfter: nil), now: now)
+    #expect(rlNone.retryAt == nil && rlNoneWait == 300)
+}
+
+@Test func staleReadingsShowAgeAndEachReasonHasGlanceAndSettingsWords() {
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+
+    // Without a reading, the glance shows each reason's short label.
+    #expect(makeGauge(problem: ReadingProblem(.signedOut)).status(week: false, now: now) == "Sign in")
+    #expect(makeGauge(problem: ReadingProblem(.notInstalled)).status(week: false, now: now) == "Not installed")
+    #expect(makeGauge(problem: ReadingProblem(.offline)).status(week: false, now: now) == "Offline")
+    #expect(makeGauge(problem: ReadingProblem(.rateLimited, retryAt: now + 900)).status(week: false, now: now) == "Try in 15 min")
+    #expect(makeGauge(problem: ReadingProblem(.rateLimited, retryAt: now - 60)).status(week: false, now: now) == "Try later")
+    #expect(makeGauge(problem: ReadingProblem(.rateLimited)).status(week: false, now: now) == "Try later")
+    #expect(makeGauge(problem: ReadingProblem(.badFormat, detail: "missing pools")).status(week: false, now: now) == "Format changed")
+    #expect(makeGauge(problem: ReadingProblem(.unavailable, detail: "HTTP 503")).status(week: false, now: now) == "Unavailable")
+
+    // With a stale reading (>= 30m), the glance shows the reason and how old the number is.
+    let stale5h = Limit(id: "c5", name: "Claude", window: .fiveHour, used: 0.4, resetsAt: now + 3600)
+    let stale2h = makeGauge(fiveHour: stale5h, problem: ReadingProblem(.offline), fetchedAt: now - 2 * 3600)
+    #expect(stale2h.status(week: false, now: now) == "Offline · 2h ago")
+    let stale30m = makeGauge(fiveHour: stale5h, problem: ReadingProblem(.signedOut), fetchedAt: now - 1800)
+    #expect(stale30m.status(week: false, now: now) == "Sign in · 30m ago")
+    let stale2d = makeGauge(fiveHour: stale5h, problem: ReadingProblem(.badFormat), fetchedAt: now - 2 * 86400)
+    #expect(stale2d.status(week: false, now: now) == "Changed · 2d ago")
+
+    // Failed refresh within 30 minutes hides the problem and keeps showing the reset time.
+    var cache = cache(.claude, weekUsed: 20, sessionUsed: 40, at: now)
+    cache.problems[.claude] = ReadingProblem(.offline)
+    let fresh = cache.gauges(now: now + 1799)[0]
+    #expect(fresh.problem == nil)
+    #expect(fresh.status(week: false, now: now + 1799).hasPrefix("Resets in "))
+    let stale = cache.gauges(now: now + 1800)[0]
+    #expect(stale.problem?.reason == .offline)
+    #expect(stale.status(week: false, now: now + 1800) == "Offline · 30m ago")
+
+    // Stale errored weekly limits do not raise a red headline.
+    var usedUpStale = cache
+    usedUpStale.snapshots[.claude]?.windows[1].usedPercent = 100
+    let staleGauges = usedUpStale.gauges(now: now + 1800)
+    #expect(Headline.make(staleGauges, now: now + 1800).isEmpty)
+
+    // Settings detail and retryability cover every reason.
+    #expect(ReadingProblem(.signedOut).settingsDetail(for: .claude) == "Signed out. Run claude to sign in.")
+    #expect(ReadingProblem(.signedOut).settingsDetail(for: .antigravity) == "Signed out")
+    #expect(ReadingProblem(.signedOut).settingsDetail(for: .gemini, usesBrowser: true) == "Signed out. Sign in at gemini.google.com.")
+    #expect(ReadingProblem(.notInstalled).settingsDetail(for: .antigravity) == "Not installed. Install agy to see limits.")
+    #expect(!ReadingProblem(.notInstalled).canRetry(now: now))
+    #expect(ReadingProblem(.offline).settingsDetail(for: .claude) == "Offline. Check your connection.")
+    #expect(ReadingProblem(.offline).canRetry(now: now))
+    #expect(ReadingProblem(.rateLimited, retryAt: now + 900).settingsDetail(for: .claude, now: now) == "Rate limited. Try again in 15 min.")
+    #expect(!ReadingProblem(.rateLimited, retryAt: now + 900).canRetry(now: now))
+    #expect(ReadingProblem(.rateLimited, retryAt: now - 10).canRetry(now: now))
+    #expect(ReadingProblem(.badFormat, detail: "invalid JSON").settingsDetail(for: .claude) == "Response format changed. Check for a Headroom update.")
+    #expect(ReadingProblem(.badFormat, detail: "invalid JSON").settingsDetail(for: .antigravity) == "Response format changed. Update agy or Headroom.")
+    #expect(ReadingProblem(.unavailable, detail: "HTTP 503").settingsDetail(for: .claude) == "Service error (HTTP 503). Try again later.")
+    #expect(ReadingProblem(.unavailable, detail: "HTTP 503").bugReportSummary == "unavailable (HTTP 503)")
+
+    // When.shortAgo boundaries.
+    #expect(When.shortAgo(now - 60, now: now) == "1m ago")
+    #expect(When.shortAgo(now - 30 * 60, now: now) == "30m ago")
+    #expect(When.shortAgo(now - 59 * 60, now: now) == "59m ago")
+    #expect(When.shortAgo(now - 60 * 60, now: now) == "1h ago")
+    #expect(When.shortAgo(now - 23 * 3600, now: now) == "23h ago")
+    #expect(When.shortAgo(now - 24 * 3600, now: now) == "1d ago")
+    #expect(When.shortAgo(now - 72 * 3600, now: now) == "3d ago")
 }

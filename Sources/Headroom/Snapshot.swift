@@ -148,7 +148,7 @@ enum Snapshot {
         sampleGauges(Date()).map { gauge in
             func clear(_ limit: Limit) -> Limit { Limit(id: limit.id, name: limit.name, window: limit.window) }
             return Gauge(id: gauge.id, name: gauge.name, fiveHour: clear(gauge.fiveHour), week: clear(gauge.week), others: gauge.others.map(clear),
-                         problem: gauge.id == "claude" ? "Sign in" : nil)
+                         problem: gauge.id == "claude" ? ReadingProblem(.signedOut) : nil)
         }
     }
 
