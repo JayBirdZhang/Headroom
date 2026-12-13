@@ -10,6 +10,24 @@ private func calendar(_ zone: String) -> Calendar {
     return cal
 }
 
+/// The stats, plus hours for models that have none. Claude's advisor calls are saved with tokens but
+/// without a time, so they're spread over the hours that provider was busy that day.
+func withEveryHour(_ stats: [DailyStat], usage: [DailyUsage]) -> [DailyStat] {
+    struct Day: Hashable { var day: String, provider: ProviderID }
+    var busy: [Day: [String: Double]] = [:], known: [Day: Set<String>] = [:]
+    for stat in stats where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
+        let day = Day(day: stat.day, provider: stat.provider)
+        busy[day, default: [:]][stat.key, default: 0] += Double(stat.value)
+        known[day, default: []].insert(stat.model)
+    }
+    return stats + usage.flatMap { row -> [DailyStat] in
+        let day = Day(day: row.day, provider: row.provider)
+        guard !row.tokens.isZero, let hours = busy[day], known[day]?.contains(row.model) == false else { return [] }
+        let total = hours.values.reduce(0, +)
+        return hours.map { DailyStat(day: row.day, provider: row.provider, model: row.model, key: $0, value: Int64((Double(row.tokens.total) * $1 / total).rounded())) }
+    }
+}
+
 /// Reference implementation of the original unoptimized `DashboardLoader.build` for exact parity testing.
 private func referenceBuild(
     usage: [DailyUsage], stats: [DailyStat], prices: PriceTable, range: DashboardRange,
@@ -29,7 +47,7 @@ private func referenceBuild(
         if cost == nil { data.hasUnpriced = true }
         data.days[i].models[ModelFamily(model: row.model), default: Activity()] += Activity(cost: cost ?? 0, tokens: Double(row.tokens.total))
     }
-    for stat in DashboardLoader.withEveryHour(stats, usage: usage) {
+    for stat in withEveryHour(stats, usage: usage) {
         guard let i = index[stat.day] else { continue }
         var add = Activity()
         if stat.key.hasPrefix(StatKey.hourTokensPrefix) {
@@ -49,59 +67,6 @@ private func referenceBuild(
         data.days[i].models[ModelFamily(model: stat.model), default: Activity()] += add
     }
     return data
-}
-
-/// Reference implementation of the original unoptimized `DashboardLoader.parts` for exact parity testing.
-private func referenceParts(
-    _ rows: [DailyUsage], stats: [DailyStat], prices: PriceTable,
-    window: LimitWindow?, now: Date, calendar: Calendar
-) -> [Gauge.Part] {
-    guard let window, let resets = window.resetsAt, resets > now,
-          let length = window.durationSeconds, length > 0
-    else { return [] }
-    let range = resets.addingTimeInterval(-TimeInterval(length))..<resets
-
-    struct DayHour: Hashable { var day: String; var hour: Int }
-    var weights: [DayHour: Double] = [:]
-    var cursor = calendar.dateInterval(of: .hour, for: range.lowerBound)?.start ?? range.lowerBound
-    while cursor < range.upperBound {
-        let interval = calendar.dateInterval(of: .hour, for: cursor)
-        let next = interval.map { $0.end > cursor ? $0.end : cursor.addingTimeInterval(3600) } ?? cursor.addingTimeInterval(3600)
-        let from = max(cursor, range.lowerBound)
-        let fraction = next.timeIntervalSince(from) / next.timeIntervalSince(cursor)
-        let slot = DayHour(day: DayKey.string(for: cursor, calendar: calendar), hour: calendar.component(.hour, from: cursor))
-        weights[slot] = min((weights[slot] ?? 0) + fraction, 1)
-        cursor = next
-    }
-
-    struct ModelDay: Hashable { var day: String; var provider: ProviderID; var model: String }
-    var hourTokens: [ModelDay: [Int: Double]] = [:]
-    for stat in DashboardLoader.withEveryHour(stats, usage: rows) where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
-        guard let hour = Int(stat.key.dropFirst(StatKey.hourTokensPrefix.count)), (0..<24).contains(hour) else { continue }
-        let key = ModelDay(day: stat.day, provider: stat.provider, model: stat.model)
-        hourTokens[key, default: [:]][hour, default: 0] += Double(stat.value)
-    }
-
-    var costs: [ModelFamily: Double] = [:]
-    for row in rows {
-        if row.provider == .antigravity, row.model.lowercased().contains("claude") { continue }
-        guard let cost = prices.cost(row), cost > 0 else { continue }
-        guard let byHour = hourTokens[ModelDay(day: row.day, provider: row.provider, model: row.model)] else { continue }
-        let dayTotal = byHour.values.reduce(0, +)
-        guard dayTotal > 0 else { continue }
-        var windowTokens = 0.0
-        for (hour, tokens) in byHour {
-            if let weight = weights[DayHour(day: row.day, hour: hour)] {
-                windowTokens += tokens * weight
-            }
-        }
-        guard windowTokens > 0 else { continue }
-        costs[ModelFamily(model: row.model), default: 0] += cost * windowTokens / dayTotal
-    }
-
-    let total = costs.values.reduce(0, +)
-    guard total > 0 else { return [] }
-    return ModelFamily.allCases.compactMap { f in costs[f].map { Gauge.Part(family: f, share: $0 / total) } }.filter { $0.share >= 0.02 }
 }
 
 private let optTestPrices = PriceTable(prices: [
@@ -184,86 +149,8 @@ private let optTestPrices = PriceTable(prices: [
     #expect(week.days[2].models.isEmpty)
 }
 
-@Test func dashboardLoaderPartsMatchReferenceAcrossTimezonesAndDSTTransitions() {
-    let zones = [
-        "GMT",
-        "America/Los_Angeles",
-        "America/Santiago",
-        "Asia/Kolkata",    // UTC+05:30 non-integer hour offset
-        "Asia/Kathmandu",  // UTC+05:45 non-integer hour offset
-    ]
-
-    // Test dates covering ordinary days, US spring-forward (2026-03-08), US fall-back (2026-11-01),
-    // and Chile midnight spring-forward (2026-09-06) / fall-back (2026-04-05).
-    let anchors = [
-        "2026-12-12T04:15:00Z",
-        "2026-03-08T11:20:00Z",
-        "2026-11-01T10:45:00Z",
-        "2026-09-06T06:10:00Z",
-        "2026-04-05T06:40:00Z",
-    ].map { parseISODate($0)! }
-
-    for zone in zones {
-        let cal = calendar(zone)
-        for anchor in anchors {
-            // Generate synthetic multi-day usage + stats (including advisor fable without own hours).
-            var rows: [DailyUsage] = []
-            var stats: [DailyStat] = []
-            for d in -7...1 {
-                let date = anchor.addingTimeInterval(Double(d) * 86_400)
-                let day = DayKey.string(for: date, calendar: cal)
-                if !rows.contains(where: { $0.day == day && $0.model == "claude-opus-5-5" }) {
-                    rows.append(DailyUsage(day: day, provider: .claude, model: "claude-opus-5-5", tokens: TokenCounts(input: 1_500_000, output: 200_000)))
-                    rows.append(DailyUsage(day: day, provider: .claude, model: "claude-sonnet-5-5", tokens: TokenCounts(input: 900_000, output: 150_000)))
-                    rows.append(DailyUsage(day: day, provider: .claude, model: "claude-fable-5-2", tokens: TokenCounts(input: 600_000, output: 100_000)))
-                    for h in [0, 1, 2, 3, 9, 14, 21, 23] {
-                        stats.append(DailyStat(day: day, provider: .claude, model: "claude-opus-5-5", key: StatKey.hourTokens(h), value: Int64(100 + h * 17)))
-                    }
-                    for h in [1, 2, 11, 18, 22] {
-                        stats.append(DailyStat(day: day, provider: .claude, model: "claude-sonnet-5-5", key: StatKey.hourTokens(h), value: Int64(80 + h * 13)))
-                    }
-                }
-            }
-
-            let session = LimitWindow(
-                id: "session", title: "5-hour", usedPercent: 45,
-                resetsAt: anchor.addingTimeInterval(95 * 60), durationSeconds: 5 * 3600)
-            let weekly = LimitWindow(
-                id: "weekly", title: "Weekly", usedPercent: 30,
-                resetsAt: anchor.addingTimeInterval(2 * 86_400 + 3700), durationSeconds: 7 * 86_400)
-
-            for window in [session, weekly] {
-                let actual = DashboardLoader.parts(rows, stats: stats, prices: optTestPrices, window: window, now: anchor, calendar: cal)
-                let expected = referenceParts(rows, stats: stats, prices: optTestPrices, window: window, now: anchor, calendar: cal)
-                #expect(actual.map(\.family) == expected.map(\.family))
-                for (a, e) in zip(actual, expected) {
-                    #expect(abs(a.share - e.share) < 1e-12)
-                }
-            }
-        }
-    }
-}
-
-@Test func dashboardLoaderAsyncPartsFastExitsOnEmptyOrInactiveSnapshots() async {
-    let now = parseISODate("2026-12-12T12:00:00Z")!
-    #expect(await DashboardLoader.parts(of: [:], now: now).isEmpty)
-
-    // Gemini-only or already-expired windows must also return empty without needing any store rows.
-    let geminiSnap = ProviderSnapshot(
-        provider: .gemini, plan: nil,
-        windows: [LimitWindow(id: "session", title: "5h", usedPercent: 50, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
-        fetchedAt: now)
-    #expect(await DashboardLoader.parts(of: [.gemini: geminiSnap], now: now).isEmpty)
-
-    let expiredClaude = ProviderSnapshot(
-        provider: .claude, plan: nil,
-        windows: [LimitWindow(id: "session", title: "5h", usedPercent: 50, resetsAt: now - 60, durationSeconds: 5 * 3600)],
-        fetchedAt: now - 3600)
-    #expect(await DashboardLoader.parts(of: [.claude: expiredClaude], now: now).isEmpty)
-}
-
 @MainActor
-@Test func usageModelSkipsRedundantGaugeInvalidationAndCoalescesEstimateParts() async {
+@Test func usageModelSkipsRedundantGaugeInvalidation() {
     let now = parseISODate("2026-12-12T12:00:00Z")!
     let initial = Snapshot.sampleGauges(now)
     let model = UsageModel(showing: initial)
@@ -285,14 +172,6 @@ private let optTestPrices = PriceTable(prices: [
     updated[0].fiveHour.used = 0.99
     model.setGauges(updated)
     #expect(tracker.count == 1)
-
-    // Overlapping concurrent estimateParts() calls coalesce cleanly without crashing or deadlocking.
-    await withTaskGroup(of: Void.self) { group in
-        for _ in 0..<5 {
-            group.addTask { await model.estimateParts() }
-        }
-    }
-    #expect(model.gauges == updated)
 }
 
 @Test func historyImportSpawnsOffMainActorAndReportsProgress() async {

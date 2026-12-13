@@ -20,7 +20,7 @@ struct Greeting: View {
             Spacer(minLength: 0)
             HStack(spacing: 4) {
                 ForEach(gauges) { gauge in
-                    Levels(level: isOpen ? Double(gauge.fiveHour.lit(of: Self.rows)) : 0, color: gauge.colors(week: false)[0].0)
+                    Levels(level: isOpen ? Double(gauge.fiveHour.lit(of: Self.rows)) : 0, color: Surface.lit)
                         .frame(width: 14)
                 }
             }
@@ -73,16 +73,12 @@ final class GreetingPanelView: NSView {
     private static let openRadius: CGFloat = 22
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let blackColor = CGColor(colorSpace: sRGB, components: [0, 0, 0, 1])!
-    private static let unlitColor = cgColor(hex: 0x262628)
-
-    private struct GaugeSpec {
-        var lit: Int
-        var color: CGColor
-    }
+    private static let unlitColor = cgColor(hex: 0x262628), litColor = cgColor(hex: 0xE4E4E7)
 
     private let panelSize: CGSize
     private let notch: CGSize
-    private let specs: [GaugeSpec]
+    /// How many tiles each limit lights.
+    private let levels: [Int]
 
     private let maskedContainer = CALayer()
     private let shapeMaskLayer = CAShapeLayer()
@@ -98,12 +94,7 @@ final class GreetingPanelView: NSView {
         self.notch = notch
         self.panelSize = CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
         self.renderedScale = max(backingScale, 1)
-        let palette = Preferences.shared.palette
-        self.specs = gauges.map { gauge in
-            GaugeSpec(
-                lit: gauge.fiveHour.lit(of: Greeting.rows),
-                color: Self.cgColor(hex: Self.primaryHex(for: gauge, palette: palette)))
-        }
+        self.levels = gauges.map { $0.fiveHour.lit(of: Greeting.rows) }
         super.init(frame: CGRect(origin: .zero, size: panelSize))
         wantsLayer = true
         setupLayers()
@@ -236,18 +227,18 @@ final class GreetingPanelView: NSView {
 
         if open {
             let start = CACurrentMediaTime() + 0.25
-            for (index, spec) in specs.enumerated() {
+            for (index, lit) in levels.enumerated() {
                 let column = tileColumns[index]
                 for row in 0..<Greeting.rows {
                     let tile = column[row]
                     tile.removeAnimation(forKey: "fillColor")
-                    if row < spec.lit {
-                        tile.fillColor = spec.color
+                    if row < lit {
+                        tile.fillColor = Self.litColor
                         if animated && !reduceMotion {
                             let anim = CAKeyframeAnimation(keyPath: "fillColor")
                             anim.calculationMode = .discrete
-                            anim.values = [Self.unlitColor, spec.color]
-                            anim.keyTimes = [0, NSNumber(value: (Double(row) + 0.5) / Double(spec.lit)), 1]
+                            anim.values = [Self.unlitColor, Self.litColor]
+                            anim.keyTimes = [0, NSNumber(value: (Double(row) + 0.5) / Double(lit)), 1]
                             anim.beginTime = start
                             anim.duration = 0.35
                             anim.fillMode = .backwards
@@ -357,7 +348,7 @@ final class GreetingPanelView: NSView {
     }
 
     private func tileRectsBottomUp() -> [[CGRect]] {
-        let count = specs.count
+        let count = levels.count
         guard count > 0 else { return [] }
         let totalWidth = CGFloat(count) * Self.columnWidth + CGFloat(count - 1) * Self.columnSpacing
         let rightEdge = GlanceShell.flare + Greeting.size.width - Self.horizontalPadding
@@ -379,14 +370,6 @@ final class GreetingPanelView: NSView {
     private static func tilePath(in rect: CGRect) -> CGPath {
         let radius = min(min(rect.width, rect.height) * 0.2, Tile.most)
         return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-    }
-
-    private static func primaryHex(for gauge: Gauge, palette: Palette) -> UInt32 {
-        let total = gauge.parts.map(\.share).reduce(0, +)
-        guard total > 0, let first = gauge.parts.first else {
-            return palette == .makers && gauge.id == "gemini" ? palette.hex(.neon) : 0xD4D4D8
-        }
-        return palette.hex(first.family)
     }
 
     private static func cgColor(hex: UInt32, alpha: CGFloat = 1) -> CGColor {

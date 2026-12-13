@@ -140,96 +140,6 @@ private func makeGauge(
     }
 }
 
-@Test func partsEstimateFromWindowHoursAcrossMidnightAndDropExcluded() {
-    let cal = gmt()
-    let now = parseISODate("2026-12-11T14:00:00Z")!
-    let session = LimitWindow(
-        id: "session", title: "5-hour", usedPercent: 50,
-        resetsAt: parseISODate("2026-12-11T15:00:00Z")!, durationSeconds: 5 * 3600)
-
-    // Same day: only hours 10..<15 are inside [10:00, 15:00); hour 8 and hour 15 are outside.
-    let rows = [
-        usage("2026-12-11", "claude-opus-5-5"),    // $5/day
-        usage("2026-12-11", "claude-sonnet-5-5"),  // $3/day
-    ]
-    let stats = [
-        stat("2026-12-11", StatKey.hourTokens(8), 500, model: "claude-opus-5-5"),   // outside
-        stat("2026-12-11", StatKey.hourTokens(11), 500, model: "claude-opus-5-5"),  // half of $5 = $2.50
-        stat("2026-12-11", StatKey.hourTokens(12), 100, model: "claude-sonnet-5-5"), // all $3.00
-        stat("2026-12-11", StatKey.hourTokens(15), 100, model: "claude-opus-5-5"),  // at exact reset boundary -> outside
-    ]
-    // Opus: 500/1100 of $5 = 25/11; Sonnet: $3.
-    let weighted = DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: now, calendar: cal)
-    let opusExpected = (5.0 * 500.0 / 1100.0) / (5.0 * 500.0 / 1100.0 + 3.0)
-    #expect(weighted.map(\.family) == [.opus, .sonnet])
-    #expect(abs(weighted[0].share - opusExpected) < 1e-9)
-    #expect(abs(weighted[1].share - (1 - opusExpected)) < 1e-9)
-
-    // Partial first hour + midnight crossing: [2026-12-11 21:20, 2026-12-12 02:20) in GMT.
-    // Hour 21 on Dec 11 is 40/60 = 2/3 inside; hours 22, 23 on Dec 11 and 0, 1, 2 on Dec 12 are full.
-    let midnightNow = parseISODate("2026-12-12T01:30:00Z")!
-    let midnightWindow = LimitWindow(
-        id: "session", title: "5-hour", usedPercent: 60,
-        resetsAt: parseISODate("2026-12-12T02:20:00Z")!, durationSeconds: 5 * 3600)
-    let crossRows = [
-        usage("2026-12-11", "claude-opus-5-5", input: 2_400_000),  // $12/day
-        usage("2026-12-12", "claude-sonnet-5-5", input: 1_000_000), // $3/day
-    ]
-    let crossStats = [
-        stat("2026-12-11", StatKey.hourTokens(10), 100, model: "claude-opus-5-5"),  // outside
-        stat("2026-12-11", StatKey.hourTokens(21), 300, model: "claude-opus-5-5"),  // 12 * 300/600 * 2/3 = 4
-        stat("2026-12-11", StatKey.hourTokens(23), 200, model: "claude-opus-5-5"),  // 12 * 200/600 * 1   = 4
-        stat("2026-12-12", StatKey.hourTokens(1), 400, model: "claude-sonnet-5-5"), // 3 * 400/400 * 1    = 3
-    ]
-    let crossed = DashboardLoader.parts(crossRows, stats: crossStats, prices: prices, window: midnightWindow, now: midnightNow, calendar: cal)
-    #expect(crossed.map(\.family) == [.opus, .sonnet])
-    #expect(abs(crossed[0].share - 8.0 / 11.0) < 1e-9)
-    #expect(abs(crossed[1].share - 3.0 / 11.0) < 1e-9)
-
-    // Non-GMT timezone midnight crossing: PST (UTC-8), 2026-12-11 21:30 PST ..< 2026-12-12 02:30 PST.
-    let pst = gmt("America/Los_Angeles")
-    let pstNow = parseISODate("2026-12-12T09:00:00Z")!      // 01:00 PST Dec 12
-    let pstWindow = LimitWindow(
-        id: "session", title: "5-hour", usedPercent: 40,
-        resetsAt: parseISODate("2026-12-12T10:30:00Z")!, durationSeconds: 5 * 3600)  // 02:30 PST Dec 12
-    let pstParts = DashboardLoader.parts(
-        [usage("2026-12-11", "claude-opus-5-5"), usage("2026-12-12", "claude-sonnet-5-5")],
-        stats: [
-            stat("2026-12-11", StatKey.hourTokens(21), 100, model: "claude-opus-5-5"),  // 50% of hour 21 -> $2.50
-            stat("2026-12-12", StatKey.hourTokens(0), 100, model: "claude-sonnet-5-5"), // full hour 0 -> $3.00
-        ],
-        prices: prices, window: pstWindow, now: pstNow, calendar: pst)
-    #expect(pstParts.map(\.family) == [.opus, .sonnet])
-    #expect(abs(pstParts[0].share - 2.5 / 5.5) < 1e-9)
-
-    // Antigravity excludes Claude models, keeping only its own models; < 2% share is dropped.
-    let agyParts = DashboardLoader.parts(
-        [
-            usage("2026-12-11", "claude-opus-5-5", .antigravity, input: 10_000_000), // excluded
-            usage("2026-12-11", "gemini-4-neon", .antigravity, input: 4_000_000),    // $8.00
-            usage("2026-12-11", "gemini-4-carbon", .antigravity, input: 100_000),    // $0.10 of $8.10 (< 2%)
-        ],
-        stats: [
-            stat("2026-12-11", StatKey.hourTokens(12), 100, model: "claude-opus-5-5", provider: .antigravity),
-            stat("2026-12-11", StatKey.hourTokens(12), 100, model: "gemini-4-neon", provider: .antigravity),
-            stat("2026-12-11", StatKey.hourTokens(12), 100, model: "gemini-4-carbon", provider: .antigravity),
-        ],
-        prices: prices, window: session, now: now, calendar: cal)
-    #expect(agyParts.map(\.family) == [.neon])
-    #expect(abs(agyParts[0].share - 8.0 / 8.1) < 1e-9)
-
-    // Missing window, expired window, unpriced model, missing stats, or empty rows -> no parts.
-    #expect(DashboardLoader.parts(rows, stats: stats, prices: prices, window: nil, now: now, calendar: cal).isEmpty)
-    #expect(DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: session.resetsAt!, calendar: cal).isEmpty)
-    #expect(DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: session.resetsAt! + 60, calendar: cal).isEmpty)
-    #expect(DashboardLoader.parts(rows, stats: [], prices: prices, window: session, now: now, calendar: cal).isEmpty)
-    #expect(DashboardLoader.parts(
-        [usage("2026-12-11", "mystery-model")],
-        stats: [stat("2026-12-11", StatKey.hourTokens(12), 100, model: "mystery-model")],
-        prices: prices, window: session, now: now, calendar: cal).isEmpty)
-    #expect(DashboardLoader.parts([], stats: stats, prices: prices, window: session, now: now, calendar: cal).isEmpty)
-}
-
 @Test func modelNamesFindTheirColour() {
     #expect(ModelFamily(model: "claude-opus-5-5-high") == .opus)
     #expect(ModelFamily(model: "claude-sonnet-5-5") == .sonnet)
@@ -260,15 +170,18 @@ private func makeGauge(
 
     // Whatever runs out first.
     let week = makeGauge(week: limit("Claude", .week, 0.7, resets: 76, out: 4))
-    #expect(headline(week, claudeInside) == Headline(subject: "Claude", warning: "runs out in 4 hr, 3 days before it resets"))
-    let fiveHour = makeGauge(id: "gemini", name: "Gemini", fiveHour: limit("Gemini", .fiveHour, 0.7, resets: 3, out: 2))
-    #expect(headline(week, fiveHour) == Headline(subject: "Gemini", warning: "runs out in 2 hr, 1 hr before it resets"))
+    let later = makeGauge(id: "gemini", name: "Gemini", week: limit("Gemini", .week, 0.7, resets: 100, out: 50))
+    #expect(headline(later, week, claudeInside) == Headline(subject: "Claude's week", warning: "runs out in 4 hr, 3 days early"))
 
-    // A week that's used up beats any forecast, and five hours that are used up beat the week.
+    // A week that's used up beats any forecast.
     let usedUp = makeGauge(id: "gemini", name: "Gemini", week: limit("Gemini", .week, 1, resets: 24))
-    #expect(headline(fiveHour, usedUp) == Headline(subject: "Gemini", warning: "is used up, back in 1 day"))
+    #expect(headline(week, usedUp) == Headline(subject: "Gemini's week", warning: "is used up, back in 1 day"))
+
+    // The five hours are in view, and say so under their own gauge.
     let paused = makeGauge(fiveHour: limit("Claude", .fiveHour, 1, resets: 0.7))
-    #expect(headline(fiveHour, usedUp, paused) == Headline(subject: "Claude", warning: "is paused, back in 42 min"))
+    let soon = makeGauge(id: "gemini", name: "Gemini", fiveHour: limit("Gemini", .fiveHour, 0.7, resets: 3, out: 2))
+    #expect(headline(paused, soon).isEmpty)
+    #expect(paused.status(week: false, now: now) == "Back in 42 min" && soon.status(week: false, now: now) == "Runs out in 2 hr")
 
     // Alerts still name days and hours, in the calendar's own time zone.
     let sunday = parseISODate("2026-12-13T01:00:00Z")!
@@ -390,21 +303,10 @@ private func makeGauge(
         stat("2026-12-11", StatKey.hourTokens(10), 300, model: "claude-opus-5-5"),
         stat("2026-12-11", StatKey.hourTokens(20), 100, model: "claude-opus-5-5"),
     ]
-    let fable = DashboardLoader.withEveryHour(stats, usage: rows).filter { $0.model == "claude-fable-5-2" }
+    let fable = withEveryHour(stats, usage: rows).filter { $0.model == "claude-fable-5-2" }
     let tokens = Double(rows[1].tokens.total)
     #expect(fable.count == 2 && fable.map { Double($0.value) }.reduce(0, +) == tokens)
     #expect(fable.first { $0.key == StatKey.hourTokens(10) }.map { Double($0.value) } == tokens * 0.75)
-
-    // A week: days before the window started don't count, the day it started counts in part.
-    let now = parseISODate("2026-12-12T12:00:00Z")!
-    let week = LimitWindow(id: "weekly", title: "", usedPercent: 10, resetsAt: parseISODate("2026-12-18T15:00:00Z")!, durationSeconds: 7 * 86400)
-    let before = usage("2026-12-10", "claude-sonnet-5-5")
-    let parts = DashboardLoader.parts(
-        rows + [before], stats: stats + [stat("2026-12-10", StatKey.hourTokens(12), 900, model: "claude-sonnet-5-5")],
-        prices: PriceTable(prices: [.claude: ["claude-opus-5-5": ModelPrice(input: 5, output: 25), "claude-fable-5-2": ModelPrice(input: 5, output: 25)]]),
-        window: week, now: now, calendar: gmt())
-    #expect(parts.map(\.family) == [.opus, .fable])
-    #expect(abs(parts[1].share - 0.5) < 1e-6)
 }
 
 @MainActor
@@ -414,7 +316,7 @@ private func makeGauge(
     #expect(GlanceView.gauge(at: CGPoint(x: wide / 2, y: middle), count: 3) == 1)
     #expect(GlanceView.gauge(at: CGPoint(x: wide - GlanceView.padding - 1, y: middle), count: 3) == 2)
     // Not over the sentence, the buttons, the margins or an empty panel.
-    for point in [CGPoint(x: 80, y: GlanceView.sentenceHeight - 30), CGPoint(x: 80, y: 20), CGPoint(x: 5, y: middle), CGPoint(x: wide - 5, y: middle)] {
+    for point in [CGPoint(x: 80, y: GlanceView.sentenceHeight - 16), CGPoint(x: 80, y: GlanceView.plainHeight + 10), CGPoint(x: 5, y: middle), CGPoint(x: wide - 5, y: middle)] {
         #expect(GlanceView.gauge(at: point, count: 3) == nil)
     }
     #expect(GlanceView.gauge(at: CGPoint(x: 80, y: middle), count: 0) == nil)
@@ -426,13 +328,17 @@ private func makeGauge(
 
 @MainActor
 @Test func clicksInTheGlanceGoWhereTheyLook() {
-    func target(_ rect: CGRect) -> GlanceHover { GlanceView.target(at: CGPoint(x: rect.midX, y: rect.midY)) }
-    #expect(target(GlanceView.gear) == .settings && target(GlanceView.power) == .quit)
+    let notch: CGFloat = 32
+    // From the top right corner.
+    func target(_ x: CGFloat, _ y: CGFloat, notch: CGFloat = notch) -> GlanceHover { GlanceView.target(at: CGPoint(x: x, y: y), notchHeight: notch) }
+    func middle(_ range: ClosedRange<CGFloat>) -> CGFloat { (range.lowerBound + range.upperBound) / 2 }
+    let gear = middle(GlanceView.gear), power = middle(GlanceView.power)
+    #expect(target(gear, 16) == .settings && target(power, 16) == .quit)
+    // The top of the screen counts, and so does a bar that's taller than a missing notch.
+    #expect(target(gear, 0) == .settings && target(power, 0) == .quit && target(gear, 25, notch: 6) == .settings)
     // Between the two, a near miss never quits.
-    #expect(GlanceView.target(at: CGPoint(x: (GlanceView.gear.minX + GlanceView.power.maxX) / 2, y: 26)) == .settings)
-    for point in [CGPoint(x: 100, y: 26), CGPoint(x: 26, y: 60), CGPoint(x: 300, y: 120)] {
-        #expect(GlanceView.target(at: point) == .dashboard)
-    }
+    #expect(target((GlanceView.gear.lowerBound + GlanceView.power.upperBound) / 2, 16) == .settings)
+    for (x, y) in [(350.0, 16.0), (200, 16), (power, 40), (gear, 120), (2, 16)] { #expect(target(x, y) == .dashboard) }
 }
 
 @MainActor
@@ -496,12 +402,10 @@ private func cache(
     let fiveUsedUp = cache(sessionUsed: 100, sessionElapsed: 0.8, at: now).gauges(now: now)[0].fiveHour
     #expect(fiveUsedUp.isUsedUp && fiveUsedUp.resetsAt == now + 3600)
 
-    // Ended windows: five-hour resets to 0 used with no reset time (and clears parts); week shows nothing.
-    var expired = cache(weekUsed: 80, weekElapsed: 0.9, sessionUsed: 75, sessionElapsed: 0.8, at: now)
-    expired.parts = ["claude.session": [Gauge.Part(family: .opus, share: 1)]]
+    // Ended windows: five-hour resets to 0 used with no reset time ; week shows nothing.
+    let expired = cache(weekUsed: 80, weekElapsed: 0.9, sessionUsed: 75, sessionElapsed: 0.8, at: now)
     let afterFiveHours = expired.gauges(now: now + 3600)[0]
     #expect(afterFiveHours.fiveHour.used == 0 && afterFiveHours.fiveHour.resetsAt == nil && afterFiveHours.fiveHour.pace == nil)
-    #expect(afterFiveHours.parts.isEmpty)
     #expect(afterFiveHours.week.used == 0.8)  // Week hasn't ended yet.
     let afterWeek = expired.gauges(now: now + 86400)[0]
     #expect(afterWeek.week.used == nil && afterWeek.week.resetsAt == nil && afterWeek.week.pace == nil)
@@ -674,27 +578,6 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
         #expect(appKitView.isAccessibilityElement())
         #expect(appKitView.accessibilityLabel() == "Headroom is on, Point at the notch")
     }
-
-    // Makers palette gives Gemini (with no model parts) its own neon accent, matching Gauge.colors(week: false).
-    preferences.palette = .makers
-    let state = GlanceState()
-    state.notch = notch
-    state.content = Greeting.size
-    state.isGreeting = true
-    state.isOpen = true
-    var makersExpected: CGImage?
-    NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
-        let renderer = ImageRenderer(content: GlanceShell(model: UsageModel(showing: gauges), state: state)
-            .frame(width: panelSize.width, height: panelSize.height)
-            .environment(\.colorScheme, .dark))
-        renderer.scale = scale
-        makersExpected = renderer.cgImage
-    }
-    let makersView = GreetingPanelView(gauges: gauges, notch: notch, backingScale: scale)
-    makersView.setOpen(true, animated: false)
-    let makersActual = try #require(makersView.renderCGImage(scale: scale))
-    let makersDiff = compareGreetingPixels(appKit: makersActual, swiftUI: try #require(makersExpected), notchHeight: notch.height, scale: Int(scale))
-    #expect(makersDiff.mae < 0.25)
 
     // Empty gauges render cleanly without crashing.
     let emptyView = GreetingPanelView(gauges: [], notch: notch, backingScale: scale)
@@ -1048,7 +931,7 @@ private struct StubUsageProvider: UsageProvider {
     guard let notch = (NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first)?.notchSize.height else { return }
     let calm = Snapshot.sampleGauges(Date())
     var pressing = calm
-    pressing[0].fiveHour.used = 1
+    pressing[0].week.used = 1
     let model = UsageModel(showing: calm)
     let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
     func expect(_ height: CGFloat) { #expect(controller.heights.panel == height + notch && controller.heights.content == height + notch) }
@@ -1071,15 +954,15 @@ private struct StubUsageProvider: UsageProvider {
 }
 
 @Test func aForecastThatHasPassedIsNotAWarning() {
-    let read = parseISODate("2026-12-11T12:00:00Z")!, resets = read + 3 * 3600
+    let read = parseISODate("2026-12-11T12:00:00Z")!, resets = read + 3 * 86400
     var cache = LimitCache()
     cache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [
-        LimitWindow(id: "session", title: "5-hour", usedPercent: 85, resetsAt: resets, durationSeconds: 5 * 3600),
+        LimitWindow(id: "weekly", title: "Weekly", usedPercent: 99, resetsAt: resets, durationSeconds: 7 * 86400),
     ], fetchedAt: read)
     let soon = cache.gauges(now: read + 60), late = cache.gauges(now: read + 2.5 * 3600)
-    #expect(soon[0].fiveHour.runsOutAt != nil && !Headline.make(soon, now: read + 60).isEmpty)
-    #expect(late[0].fiveHour.runsOutAt == nil && Headline.make(late, now: read + 2.5 * 3600).isEmpty)
-    #expect(late[0].fiveHour.used == 0.85)
+    #expect(soon[0].week.runsOutAt != nil && !Headline.make(soon, now: read + 60).isEmpty)
+    #expect(late[0].week.runsOutAt == nil && Headline.make(late, now: read + 2.5 * 3600).isEmpty)
+    #expect(late[0].week.used == 0.99)
     // The same when time passes with the glance open.
     #expect(Headline.make(soon, now: read + 2.5 * 3600).isEmpty)
 }
@@ -1115,7 +998,7 @@ private struct StubUsageProvider: UsageProvider {
     guard let notch = (NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first)?.notchSize.height else { return }
     @Sendable nonisolated func reading(_ used: Double, resets: TimeInterval) -> ProviderSnapshot {
         ProviderSnapshot(provider: .claude, plan: nil, windows: [
-            LimitWindow(id: "session", title: "5-hour", usedPercent: used, resetsAt: Date() + resets, durationSeconds: 5 * 3600),
+            LimitWindow(id: "weekly", title: "Weekly", usedPercent: used, resetsAt: Date() + resets, durationSeconds: 7 * 86400),
         ], fetchedAt: Date() - 600)
     }
     // Used up when last seen, but that window ends before the glance opens.

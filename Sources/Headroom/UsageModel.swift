@@ -38,15 +38,12 @@ final class UsageModel {
     /// Off in tests: an import reads this Mac's real logs.
     @ObservationIgnored private var readsHistory = true
     @ObservationIgnored private var importing: Task<Void, Never>?
-    @ObservationIgnored private var partsTask: Task<Void, Never>?
-    @ObservationIgnored private var partsNeedsRerun = false
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let saveLimits: (LimitCache) -> Void
     @ObservationIgnored private let makeProviders: (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)]
     @ObservationIgnored private let runAntigravitySignIn: @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let forgetGemini: () -> Void
-    @ObservationIgnored private let loadParts: @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]]
 
     init(isDemo: Bool) {
         self.isDemo = isDemo
@@ -54,7 +51,6 @@ final class UsageModel {
         self.makeProviders = Self.defaultProviders
         self.runAntigravitySignIn = { onURL in await AntigravityProvider.signIn(onURL: onURL) }
         self.openURL = { NSWorkspace.shared.open($0) }
-        self.loadParts = { await DashboardLoader.parts(of: $0) }
         self.forgetGemini = GeminiSession.forget
         if isDemo {
             limits = LimitCache()
@@ -64,10 +60,6 @@ final class UsageModel {
             limits = LimitCache.load()
             syncSignIns()
             setGauges(limits.gauges())
-            // Ready before the first glance, if saved readings exist.
-            if !limits.snapshots.isEmpty {
-                Task { await estimateParts() }
-            }
         }
     }
 
@@ -80,7 +72,6 @@ final class UsageModel {
         makeProviders = { _, _ in [] }
         runAntigravitySignIn = { _ in false }
         openURL = { _ in }
-        loadParts = { _ in [:] }
         forgetGemini = {}
         setGauges(gauges)
     }
@@ -93,7 +84,6 @@ final class UsageModel {
         makeProviders: @escaping (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)],
         runAntigravitySignIn: @escaping @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool = { _ in false },
         openURL: @escaping @MainActor (URL) -> Void = { _ in },
-        loadParts: @escaping @Sendable ([ProviderID: ProviderSnapshot]) async -> [String: [Gauge.Part]] = { _ in [:] },
         forgetGemini: @escaping () -> Void = {}
     ) {
         self.isDemo = false
@@ -104,7 +94,6 @@ final class UsageModel {
         self.makeProviders = makeProviders
         self.runAntigravitySignIn = runAntigravitySignIn
         self.openURL = openURL
-        self.loadParts = loadParts
         self.forgetGemini = forgetGemini
         syncSignIns()
         setGauges(limits.gauges())
@@ -177,7 +166,6 @@ final class UsageModel {
                 saveLimits(limits)
                 setGauges(limits.gauges())
                 onReading(gauges)
-                await estimateParts()
             }
         }
     }
@@ -211,33 +199,6 @@ final class UsageModel {
             self.setGauges(self.limits.gauges())
             self.refreshLimits(only: [.antigravity], force: true)
         }
-    }
-
-    func estimateParts() async {
-        if let active = partsTask {
-            partsNeedsRerun = true
-            await active.value
-            return
-        }
-        let task = Task { @MainActor in
-            defer { partsTask = nil }
-            repeat {
-                partsNeedsRerun = false
-                let snapshots = limits.snapshots
-                guard !snapshots.isEmpty else { break }
-                let load = loadParts
-                let parts = await Task.detached(priority: .utility) {
-                    await load(snapshots)
-                }.value
-                if parts != limits.parts {
-                    limits.parts = parts
-                    saveLimits(limits)
-                    setGauges(limits.gauges())
-                }
-            } while partsNeedsRerun
-        }
-        partsTask = task
-        await task.value
     }
 
     /// Gemini has no login on this Mac to read, so the user makes one, or lends the browser's (ADR 0005).
@@ -318,7 +279,6 @@ final class UsageModel {
             importProgress = nil
             importing = nil
             guard succeeded else { return }
-            await estimateParts()
             if isDashboardOpen { await loadDashboard() }
         }
     }
@@ -358,8 +318,6 @@ struct LimitCache: Codable {
     /// The browser's login instead of the app's own.
     var geminiUsesBrowser: Bool?
     var geminiEmail: String?
-    /// Optional so that a file from an older version still loads.
-    var parts: [String: [Gauge.Part]]?
 
     private static let url = Paths.appSupport.appendingPathComponent("limits.json")
 
@@ -381,11 +339,8 @@ struct LimitCache: Codable {
         func limit(_ window: String, _ kind: Limit.Window, name: String? = nil) -> Limit {
             Self.limit(snapshots[source.provider], window: window, kind, name: name ?? source.name, id: "\(source.id).\(window)", now: now)
         }
-        let fiveHour = limit("session", .fiveHour)
         var gauge = Gauge(
-            id: source.id, name: source.name, fiveHour: fiveHour, week: limit("weekly", .week),
-            parts: fiveHour.resetsAt != nil ? (parts?["\(source.id).session"] ?? []) : [],
-            weekParts: parts?["\(source.id).weekly"] ?? [], problem: problems[source.provider])
+            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week), problem: problems[source.provider])
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             gauge.others = [limit("third-party-weekly", .week, name: "Claude in Antigravity"), limit("third-party-session", .fiveHour, name: "Claude in Antigravity")]

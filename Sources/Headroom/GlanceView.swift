@@ -14,43 +14,46 @@ struct GlanceView: View {
     /// Below the notch. Tall enough for the sentence or not, whatever the gauges say by now: they hold still while the glance is open.
     var height = sentenceHeight
 
-    static let padding: CGFloat = 20
-    static let width: CGFloat = 520
-    /// The height below the notch with a sentence and without one.
-    static let sentenceHeight: CGFloat = 257, plainHeight: CGFloat = 225
+    static let padding: CGFloat = 14
+    static let width: CGFloat = 400
+    /// The height below the bar with a sentence and without one.
+    static let sentenceHeight: CGFloat = 196, plainHeight: CGFloat = 168
+
+    /// The row beside the notch, with the buttons. Displays without a notch get one as well.
+    static func bar(_ notchHeight: CGFloat) -> CGFloat { max(notchHeight, 30) }
 
     /// The size below the notch.
-    static func size(for gauges: [Gauge]) -> CGSize {
-        CGSize(width: width, height: Headline.make(gauges).isEmpty ? plainHeight : sentenceHeight)
+    static func size(for gauges: [Gauge], notchHeight: CGFloat) -> CGSize {
+        CGSize(width: width, height: bar(notchHeight) - notchHeight + (Headline.make(gauges).isEmpty ? plainHeight : sentenceHeight))
     }
 
-    /// The two buttons, measured from the panel's bottom right corner.
-    static let power = CGRect(x: 14, y: 12, width: 30, height: 28)
-    static let gear = CGRect(x: 48, y: 12, width: 30, height: 28)
+    /// The two buttons, measured from the panel's right edge. They sit in the bar.
+    static let power: ClosedRange<CGFloat> = 12...38, gear: ClosedRange<CGFloat> = 40...66
 
-    /// What a click does at a point measured from the bottom right corner. Everything but the two buttons opens the dashboard.
-    static func target(at point: CGPoint) -> GlanceHover {
-        if gear.insetBy(dx: -4, dy: -6).contains(point) { return .settings }
-        return power.insetBy(dx: -4, dy: -6).contains(point) ? .quit : .dashboard
+    /// What a click does at a point measured from the top right corner. Everything but the two buttons opens the dashboard.
+    /// They reach up to the edge of the screen, where the pointer stops by itself.
+    static func target(at point: CGPoint, notchHeight: CGFloat) -> GlanceHover {
+        guard point.y <= bar(notchHeight), point.x >= power.lowerBound - 4, point.x <= gear.upperBound + 4 else { return .dashboard }
+        return point.x <= power.upperBound ? .quit : .settings
     }
 
     /// Which of `count` gauges is at a point measured from the bottom left corner.
     static func gauge(at point: CGPoint, count: Int) -> Int? {
         let wide = width - 2 * padding, x = point.x - padding
-        guard count > 0, x >= 0, x < wide, point.y > gear.maxY, point.y < 207 else { return nil }
+        guard count > 0, x >= 0, x < wide, point.y > 0, point.y < plainHeight else { return nil }
         return Int(x / wide * CGFloat(count))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if height > Self.plainHeight { headline.padding(.top, 22) }
-            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen, pointed: pointed).padding(.top, height > Self.plainHeight ? 14 : 22)
+        let bar = Self.bar(notchHeight), hasSentence = height + notchHeight - bar > Self.plainHeight
+        VStack(spacing: 0) {
+            buttons.frame(height: bar)
+            if hasSentence { headline.padding(.top, 8) }
+            GaugeRow(gauges: gauges, layout: layout, isFilled: isOpen, pointed: pointed).padding(.top, hasSentence ? 14 : 12)
             Spacer(minLength: 0)
-            footer
         }
         .padding(.horizontal, Self.padding)
-        .padding(.top, notchHeight)
-        .frame(width: Self.width, height: height + notchHeight, alignment: .topLeading)
+        .frame(width: Self.width, height: height + notchHeight, alignment: .top)
     }
 
     private var headline: some View {
@@ -58,59 +61,33 @@ struct GlanceView: View {
         return (Text(headline.subject.isEmpty ? "" : headline.subject + " ")
             + Text(headline.warning).foregroundStyle(Surface.warning)
             + Text(headline.rest))
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(height: 18)
     }
 
-    private var footer: some View {
-        // Grey is everything else, and there's no room to say so.
-        let families = ModelFamily.allCases.filter { f in f != .other && gauges.contains { ($0.parts + $0.weekParts).contains { $0.family == f } } }
-        return HStack(spacing: 8) {
-            ForEach(families) { family in
-                HStack(spacing: 4) {
-                    Tile().fill(Preferences.shared.palette.color(family)).frame(width: 8, height: 8)
-                    Text(family.name)
-                }
-            }
-            HStack(spacing: 4) {
-                switch layout {
-                case .rings: Rectangle().fill(.white).frame(width: 2, height: 10)
-                case .meters: PaceMark().fill(.white).frame(width: 5, height: 7)
-                }
-                Text("Pace")
-            }
-            Spacer(minLength: 0)
+    private var buttons: some View {
+        HStack(spacing: Self.gear.lowerBound - Self.power.upperBound) {
             Text("Dashboard")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(hover == .dashboard ? Surface.chosen : Surface.raised, in: .rect(cornerRadius: 8))
-            HStack(spacing: Self.gear.minX - Self.power.maxX) {
-                button("gearshape", .settings)
-                button("power", .quit)
-            }
-            .padding(.leading, -4)
-            .padding(.trailing, Self.power.minX - Self.padding)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(hover == .dashboard ? 1 : 0.65))
+                .padding(.leading, 6)
+            Spacer(minLength: 0)
+            button("gearshape", .settings)
+            button("power", .quit)
         }
-        .font(.system(size: 11))
-        .foregroundStyle(Surface.secondary)
-        .lineLimit(1)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, Self.gear.minY)
+        .padding(.trailing, Self.power.lowerBound - Self.padding)
         .animation(.easeOut(duration: 0.12), value: hover)
     }
 
     private func button(_ symbol: String, _ target: GlanceHover) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12, weight: .medium))
             .foregroundStyle(.white.opacity(hover == target ? 1 : 0.65))
-            .frame(width: Self.gear.width, height: Self.gear.height)
-            .background(Surface.chosen.opacity(hover == target ? 1 : 0), in: .rect(cornerRadius: 8))
+            .frame(width: Self.gear.upperBound - Self.gear.lowerBound, height: 24)
+            .background(Surface.chosen.opacity(hover == target ? 1 : 0), in: .rect(cornerRadius: 7))
     }
 }
 
@@ -142,17 +119,6 @@ extension Gauge {
     /// Claude inside Antigravity has a weekly limit of its own. It shows as one lit segment in
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
-
-    @MainActor func colors(week isWeek: Bool) -> [(Color, Double)] {
-        let parts = isWeek ? weekParts : parts
-        let total = parts.map(\.share).reduce(0, +)
-        // Without history there's no model to name, so the level is plain white.
-        guard total > 0 else {
-            let palette = Preferences.shared.palette
-            return [(palette == .makers && id == "gemini" ? palette.color(.neon) : Color(hex: 0xD4D4D8), 1)]
-        }
-        return parts.map { (Preferences.shared.palette.color($0.family), $0.share / total) }
-    }
 }
 
 struct GaugeRow: View {
@@ -183,7 +149,7 @@ struct GaugeColumn: View {
     var isWeek = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let size: CGFloat = 116
+    static let size: CGFloat = 104
 
     private var limit: Limit { isWeek ? gauge.week : gauge.fiveHour }
 
@@ -195,7 +161,7 @@ struct GaugeColumn: View {
                 case .meters: meter
                 }
             }
-            .frame(width: 124, height: Self.size)
+            .frame(width: 110, height: Self.size)
             .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
@@ -212,30 +178,31 @@ struct GaugeColumn: View {
 
     private func peak(of count: Int) -> Peak? {
         guard isWeek, isFilled, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
-        return Peak(segment: claude.lit(of: count) - 1, color: Preferences.shared.palette.color(.opus))
+        // Grey, so it shows above the level and within it.
+        return Peak(segment: claude.lit(of: count) - 1, color: claude.needsAttention ? Surface.warning : Surface.aside)
     }
 
     private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11)).foregroundStyle(Surface.secondary).switchesAtOnce() }
-    private var percent: some View { RollingText(limit.percent).font(.figure(19)).foregroundStyle(.white) }
+    private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, colors: gauge.colors(week: isWeek), peak: peak(of: RingTicks.count))
+        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
-            .overlay { VStack(spacing: 1) { percent; window } }
+            .overlay { VStack(spacing: 1) { percent(16); window } }
     }
 
     private var meter: some View {
         let lit = limit.lit(of: MeterBlocks.count)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) { percent; window }
+            HStack(alignment: .firstTextBaseline, spacing: 5) { percent(17); window }
                 .fixedSize()
                 // Room to spill over, so the blocks don't move for a wide number.
                 .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, colors: gauge.colors(week: isWeek), peak: peak(of: MeterBlocks.count))
+            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, peak: peak(of: MeterBlocks.count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
@@ -261,17 +228,12 @@ private struct Filling: ViewModifier {
     }
 }
 
-/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top. Models follow one
-/// another around the ring.
+/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top.
 private struct RingTicks: View, Animatable {
     static let count = 40
 
     var level: Double
-    /// Where the level ends up. It decides where one model stops and the next starts, so colours hold
-    /// still while the level climbs.
-    var lit: Int
     var pace: Double?
-    var colors: [(Color, Double)]
     var peak: Peak?
     nonisolated var animatableData: AnimatablePair<Double, Double> {
         get { .init(level, pace ?? 0) }
@@ -279,9 +241,9 @@ private struct RingTicks: View, Animatable {
     }
 
     var body: some View {
-        let unlit = Surface.unlit
+        let lit = Surface.lit, unlit = Surface.unlit
         Canvas { context, size in
-            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 2
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 7
             func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
                 let x = sin(turn * 2 * .pi), y = -cos(turn * 2 * .pi)
                 return Path {
@@ -290,32 +252,24 @@ private struct RingTicks: View, Animatable {
                 }
             }
             for i in 0..<Self.count {
-                let color = i == peak?.segment ? peak!.color : level >= Double(i) + 0.5 ? color((Double(i) + 0.5) / max(Double(lit), level, 1)) : unlit
-                context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 12, to: outer), with: .color(color),
+                let color = i == peak?.segment ? peak!.color : level >= Double(i) + 0.5 ? lit : unlit
+                context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 10, to: outer), with: .color(color),
                                lineWidth: 3)
             }
             if let pace {
-                // Between two lines, so it never hides one.
-                let turn = ((min(max(pace, 0), 0.999) * Double(Self.count)).rounded(.down) + 0.5) / Double(Self.count)
-                context.stroke(line(at: turn, from: outer - 15.5, to: outer + 2), with: .color(.white), lineWidth: 2)
+                // Outside, like the meters' mark, so it's never lost among lit segments.
+                var mark = context
+                mark.translateBy(x: middle.x, y: middle.y)
+                mark.rotate(by: .degrees(min(max(pace, 0), 1) * 360 + 90))
+                mark.fill(PaceMark().path(in: CGRect(x: -size.width / 2, y: -3.5, width: 5, height: 7)), with: .color(.white))
             }
         }
     }
-
-    private func color(_ place: Double) -> Color {
-        var sum = 0.0
-        for (color, share) in colors {
-            sum += share
-            if place <= sum { return color }
-        }
-        return colors.last?.0 ?? .white
-    }
 }
 
-/// Twenty blocks, 5% each, switching on from the bottom. The models that used the limit sit side by
-/// side, so a nearly empty meter still shows all of them.
+/// Fifteen blocks, switching on from the bottom.
 private struct MeterBlocks: View, Animatable {
-    static let count = 20
+    static let count = 15
     private static let gap: CGFloat = 1.5
     static func row(_ i: Int, in size: CGSize) -> CGRect {
         let step = (size.height + gap) / CGFloat(count)
@@ -327,7 +281,6 @@ private struct MeterBlocks: View, Animatable {
 
     var level: Double
     var pace: Double?
-    var colors: [(Color, Double)]
     var peak: Peak?
     nonisolated var animatableData: AnimatablePair<Double, Double> {
         get { .init(level, pace ?? 0) }
@@ -335,22 +288,13 @@ private struct MeterBlocks: View, Animatable {
     }
 
     var body: some View {
-        let unlit = Surface.unlit
+        let lit = Surface.lit, unlit = Surface.unlit
         Canvas { context, size in
             let left = Self.margin, wide = size.width - left
             for i in 0..<Self.count {
                 let row = Self.row(i, in: size), y = row.minY, height = row.height
-                guard level >= Double(i) + 0.5, i != peak?.segment else {
-                    let color = i == peak?.segment ? peak!.color : unlit
-                    context.fill(Path(tile: CGRect(x: left, y: y, width: wide, height: height)), with: .color(color))
-                    continue
-                }
-                var x: CGFloat = 0
-                for (color, share) in colors {
-                    let width = wide * share, isLast = x + width > wide - 0.5
-                    context.fill(Path(tile: CGRect(x: left + x, y: y, width: max(width - (isLast ? 0 : 1), 0.5), height: height)), with: .color(color))
-                    x += width
-                }
+                let color = i == peak?.segment ? peak!.color : level >= Double(i) + 0.5 ? lit : unlit
+                context.fill(Path(tile: CGRect(x: left, y: y, width: wide, height: height)), with: .color(color))
             }
             if let pace {
                 let y = size.height * (1 - min(max(pace, 0), 1))

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A colour for each model, and a green and red for lines added and removed.
+/// The dashboard's colors: one for each model, and a green and red for lines added and removed.
 ///
 /// Catppuccin and Tokyo Night are published palettes (credits in the README) and Apple is the system's
 /// own colours. In those two some pairs look alike to colour-blind eyes, so the dashboard always
@@ -71,6 +71,10 @@ enum Surface {
     static let hairline = Color.white.opacity(0.11)
     /// A segment that isn't lit.
     static let unlit = Color(hex: 0x262628)
+    /// A segment that is. White, so that color in the glance always means something's wrong.
+    static let lit = Color(hex: 0xE4E4E7)
+    /// A level that isn't the main one.
+    static let aside = Color(hex: 0x8E8E94)
     static let primary = Color.white
     static let secondary = Color.white.opacity(0.65)
     /// This runs out early.

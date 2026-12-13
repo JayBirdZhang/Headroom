@@ -20,15 +20,14 @@
   <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a meter each for Claude, Gemini and Antigravity">
 </p>
 
-Rest the pointer on the notch and Headroom opens under it. Each meter is a five-hour limit, colored by the
-models that used it. The small white mark is where steady use would be by now: below it, you have room to spare.
-Move away and it's gone.
+Rest the pointer on the notch and Headroom opens under it. Each meter is a five-hour limit. The small
+pointer is where steady use would be by now: below it, you have room to spare. Move away and it's gone.
 
 ## Features
 
 - **Every limit at a glance.** Five-hour limits first. Point at one to see its week.
 - **Pace, not just percent.** The mark shows whether you're ahead of steady use or behind it.
-- **Speaks up only when it matters.** A sentence appears when a limit is used up or will run out early.
+- **Speaks up only when it matters.** Color and a short warning appear when a limit is used up or will run out early.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
 - **What got done.** Agent time, tool calls and lines changed.
 - **Optional alerts.** One notification when a weekly limit is going to run out early, at most once a week for each.
@@ -38,7 +37,7 @@ Move away and it's gone.
 <table>
   <tr>
     <td width="33%"><img src="docs/images/glance-week.png" alt="Antigravity's meter showing its weekly limit"></td>
-    <td width="33%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Claude is paused and when it's back"></td>
+    <td width="33%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
     <td width="33%"><img src="docs/images/glance-rings.png" alt="The same limits drawn as rings"></td>
   </tr>
   <tr>
@@ -137,9 +136,6 @@ The reasoning is in [read-only logins](docs/adr/0001-read-only-credentials.md) a
 
 **Is the cost what I pay?**
 No. It's what the same tokens would cost through the API. On a subscription, you pay your plan's price.
-
-**How does it know which models used a limit?**
-It estimates. The limits themselves don't say, so Headroom splits them by the work done on this Mac.
 
 **Why did a limit stop updating?**
 Its login has probably expired. Open Claude Code or sign in to Antigravity again, and Headroom picks it up.
