@@ -1,7 +1,9 @@
 import AppKit
 
 HistoryImport.runChildIfRequested()
+#if DEBUG
 Snapshot.runIfRequested()
+#endif
 #if HEADROOM_BENCH
 BenchDriver.runIfRequestedSync()
 #endif

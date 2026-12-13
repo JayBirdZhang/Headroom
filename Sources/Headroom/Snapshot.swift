@@ -6,6 +6,7 @@ import SwiftUI
 /// behind the glance, for `Scripts/readme-images.sh`.
 @MainActor
 enum Snapshot {
+    #if DEBUG
     static func runIfRequested() {
         guard let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 else { return }
         let folder = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
@@ -78,6 +79,9 @@ enum Snapshot {
                 write(DashboardView(data: data, range: .constant(range)), to: folder, "line-tokens-\(range.rawValue)")
                 preferences.measure = .cost
                 write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "line-only-\(range.rawValue)")
+                if let days = data?.days, let busiest = days.indices.max(by: { days[$0].total().cost < days[$1].total().cost }) {
+                    write(DashboardView(data: data, range: .constant(range), openDay: busiest), to: folder, "line-busiest-day")
+                }
             }
         }
         // One-provider dashboard: lines by model across palettes, ranges, hours, filtering and sparse/empty states.
@@ -112,7 +116,7 @@ enum Snapshot {
             }
         }
         preferences.palette = .makers
-        preferences.chart = .bars
+        preferences.chart = .line
         preferences.layout = .rings
         writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com"))), to: folder, "settings")
         for layout in GlanceLayout.allCases {
@@ -123,15 +127,34 @@ enum Snapshot {
             for (name, gauge) in oneProviderGauges(now) {
                 write(glance([gauge], layout: layout), to: folder, "one-\(name)-\(layout)")
             }
+            // One-provider hover: shows model split on the pointed dial only.
+            let samples = sampleGauges(now)
+            write(glance([samples[0]], layout: layout, pointed: "claude.fiveHour"), to: folder, "one-models-5h-\(layout)")
+            write(glance([samples[0]], layout: layout, pointed: "claude.week"), to: folder, "one-models-week-\(layout)")
+            write(glance([samples[2]], layout: layout, pointed: "antigravity.week"), to: folder, "one-models-single-\(layout)")
+            // Two providers (narrow panel, with and without a warning sentence).
+            let pair = [samples[0], samples[2]]
+            write(glance(pair, layout: layout), to: folder, "two-\(layout)")
+            var pairWarn = pair
+            pairWarn[1].week.used = 1
+            write(glance(pairWarn, layout: layout), to: folder, "two-warning-\(layout)")
         }
-        preferences.layout = .meters
+        preferences.layout = .rings
+        // Unnotched display (narrower) and wider 200 pt Air notch.
+        write(glance([sampleGauges(now)[0]], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-no-notch-rings")
+        write(glance([sampleGauges(now)[0]], layout: .rings, notch: CGSize(width: 200, height: 32)), to: folder, "one-air-notch-rings")
+        var fiveHourOnly = sampleGauges(now)[0]; fiveHourOnly.windows = [.fiveHour]
+        write(glance([fiveHourOnly], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-single-no-notch-rings")
         writeWindow(SettingsView(model: UsageModel(showing: [sampleGauges(now)[0]])), to: folder, "one-settings")
     }
 
-    private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, isGreeting: Bool = false) -> some View {
+    private static func glance(
+        _ gauges: [Gauge], layout: GlanceLayout, pointed: Dial.ID? = nil,
+        isGreeting: Bool = false, notch: CGSize = CGSize(width: 185, height: 32)
+    ) -> some View {
         let state = GlanceState()
-        state.notch = CGSize(width: 185, height: 32)
-        state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges, notchHeight: 32)
+        state.notch = notch
+        state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges, notch: notch)
         state.isGreeting = isGreeting
         state.isOpen = true
         state.pointed = pointed
@@ -165,6 +188,7 @@ enum Snapshot {
     private static func save(_ image: NSBitmapImageRep, _ folder: URL, _ name: String) {
         try? image.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name).png"))
     }
+    #endif
 
     // MARK: Made-up data
 
@@ -174,13 +198,24 @@ enum Snapshot {
             return Limit(id: id, name: name, window: window, used: used, pace: pace, resetsAt: now + length * (1 - pace), runsOutAt: out.map { now + length * $0 })
         }
         return [
-            Gauge(id: "claude", name: "Claude", fiveHour: limit("c5", "Claude", .fiveHour, 0.62, pace: 0.7), week: limit("cw", "Claude", .week, 0.31, pace: 0.42)),
+            Gauge(
+                id: "claude", name: "Claude",
+                fiveHour: limit("c5", "Claude", .fiveHour, 0.62, pace: 0.7),
+                week: limit("cw", "Claude", .week, 0.31, pace: 0.42),
+                parts: [.init(family: .opus, share: 0.62), .init(family: .sonnet, share: 0.28), .init(family: .fable, share: 0.10)],
+                weekParts: [.init(family: .opus, share: 0.56), .init(family: .sonnet, share: 0.30), .init(family: .fable, share: 0.14)]),
             Gauge(id: "gemini", name: "Gemini", fiveHour: limit("g5", "Gemini", .fiveHour, 0.08, pace: 0.3), week: limit("gw", "Gemini", .week, 0.04, pace: 0.1)),
-            Gauge(id: "antigravity", name: "Antigravity", fiveHour: limit("a5", "Antigravity", .fiveHour, 0.25, pace: 0.5),
-                  week: limit("aw", "Antigravity", .week, 0.1, pace: 0.48),
-                  others: [limit("acw", "Claude in Antigravity", .week, 0.5, pace: 0.29, out: 0.29)]),
+            Gauge(
+                id: "antigravity", name: "Antigravity",
+                fiveHour: limit("a5", "Antigravity", .fiveHour, 0.25, pace: 0.5),
+                week: limit("aw", "Antigravity", .week, 0.1, pace: 0.48),
+                others: [limit("acw", "Claude in Antigravity", .week, 0.5, pace: 0.29, out: 0.29)],
+                parts: [.init(family: .neon, share: 0.70), .init(family: .carbon, share: 0.30)],
+                weekParts: [.init(family: .neon, share: 1.0)]),
         ]
     }
+
+    #if DEBUG
 
     private static var emptyGauges: [Gauge] {
         sampleGauges(Date()).map { gauge in
@@ -236,6 +271,7 @@ enum Snapshot {
             ("week-only", weekOnly),
         ]
     }
+    #endif
 
     static func sampleDashboard(
         _ now: Date, range: DashboardRange,

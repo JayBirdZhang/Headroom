@@ -39,11 +39,14 @@ final class UsageModel {
     /// Off in tests: an import reads this Mac's real logs.
     @ObservationIgnored private var readsHistory = true
     @ObservationIgnored private var importing: Task<Void, Never>?
+    @ObservationIgnored private var partsTask: Task<Void, Never>?
+    @ObservationIgnored private var partsNeedsRerun = false
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let saveLimits: (LimitCache) -> Void
     @ObservationIgnored private let makeProviders: (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)]
     @ObservationIgnored private let runAntigravitySignIn: @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private let loadParts: @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]]
     @ObservationIgnored private let forgetGemini: () -> Void
 
     init(isDemo: Bool) {
@@ -52,6 +55,7 @@ final class UsageModel {
         self.makeProviders = Self.defaultProviders
         self.runAntigravitySignIn = { onURL in await AntigravityProvider.signIn(onURL: onURL) }
         self.openURL = { NSWorkspace.shared.open($0) }
+        self.loadParts = { await DashboardLoader.parts(of: $0, source: $1) }
         self.forgetGemini = GeminiSession.forget
         if isDemo {
             limits = LimitCache()
@@ -73,6 +77,7 @@ final class UsageModel {
         makeProviders = { _, _ in [] }
         runAntigravitySignIn = { _ in false }
         openURL = { _ in }
+        loadParts = { _, _ in [:] }
         forgetGemini = {}
         setGauges(gauges)
     }
@@ -85,6 +90,7 @@ final class UsageModel {
         makeProviders: @escaping (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)],
         runAntigravitySignIn: @escaping @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool = { _ in false },
         openURL: @escaping @MainActor (URL) -> Void = { _ in },
+        loadParts: @escaping @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]] = { _, _ in [:] },
         forgetGemini: @escaping () -> Void = {}
     ) {
         self.isDemo = false
@@ -95,6 +101,7 @@ final class UsageModel {
         self.makeProviders = makeProviders
         self.runAntigravitySignIn = runAntigravitySignIn
         self.openURL = openURL
+        self.loadParts = loadParts
         self.forgetGemini = forgetGemini
         syncSignIns()
         setGauges(limits.gauges())
@@ -131,6 +138,9 @@ final class UsageModel {
     func refreshLimits(only: Set<ProviderID>? = nil, force: Bool = false) {
         guard !isDemo else { return }
         setGauges(limits.gauges())
+        if visibleGauges.count == 1, limits.parts == nil, partsTask == nil {
+            Task { await estimateParts() }
+        }
         let rounds = rounds
         let providers = makeProviders(limits) { account in
             Task { @MainActor in if self.rounds[.gemini] == rounds[.gemini] { self.limits.geminiAccount = account } }
@@ -167,8 +177,39 @@ final class UsageModel {
                 saveLimits(limits)
                 setGauges(limits.gauges())
                 onReading(gauges)
+                await estimateParts()
             }
         }
+    }
+
+    /// Estimates per-model shares only when a single provider is visible, off the main thread.
+    func estimateParts() async {
+        guard !isDemo, visibleGauges.count == 1 else { return }
+        if let active = partsTask {
+            partsNeedsRerun = true
+            await active.value
+            return
+        }
+        let task = Task { @MainActor in
+            defer { partsTask = nil }
+            repeat {
+                partsNeedsRerun = false
+                let visible = visibleGauges
+                guard visible.count == 1,
+                      let source = LimitCache.sources.first(where: { $0.id == visible[0].id }),
+                      let snapshot = limits.snapshots[source.provider]
+                else { break }
+                let load = loadParts
+                let parts = await Task.detached(priority: .utility) { await load(snapshot, source) }.value
+                if parts != limits.parts {
+                    limits.parts = parts
+                    saveLimits(limits)
+                    setGauges(limits.gauges())
+                }
+            } while partsNeedsRerun
+        }
+        partsTask = task
+        await task.value
     }
 
     /// Runs `agy login` on user request, opens the sign-in link in the default browser while also
@@ -283,6 +324,7 @@ final class UsageModel {
             isReadingHistory = false
             importing = nil
             guard succeeded else { return }
+            await estimateParts()
             if isDashboardOpen { await loadDashboard() }
         }
     }
@@ -306,7 +348,7 @@ final class UsageModel {
 /// Percentages, reset times and the name of the Gemini account: no logins.
 struct LimitCache: Codable {
     /// One graphic the glance can show.
-    struct Source: Identifiable {
+    struct Source: Identifiable, Sendable {
         var id: String
         var provider: ProviderID
         var name: String
@@ -325,6 +367,8 @@ struct LimitCache: Codable {
     /// The browser's login instead of the app's own.
     var geminiUsesBrowser: Bool?
     var geminiEmail: String?
+    /// Optional so that a file from an older version still loads.
+    var parts: [String: [Gauge.Part]]?
 
     private static let url = Paths.appSupport.appendingPathComponent("limits.json")
 
@@ -346,8 +390,12 @@ struct LimitCache: Codable {
         func limit(_ window: String, _ kind: Limit.Window, name: String? = nil) -> Limit {
             Self.limit(snapshots[source.provider], window: window, kind, name: name ?? source.name, id: "\(source.id).\(window)", now: now)
         }
+        let fiveHour = limit("session", .fiveHour), week = limit("weekly", .week)
         var gauge = Gauge(
-            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week), problem: problems[source.provider])
+            id: source.id, name: source.name, fiveHour: fiveHour, week: week,
+            parts: fiveHour.resetsAt != nil ? (parts?["\(source.id).session"] ?? []) : [],
+            weekParts: week.resetsAt != nil ? (parts?["\(source.id).weekly"] ?? []) : [],
+            problem: problems[source.provider])
         if let snapshot = snapshots[source.provider] {
             var present: Set<Limit.Window> = []
             if snapshot.windows.contains(where: { $0.id == "session" }) { present.insert(.fiveHour) }

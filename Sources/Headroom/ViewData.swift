@@ -23,12 +23,23 @@ struct Limit: Equatable, Identifiable {
 
 /// One graphic in the glance: the five-hour limit, or the weekly one while it's pointed at.
 struct Gauge: Identifiable, Equatable {
+    /// Part of a limit's use, and the model that made it.
+    struct Part: Equatable, Codable {
+        var family: ModelFamily
+        /// 0...1 of what was used, not of the limit.
+        var share: Double
+    }
+
     var id: String
     var name: String
     var fiveHour: Limit
     var week: Limit
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
+    /// Which models used the five hours, as far as this Mac's history knows. Empty when it doesn't.
+    var parts: [Part] = []
+    /// The same for the week.
+    var weekParts: [Part] = []
     var problem: String?
     /// The limits its plan has. Some plans have only one of the two.
     var windows: Set<Limit.Window> = [.fiveHour, .week]
