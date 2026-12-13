@@ -69,7 +69,7 @@ Charts: `docs/efficiency/review.html`.
 
 **Proven near the floor:** idle, launch, and checking for new history. **Not proven:** full import (29x above a raw read), database size (4.2x above zlib) and app size (16x above an empty app). The text above calls the first two irreducible, but nothing measured that.
 
-**Going back:** version 1 builds can't read a version 2 database. Restore the database as well as the app. The tag `before-efficiency` marks the code.
+**Going back:** version 1 builds can't read a version 2 database. Restore the database as well as the app.
 
 ## 1.0.0
 
