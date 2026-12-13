@@ -8,8 +8,10 @@ Read `docs/PLAN.md` before you start.
 - Work only inside this checkout. Don't create, edit or delete anything outside it.
 - Don't read personal data: no `~/.claude`, `~/.gemini`, `~/.t3`, `~/Library`, browser profiles or
   Keychain, and don't run `agy`, `claude` or `ardia`. Tests use fixtures you write.
-- Don't launch the app or `usage-cli`. Both read real logins. `swift build` and `swift test` are fine.
-- Don't install anything, add a package dependency, push, or open a pull request.
+- Don't launch the app or `usage-cli`. Both read real logins. `swift build` and `swift test` are fine, and so is
+  `Scripts/bench`, which keeps its copies in a sandbox.
+- Never quit, replace or click in the Headroom that's already running, and don't script Finder or any other app.
+- Don't install anything, add a package dependency, push, or open a pull request. Sparkle is the one dependency.
 - `.local/` holds personal drafts. Don't read it or commit it.
 
 ## Engineering
@@ -19,6 +21,10 @@ Read `docs/PLAN.md` before you start.
   Google session for Gemini (`docs/adr/0005`), which it saves and renews itself. Never print that either.
 - 0% CPU when idle: no repeating timer under 5 minutes, no polling, no global mouse monitor.
 - Keep Settings small: an option must change something you can see and be worth a row.
+- Say it in fewer words, in the app and in the README, and leave out what isn't needed. Keep what matters.
+- It has to suit someone with one provider as well as someone with all of them.
+- No release may be slower, heavier or bigger than the last without a reason written down. Measure with
+  `Scripts/bench` before and after.
 - Every parsing or pricing change comes with a test. `swift test` must pass.
 
 Headroom is GPL-3.0-or-later (`LICENSE`). The data code started as a copy of Tinybar (MIT): keep its notice, and
