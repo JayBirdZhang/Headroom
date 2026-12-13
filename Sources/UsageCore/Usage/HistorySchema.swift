@@ -325,6 +325,7 @@ extension ProviderID {
         case .claude: 0
         case .antigravity: 1
         case .gemini: 2
+        case .codex: 3
         }
     }
 
@@ -333,6 +334,7 @@ extension ProviderID {
         case 0: self = .claude
         case 1: self = .antigravity
         case 2: self = .gemini
+        case 3: self = .codex
         default: return nil
         }
     }

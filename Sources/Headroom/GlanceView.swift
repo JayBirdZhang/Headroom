@@ -187,8 +187,13 @@ extension Gauge {
     /// pointing says just when it's back, as the sentence and the pace mark already tell whether it will last.
     /// One that's always in view gives its forecast like the five hours.
     func status(week isWeek: Bool, inView: Bool = false, now: Date = Date()) -> String {
-        if let problem { return problem }
         let limit = isWeek ? week : fiveHour
+        if let problem {
+            if limit.used != nil, let fetchedAt, now.timeIntervalSince(fetchedAt) >= 1800 {
+                return "\(problem.staleLabel) · \(When.shortAgo(fetchedAt, now: now))"
+            }
+            return problem.glanceLabel(now: now)
+        }
         guard limit.used != nil else { return "Reading" }
         if limit.isUsedUp { return limit.resetsAt.map { "Back in \(When.left(until: $0, now: now))" } ?? "Used up" }
         if !isWeek || inView, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
@@ -206,8 +211,10 @@ extension Gauge {
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
 
-    /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, or Google's.
-    @MainActor var accent: UInt32 { Preferences.shared.palette.hex(id == "claude" ? .opus : .neon) }
+    /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, OpenAI's, or Google's.
+    @MainActor var accent: UInt32 {
+        Preferences.shared.palette.hex(id == "claude" ? .opus : id == "codex" ? .gpt : .neon)
+    }
 }
 
 extension Gauge.Part {
@@ -324,7 +331,7 @@ struct GaugeRow: View {
                         .contentShape(.rect)
                         .onHover { point($0 && dial.canShowModels ? dial.id : nil) }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(gauge.name), \(dial.window == .week ? "week" : "five hours")")
+                        .accessibilityLabel("\(gauge.name), \(dial.window == .week ? gauge.week.windowLabel.lowercased() : gauge.fiveHour.windowLabel.lowercased())")
                         .accessibilityValue(GaugeColumn.spoken(dial))
                 }
             }
@@ -387,9 +394,9 @@ struct GaugeColumn: View {
     /// Everything the graphic shows, for VoiceOver, which can't point at it.
     static func spoken(_ dial: Dial) -> String {
         let gauge = dial.gauge
-        if let problem = gauge.problem { return problem }
-        let fiveHours = "\(gauge.fiveHour.percent) of five hours used, \(gauge.status(week: false))"
-        let week = "\(gauge.week.percent) of the week used, \(gauge.status(week: true, inView: dial.inView))"
+        if let problem = gauge.problem { return problem.glanceLabel() }
+        let fiveHours = "\(gauge.fiveHour.percent) of \(gauge.fiveHour.windowLabel.lowercased()) used, \(gauge.status(week: false))"
+        let week = "\(gauge.week.percent) of \(gauge.week.windowLabel.lowercased()) used, \(gauge.status(week: true, inView: dial.inView))"
             + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? "")
         let models = dial.canShowModels ? ". \(Gauge.Part.summary(dial.parts))" : ""
         switch dial.window {
@@ -462,7 +469,7 @@ struct GaugeGraphic: View {
         return Peak(segment: claude.lit(of: count) - 1, color: Color(hex: Preferences.shared.palette.hex(.opus)))
     }
 
-    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
+    private var window: some View { Text(limit.windowLabel).font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
