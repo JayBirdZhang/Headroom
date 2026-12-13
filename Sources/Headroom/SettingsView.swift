@@ -2,8 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// One short page, built from the dashboard's parts. The glance at the top is the real one, so every
-/// choice about its looks shows at once.
+/// One short page, built from the dashboard's parts.
 struct SettingsView: View {
     var model: UsageModel
     var alerts: Alerts?
@@ -13,7 +12,8 @@ struct SettingsView: View {
     @Bindable private var preferences = Preferences.shared
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
-    @State private var pointed: Dial.ID?
+    @State private var drag: Reorder?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var showingBugReport = false
@@ -29,20 +29,9 @@ struct SettingsView: View {
 
     private var page: some View {
         WindowPage {
+            Text("Settings").font(.figure(22)).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Settings").font(.figure(22))
-                    Spacer()
-                    Segments(options: GlanceLayout.allCases, chosen: $preferences.layout, name: \.name)
-                }
-                preview
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Dashboard").font(.system(size: 12, weight: .medium)).foregroundStyle(Surface.secondary)
-                    Spacer()
-                    Segments(options: ChartStyle.allCases, chosen: $preferences.chart, name: \.name)
-                }
+                LookCards(model: model, isCompact: true)
                 HStack(spacing: 5) {
                     ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
                 }
@@ -58,13 +47,14 @@ struct SettingsView: View {
                     line
                     updateRow(updates)
                 }
+                line
+                HStack {
+                    Text("Report a bug")
+                    Spacer()
+                    RowActionButton(title: "Report…", isEnabled: true) { showingBugReport = true }
+                }
+                .frame(height: 36)
             }
-            HStack {
-                Text("Report a bug")
-                Spacer()
-                RowActionButton(title: "Report…", isEnabled: true) { showingBugReport = true }
-            }
-            .frame(height: 36)
             if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
         .onChange(of: preferences.sendsAlerts) { _, on in
@@ -102,27 +92,29 @@ struct SettingsView: View {
     }
 
     private var providersSection: some View {
-        let found = model.foundSources
-        let others = model.otherSources
+        let found = model.foundSources, others = model.otherSources
+        let rows = found.map { sourceRow($0, in: found) }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
-                Text("In the notch").font(.system(size: 12, weight: .medium)).foregroundStyle(Surface.secondary)
+                Text("In the notch").font(.system(size: 12, weight: .medium))
                 Spacer()
-                if model.enabledSourceCount > LimitCache.maxVisibleGauges {
-                    Text("First \(LimitCache.maxVisibleGauges) show in the notch")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Surface.secondary)
-                }
+                Text((model.enabledSourceCount > LimitCache.maxVisibleGauges ? "The first \(LimitCache.maxVisibleGauges) show. " : "")
+                    + (found.count > 1 ? "Drag to reorder, or hold ⌘ and drag in the notch" : ""))
+                    .font(.system(size: 11))
             }
+            .foregroundStyle(Surface.secondary)
             .padding(.bottom, 4)
 
-            ForEach(Array(found.enumerated()), id: \.element.id) { index, source in
-                sourceRow(source, canMoveUp: index > 0, canMoveDown: index < found.count - 1, showOrder: found.count > 1)
-                if index < found.count - 1 { line }
+            ForEach(Array(zip(found, rows)), id: \.0.id) { source, row in
+                VStack(spacing: 2) {
+                    row
+                    line.opacity(drag?.isLast(source.id) ?? (source.id == found.last?.id) ? 0 : 1)
+                }
+                .reorders(source.id, drag, .vertical)
             }
 
             if !others.isEmpty {
-                if !found.isEmpty { line.padding(.vertical, 4) }
+                if !found.isEmpty { line.padding(.bottom, 4) }
                 HStack(spacing: 8) {
                     Text("Not found")
                         .font(.system(size: 11, weight: .medium))
@@ -139,21 +131,6 @@ struct SettingsView: View {
                 .frame(height: 36)
             }
         }
-    }
-
-    private var preview: some View {
-        Group {
-            if model.visibleGauges.isEmpty {
-                Text("Nothing chosen to show").foregroundStyle(.white.opacity(0.65))
-            } else {
-                GaugeRow(gauges: model.visibleGauges, layout: preferences.layout, isFilled: true, pointed: pointed) { pointed = $0 }
-                    .frame(width: GlanceView.width(for: model.visibleGauges) - 2 * GlanceView.padding)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 156)
-        .background(Surface.page, in: .rect(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Surface.hairline) }
     }
 
     private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
@@ -177,11 +154,8 @@ struct SettingsView: View {
         .frame(height: detail == nil ? 36 : 48)
     }
 
-    private func sourceRow(_ source: LimitCache.Source, canMoveUp: Bool, canMoveDown: Bool, showOrder: Bool) -> some View {
+    private func sourceRow(_ source: LimitCache.Source, in found: [LimitCache.Source]) -> SwitchRow {
         let on = shows(source)
-        let order = showOrder ? OrderButtons(canMoveUp: canMoveUp, canMoveDown: canMoveDown) { delta in
-            model.moveProvider(source.id, by: delta)
-        } : nil
         var detail: String?
         var actionTitle: String?
         var actionEnabled = true
@@ -231,7 +205,35 @@ struct SettingsView: View {
             title: source.name, isBeta: source.isBeta, detail: detail,
             actionTitle: actionTitle, actionEnabled: actionEnabled, action: action,
             secondaryTitle: secondaryTitle, secondaryAction: secondaryAction,
-            order: order, isOn: on)
+            reorder: found.count > 1 ? { drag(source, $0) } : nil, moves: moves(source, in: found), isOn: on)
+    }
+
+    /// Picks up a row, moves it, and puts it down where it is once there's no distance.
+    private func drag(_ source: LimitCache.Source, _ distance: CGFloat?) {
+        if let distance {
+            if drag == nil {
+                let found = model.foundSources
+                guard let from = found.firstIndex(where: { $0.id == source.id }) else { return }
+                // Below each row: a space, a line and another space.
+                drag = Reorder(found.map(\.id), lengths: found.map { sourceRow($0, in: found).height + 5 }, from: from)
+            }
+            drag?.move(by: distance)
+        } else if let dropped = drag {
+            func settle() {
+                drag = nil
+                model.moveProvider(source.id, to: dropped.ids[dropped.target])
+            }
+            if reduceMotion { return settle() }
+            withAnimation(.easeOut(duration: 0.15)) { drag?.move(by: dropped.rest) } completion: { settle() }
+        }
+    }
+
+    /// For VoiceOver, which can't drag.
+    private func moves(_ source: LimitCache.Source, in found: [LimitCache.Source]) -> [SwitchRow.Move] {
+        guard let index = found.firstIndex(where: { $0.id == source.id }) else { return [] }
+        return [("Move up", index - 1), ("Move down", index + 1)].filter { found.indices.contains($0.1) }.map { name, to in
+            SwitchRow.Move(name: name) { model.moveProvider(source.id, to: found[to].id) }
+        }
     }
 
     private func updateRow(_ updates: Updates) -> some View {
@@ -293,8 +295,14 @@ struct WindowPage: View {
     }
 }
 
-/// A switch with room for what it's about, a button or two, and its place among the others.
+/// A switch with room for what it's about, a button or two, and a grip when it has a place among others.
 private struct SwitchRow: View {
+    struct Move: Identifiable {
+        var name: String
+        var run: () -> Void
+        var id: String { name }
+    }
+
     var title: String
     var isBeta = false
     var detail: String?
@@ -303,8 +311,11 @@ private struct SwitchRow: View {
     var action: (() -> Void)?
     var secondaryTitle: String?
     var secondaryAction: (() -> Void)?
-    var order: OrderButtons?
+    var reorder: ((CGFloat?) -> Void)?
+    var moves: [Move] = []
     @Binding var isOn: Bool
+
+    var height: CGFloat { detail == nil ? 36 : 48 }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -324,49 +335,33 @@ private struct SwitchRow: View {
                     }
                     if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Surface.secondary) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // The whole height of the row, or what's above and below the name would move the window.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .overlay { if let reorder { DragArea(click: { isOn.toggle() }, drag: reorder) } }
             if secondaryTitle != nil || actionTitle != nil {
                 HStack(spacing: 6) {
                     if let secondaryTitle, let secondaryAction { RowActionButton(title: secondaryTitle, isEnabled: true, action: secondaryAction) }
                     if let actionTitle, let action { RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action) }
                 }
             }
-            order
+            if let reorder {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Surface.secondary)
+                    .frame(width: 28)
+                    .frame(maxHeight: .infinity)
+                    .overlay { DragArea(drag: reorder) }
+                    .accessibilityHidden(true)
+            }
             Toggle(isOn: $isOn) { EmptyView() }
                 .toggleStyle(Switch())
                 .accessibilityLabel(title)
+                .accessibilityActions { ForEach(moves) { Button($0.name, action: $0.run) } }
         }
-        .frame(height: detail == nil ? 36 : 48)
-    }
-}
-
-/// Quiet up/down buttons to put providers in order without drag-and-drop chrome.
-private struct OrderButtons: View {
-    var canMoveUp: Bool
-    var canMoveDown: Bool
-    var move: (Int) -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            arrow("chevron.up", enabled: canMoveUp, label: "Move up") { move(-1) }
-            arrow("chevron.down", enabled: canMoveDown, label: "Move down") { move(1) }
-        }
-    }
-
-    private func arrow(_ symbol: String, enabled: Bool, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(enabled ? Surface.secondary : Surface.secondary.opacity(0.25))
-                .frame(width: 20, height: 22)
-                .contentShape(.rect)
-        }
-        .buttonStyle(HoverButton())
-        .disabled(!enabled)
-        .accessibilityLabel(label)
+        .frame(height: height)
     }
 }
 

@@ -17,6 +17,7 @@ final class NotchController {
     private var hasSwiftUIHost = false
     private var greetingView: GreetingPanelView?
     private var session = 0
+    private var drops = 0
     /// Called once the notch is back to its own size.
     var onClosed: () -> Void = {}
 
@@ -57,6 +58,9 @@ final class NotchController {
             case .dashboard, .none: openDashboard()
             }
         }
+        panel.sensor.onGrab = { [weak self] in self?.grab(at: $0) == true }
+        panel.sensor.onDrag = { [weak self] in self?.state.drag?.move(by: $0) }
+        panel.sensor.onDrop = { [weak self] in self?.drop() }
         panel.sensor.makeMenu = menu
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -96,6 +100,37 @@ final class NotchController {
         }
     }
 
+    // MARK: Reordering
+
+    /// Holding Command picks up a gauge. One app's two limits keep their places.
+    func grab(at point: CGPoint) -> Bool {
+        settle()
+        let gauges = model.visibleGauges, width = state.content.width
+        guard isShown, !state.isGreeting, gauges.count > 1, let gauge = GlanceShell.gauge(atPanel: point, gauges: gauges, width: width),
+              let from = gauges.firstIndex(where: { $0.id == gauge.id }) else { return false }
+        let column = (width - 2 * GlanceView.padding) / CGFloat(gauges.count)
+        state.drag = Reorder(gauges.map(\.id), lengths: gauges.map { _ in column }, from: from)
+        return true
+    }
+
+    func drop() {
+        guard let drag = state.drag else { return }
+        drops &+= 1
+        let token = drops
+        guard presentsPanel, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return settle() }
+        withAnimation(.easeOut(duration: 0.15)) { state.drag?.move(by: drag.rest) } completion: { [weak self] in
+            if self?.drops == token { self?.settle() }
+        }
+    }
+
+    /// Saves the new order, with every gauge already in its new place.
+    private func settle() {
+        guard let drag = state.drag else { return }
+        drops &+= 1
+        state.drag = nil
+        model.moveProvider(drag.ids[drag.from], to: drag.ids[drag.target])
+    }
+
     private func pointerLeft() {
         pending?.cancel()
         guard isShown else { return }
@@ -106,6 +141,7 @@ final class NotchController {
         }
     }
 
+    var window: NSWindow? { panel }
     var isShowingPanel: Bool { isShown }
     var isShowingGreeting: Bool { state.isGreeting }
     var isShowingAppKitGreeting: Bool { greetingView != nil }
@@ -231,6 +267,7 @@ final class NotchController {
 
     func close() {
         pending?.cancel()
+        settle()
         session &+= 1
         state.isOpen = false
         state.hover = .none
@@ -272,6 +309,8 @@ final class GlanceState {
     var isGreeting = false
     var hover = GlanceHover.none
     var pointed: Dial.ID?
+    /// The gauge being dragged to another place.
+    var drag: Reorder?
 }
 
 /// The black shape that grows out of the notch, with the glance inside.
@@ -309,7 +348,7 @@ struct GlanceShell: View {
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, width: state.content.width, height: state.content.height)
+                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, drag: state.drag, width: state.content.width, height: state.content.height)
             }
         }
             .opacity(state.isOpen ? 1 : 0)
@@ -372,14 +411,20 @@ private final class NotchPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// Reports the pointer arriving, leaving and clicking.
+/// Reports the pointer arriving, leaving, clicking, and dragging while Command is held.
 private final class SensorView: NSView {
     var onEnter: () -> Void = {}
     var onExit: () -> Void = {}
     /// Points are measured from the bottom left.
     var onMove: (CGPoint) -> Void = { _ in }
     var onClick: (CGPoint) -> Void = { _ in }
+    /// Whether there's something to drag at a point.
+    var onGrab: (CGPoint) -> Bool = { _ in false }
+    var onDrag: (CGFloat) -> Void = { _ in }
+    var onDrop: () -> Void = {}
     var makeMenu: () -> NSMenu = { NSMenu() }
+    private var held: CGPoint?
+    private var isDragging = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -404,7 +449,26 @@ private final class SensorView: NSView {
     override func mouseEntered(with event: NSEvent) { onEnter() }
     override func mouseExited(with event: NSEvent) { onExit() }
     override func mouseMoved(with event: NSEvent) { onMove(event.locationInWindow) }
+    override func mouseDown(with event: NSEvent) {
+        (held, isDragging) = (event.modifierFlags.contains(.command) ? event.locationInWindow : nil, false)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let held else { return }
+        let distance = event.locationInWindow.x - held.x
+        if !isDragging {
+            guard abs(distance) > 3, onGrab(held) else { return }
+            isDragging = true
+        }
+        onDrag(distance)
+    }
     override func mouseUp(with event: NSEvent) {
+        if isDragging {
+            isDragging = false
+            onDrop()
+            // macOS doesn't say that the pointer left during a drag.
+            if !bounds.contains(event.locationInWindow) { onExit() }
+            return
+        }
         // Letting go outside takes the click back, like any button.
         if bounds.contains(event.locationInWindow) { onClick(event.locationInWindow) }
     }

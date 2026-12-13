@@ -1,0 +1,135 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Headroom
+
+/// What one app's dials, or rows of different heights, do while one of them is dragged.
+@Test func draggedThingsTakeAPlaceHalfwayAndTheRestMakeRoom() {
+    var drag = Reorder(["a", "b", "c"], lengths: [40, 50, 60], from: 0)
+    #expect(drag.target == 0 && drag.rest == 0 && drag.isLast("c"))
+    drag.move(by: 25)
+    #expect(drag.target == 0 && drag.shift(of: "a") == 25 && drag.shift(of: "b") == 0)
+    drag.move(by: 26)
+    #expect(drag.target == 1 && drag.rest == 50 && drag.shift(of: "b") == -40 && drag.shift(of: "c") == 0 && drag.isLast("c"))
+    drag.move(by: 500)
+    #expect(drag.offset == 110 && drag.target == 2 && drag.rest == 110 && drag.isLast("a"))
+    drag.move(by: -500)
+    #expect(drag.offset == 0 && drag.target == 0)
+
+    drag = Reorder(["a", "b", "c"], lengths: [40, 50, 60], from: 2)
+    drag.move(by: -30)
+    #expect(drag.target == 1 && drag.rest == -50 && drag.shift(of: "b") == 60 && drag.shift(of: "a") == 0 && drag.isLast("b"))
+    drag.move(by: -71)
+    #expect(drag.target == 0 && drag.rest == -90 && drag.shift(of: "a") == 60)
+    #expect(drag.shift(of: "gone") == 0)
+}
+
+@MainActor struct Dragging {
+    private func event(_ type: NSEvent.EventType, _ point: CGPoint, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    /// Three apps in their usual order.
+    private func withThree(_ body: (UsageModel) async throws -> Void) async throws {
+        try await withSettings {
+            let preferences = Preferences.shared
+            preferences.isTemporary = true
+            let saved = (preferences.gaugeOrder, preferences.hiddenGauges)
+            (preferences.gaugeOrder, preferences.hiddenGauges) = ([], [])
+            defer { (preferences.gaugeOrder, preferences.hiddenGauges) = saved }
+            try await body(UsageModel(showing: Snapshot.sampleGauges(Date()), gemini: .signedIn("you@example.com")))
+        }
+    }
+
+    @Test func aProviderTakesAnothersPlaceAndSkipsHiddenOnes() async throws {
+        try await withThree { model in
+            #expect(model.foundSources.map(\.id) == ["claude", "gemini", "antigravity"])
+            Preferences.shared.hiddenGauges = ["gemini"]
+            model.moveProvider("claude", to: "antigravity")
+            #expect(model.visibleGauges.map(\.id) == ["antigravity", "claude"])
+            #expect(model.foundSources.map(\.id) == ["gemini", "antigravity", "claude"])
+            model.moveProvider("claude", to: "gemini")
+            #expect(model.foundSources.map(\.id) == ["claude", "gemini", "antigravity"])
+            model.moveProvider("claude", to: "nothing")
+            #expect(model.foundSources.map(\.id) == ["claude", "gemini", "antigravity"])
+        }
+    }
+
+    @Test func commandDragReordersTheGlanceAndAClickStillOpensTheDashboard() async throws {
+        try await withThree { model in
+            var opened = 0
+            let controller = NotchController(model: model, openDashboard: { opened += 1 }, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
+            controller.open()
+            try await until { controller.isOpen }
+            let window = try #require(controller.window), view = try #require(window.contentView)
+            let start = CGPoint(x: GlanceShell.flare + GlanceView.padding + 62, y: 80)
+            @MainActor func drag(_ flags: NSEvent.ModifierFlags, by distance: CGFloat) throws {
+                view.mouseDown(with: try event(.leftMouseDown, start, flags, in: window))
+                for step in 1...10 {
+                    view.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: start.x + distance * CGFloat(step) / 10, y: 80), flags, in: window))
+                }
+                view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: start.x + distance, y: 80), flags, in: window))
+            }
+            try drag(.command, by: 130)
+            #expect(model.visibleGauges.map(\.id) == ["gemini", "claude", "antigravity"])
+            #expect(opened == 0 && controller.isOpen)
+            // Not far enough to change anything, and still not a click.
+            try drag(.command, by: 20)
+            #expect(model.visibleGauges.map(\.id) == ["gemini", "claude", "antigravity"])
+            #expect(opened == 0 && controller.isOpen)
+            // Without Command it's a click, and so is Command without a drag.
+            try drag([], by: 130)
+            #expect(model.visibleGauges.map(\.id) == ["gemini", "claude", "antigravity"])
+            #expect(opened == 1)
+            controller.open()
+            try await until { controller.isOpen }
+            try drag(.command, by: 0)
+            #expect(opened == 2)
+            controller.close()
+        }
+    }
+
+    @Test func oneAppsTwoLimitsStayPut() async throws {
+        let controller = NotchController(model: UsageModel(showing: [Snapshot.sampleGauges(Date())[0]]), openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
+        controller.open()
+        try await until { controller.isOpen }
+        #expect(!controller.grab(at: CGPoint(x: 120, y: 80)))
+        controller.close()
+    }
+
+    @Test func draggingARowInSettingsReordersItWithoutMovingTheWindow() async throws {
+        try await withThree { model in
+            let host = NSHostingView(rootView: SettingsView(model: model))
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            @MainActor func areas(_ view: NSView) -> [DragArea.Area] { (view as? DragArea.Area).map { [$0] } ?? view.subviews.flatMap(areas) }
+            let found = areas(host).map { (area: $0, frame: $0.convert($0.bounds, to: nil)) }.sorted { ($0.frame.midY, -$0.frame.minX) > ($1.frame.midY, -$1.frame.minX) }
+            // A name and a grip on each of three rows.
+            #expect(found.count == 6)
+            #expect(found.allSatisfy { $0.frame.height >= 36 })
+            let start = CGPoint(x: found[0].frame.midX, y: found[0].frame.midY)
+            let row = try #require(host.hitTest(start))
+            #expect(row === found[0].area && !row.mouseDownCanMoveWindow)
+            row.mouseDown(with: try event(.leftMouseDown, start, in: window))
+            for step in 1...10 {
+                row.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: start.x, y: start.y - 6 * CGFloat(step)), in: window))
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            row.mouseUp(with: try event(.leftMouseUp, CGPoint(x: start.x, y: start.y - 60), in: window))
+            try await until { model.foundSources.map(\.id) == ["gemini", "claude", "antigravity"] }
+            #expect(model.foundSources.map(\.id) == ["gemini", "claude", "antigravity"])
+            // A drag isn't a click, which still switches it off.
+            #expect(model.visibleGauges.count == 3)
+            let other = found[4].area
+            let point = other.convert(CGPoint(x: other.bounds.midX, y: other.bounds.midY), to: nil)
+            other.mouseDown(with: try event(.leftMouseDown, point, in: window))
+            other.mouseUp(with: try event(.leftMouseUp, point, in: window))
+            #expect(model.visibleGauges.map(\.id) == ["gemini", "claude"])
+            window.close()
+        }
+    }
+}

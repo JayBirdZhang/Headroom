@@ -83,7 +83,7 @@ Lagoon and Orchid keep every pair of models apart for color-blind eyes.
 <summary><b>See the Settings window</b></summary>
 <br>
 <p align="center">
-  <img src="docs/images/settings.png" width="480" alt="Settings: look, palette, chart, which limits to show, alerts and opening at login">
+  <img src="docs/images/settings.png" width="480" alt="Settings: rings or meters, line or bars, palette, which limits to show, alerts and opening at login">
 </p>
 </details>
 
@@ -103,6 +103,7 @@ It keeps itself up to date after that. You can turn that off in Settings.
 | To | Do this |
 |---|---|
 | See your limits | Rest the pointer on the notch, or the middle of the top edge on a Mac without one |
+| Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
 
