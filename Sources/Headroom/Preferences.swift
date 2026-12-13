@@ -57,3 +57,15 @@ final class Preferences {
         sendsAlerts = store.bool(forKey: "sendsAlerts")
     }
 }
+
+extension UserDefaults {
+    /// Copies the settings of the app's old ID, once, and leaves alone what's set already. Returns whether it did.
+    func bringSettings(from old: String, to new: String) -> Bool {
+        let done = "broughtOldSettings", own = persistentDomain(forName: new) ?? [:]
+        guard own[done] == nil else { return false }
+        let settings = persistentDomain(forName: old) ?? [:]
+        for (key, value) in settings where own[key] == nil { set(value, forKey: key) }
+        set(true, forKey: done)
+        return !settings.isEmpty
+    }
+}

@@ -9,7 +9,7 @@
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.headroom</string>
+	<string>io.github.jaybirdzhang.Headroom</string>
 	<key>CFBundleName</key>
 	<string>Headroom</string>
 	<key>CFBundlePackageType</key>
