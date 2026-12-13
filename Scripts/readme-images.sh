@@ -16,10 +16,9 @@ cat > "$WORK/no-logins.sb" <<SB
 (version 1)
 (allow default)
 (deny network*)
-(deny file-read*
-  (subpath "$HOME/.claude") (subpath "$HOME/.config") (subpath "$HOME/.gemini") (subpath "$HOME/.t3")
-  (subpath "$HOME/Library/Application Support") (subpath "$HOME/Library/Cookies")
-  (subpath "$HOME/Library/Keychains") (subpath "$HOME/Library/Preferences"))
+(deny file-read* (subpath "/Users"))
+(allow file-read-metadata (subpath "/Users"))
+(allow file-read* (subpath "$PWD") (subpath "$WORK"))
 SB
 env -i PATH=/usr/bin:/bin HOME="$WORK/home" CFFIXED_USER_HOME="$WORK/home" TMPDIR="$WORK/" \
   sandbox-exec -f "$WORK/no-logins.sb" "$(swift build --show-bin-path)/Headroom" --snapshot "$WORK/shots" --clear

@@ -176,7 +176,7 @@ final class UsageModel {
     func isProviderEnabled(_ source: LimitCache.Source) -> Bool {
         let prefs = Preferences.shared
         if isDemo {
-            return source.provider == .gemini ? gemini != .off : !prefs.hiddenGauges.contains(source.id)
+            return isSourceInPrimaryList(source) && !prefs.hiddenGauges.contains(source.id)
         }
         if source.provider == .gemini { return gemini != .off && !prefs.hiddenGauges.contains(source.id) }
         if prefs.hiddenGauges.contains(source.id) { return false }
