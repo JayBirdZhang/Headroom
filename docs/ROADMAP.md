@@ -7,13 +7,8 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 
 ## Before going public
 
-| # | Feature | Why | Size |
-|---|---|---|---|
-| 6 | **Say why a reading failed** | Signed out, offline, rate limited, CLI not installed and "they changed their format" each need their own words and one clear next step, and the glance should say how old a stale number is. | M |
-| 7 | **Codex** | The most used assistant that's missing. Tinybar's code for its limits and history is in this repository's history. | M |
-| 8 | **Choose which limits to show** | More than three or four gauges won't fit under the notch. Turning providers on, off and into order has to come with the fifth one, and a provider that isn't installed shouldn't take up room. | M |
-| 10 | **Room for one provider** | With one provider, show its five hours and its week side by side, and draw the dashboard's lines by model. Leave out providers that aren't on this Mac. | M |
-| 11 | **Clean up what becomes public** | The author's email is in 92 commits and a home folder path is in `docs/efficiency/*.json`. Rewrite Headroom's own commits without them. | S |
+Everything planned is built. What's left is for a person: make the signing keys, try the app and the disk image, and
+see one real update work. `docs/RELEASING.md` has the steps. Codex stays a Beta until someone who has it confirms it.
 
 ## Soon after
 
@@ -50,7 +45,6 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 3. **Who it's for.** Add Codex, marked Beta until someone who has it confirms it. Then see who uses the app.
 4. **Claude's limits.** Headroom reads them with Claude Code's login, which Anthropic's terms don't clearly allow.
    The README says so.
-
 5. **The first public version is 1.0.**
 
 ## Not planned

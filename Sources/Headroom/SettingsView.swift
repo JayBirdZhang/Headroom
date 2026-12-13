@@ -21,7 +21,7 @@ struct SettingsView: View {
     private static let width: CGFloat = 560
 
     var body: some View {
-        if let room { ScrollView { page }.scrollIndicators(.never).frame(height: room).background(.black) } else { page }
+        if let room { ScrollView { page }.frame(height: room).background(.black) } else { page }
     }
 
     /// Nothing when all of it fits, with space for a row or two to grow a second line.
@@ -30,8 +30,8 @@ struct SettingsView: View {
     }
 
     private var page: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Settings").font(.figure(22))
                     Spacer()
@@ -39,13 +39,13 @@ struct SettingsView: View {
                 }
                 preview
             }
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Dashboard").font(.system(size: 12, weight: .medium)).foregroundStyle(Surface.secondary)
                     Spacer()
                     Segments(options: ChartStyle.allCases, chosen: $preferences.chart, name: \.name)
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 3), spacing: 8) {
+                HStack(spacing: 5) {
                     ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
                 }
             }
@@ -160,7 +160,7 @@ struct SettingsView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 172)
+        .frame(height: 156)
         .background(Surface.page, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Surface.hairline) }
     }
@@ -405,16 +405,16 @@ private struct PaletteCard: View {
     var body: some View {
         let isChosen = palette == chosen
         Button { chosen = palette } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 1.5) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 1) {
                     ForEach(ModelFamily.allCases.filter { $0 != .other }) { Tile().fill(palette.color($0)) }
                 }
-                .frame(height: 16)
-                Text(palette.name).font(.system(size: 12, weight: .medium)).foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
+                .frame(height: 14)
+                Text(palette.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.9).foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
             }
-            .padding(12)
-            .background(Surface.raised.opacity(isChosen || isPointed ? 1 : 0), in: .rect(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isChosen ? Surface.secondary : Surface.hairline, lineWidth: isChosen ? 1.5 : 1) }
+            .padding(7)
+            .background(Surface.raised.opacity(isChosen || isPointed ? 1 : 0), in: .rect(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(isChosen ? Surface.secondary : Surface.hairline, lineWidth: isChosen ? 1.5 : 1) }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
