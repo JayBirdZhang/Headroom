@@ -70,3 +70,34 @@ Charts: `docs/efficiency/review.html`.
 **Proven near the floor:** idle, launch, and checking for new history. **Not proven:** full import (29x above a raw read), database size (4.2x above zlib) and app size (16x above an empty app). The text above calls the first two irreducible, but nothing measured that.
 
 **Going back:** version 1 builds can't read a version 2 database. Restore the database as well as the app. The tag `before-efficiency` marks the code.
+
+## 1.0.0
+
+Against `night-base` (2a428c8), the app before Codex, bug reports, the first-run window and updates. `Scripts/bench --quick` took turns between the two builds on the same M4, except where `main` has a column: that's the same features before this round. The display was asleep, so these are the numbers that don't need it.
+
+| | `night-base` | `main` | 1.0.0 |
+|---|---:|---:|---:|
+| Headroom itself, Apple Silicon | 1.67 MB | 2.11 MB | **2.04 MB** |
+| Zipped, without Sparkle | 785 KB | 991 KB | **955 KB** |
+| Zipped, with Sparkle | | 1.33 MB | **1.29 MB** |
+| Download, for both kinds of Mac | | 2.12 MB | **2.03 MB** |
+| Memory while waiting | 13.4 MB | | **13.2 MB** |
+| Launch, CPU | 67.3 ms | | **67.5 ms** |
+| Wakeups in 5 idle seconds | 5 | | **5** |
+| Importing the history, 10x, CPU | 1,224 ms | | **1,233 ms** |
+| Drawing the line chart, pointed at (instructions) | 20.8 M | | **17.2 M** |
+| The same for the bars | 15.8 M | | **15.9 M** |
+| Drawing the dashboard with lines / bars (instructions) | 119 / 114 M | | **115 / 113 M** |
+| Drawing the glance, meters / rings (instructions) | 23.6 / 24.3 M | | **24.8 / 25.0 M** |
+| `limits.json`, there and back | 0.066 ms | | **0.071 ms** |
+
+**The dashboard hadn't become slower.** Line is now the default chart, and pointing at days with it took about 5% more than with bars in both builds. The line chart's key is now one drawing, and pointing at a day draws neither the key nor the lines again, so the chart alone went from 32% dearer than the bars to 8%. The whole dashboard still takes 2% more to draw with lines, and up to 5% more while pointing at days. The peak of 5.5 or 9.6 MB while drawing is noise: the same build gives either. The benchmark now measures both charts.
+
+**What grew, and why it stays:**
+- **Size.** Codex, bug reports, the first-run window and updates. Sparkle is another 0.9 MB on one kind of Mac (see [Releasing](RELEASING.md)). The sample data still ships, because the first-run window draws it.
+- **The glance.** 3 to 5% more work to draw, or up to 0.2 ms a draw. No one thing causes it: how the models animate, what VoiceOver says and the line that names them each take a little.
+- **`limits.json`.** 5 µs more, probably because it now remembers which providers were found on this Mac.
+
+**What made it smaller:** windows share one page that hides its type, because SwiftUI writes a page's whole type down again for each modifier. Short lists share one sort, because Swift compiles another 3 KB for every type it sorts. Long lists keep their own: sharing made loading the dashboard 7% slower.
+
+**Decided against:** drawing tiles of one color as one shape saved 3% on the rings and nothing elsewhere, and changed every picture a little. Turning off Swift's exclusivity checks saves 6.5 KB and gives up a safety check.

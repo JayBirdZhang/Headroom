@@ -13,7 +13,7 @@
   <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.0.0"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
   <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
-  <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.1 MB">
+  <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.0 MB">
   <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
 </p>
 
@@ -30,7 +30,7 @@ where steady use would be by now: behind it, you have room to spare. Move away a
 - **Quiet until it matters.** Color and a short warning appear when a limit will run out early. There's an optional notification too.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
-- **Tiny.** 2.1 MB to download, and no CPU use while it waits.
+- **Tiny.** 2.0 MB to download, and no CPU use while it waits.
 
 <table>
   <tr>
