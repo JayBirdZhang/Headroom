@@ -114,7 +114,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
                 return usesBrowser ? "Signed out. Sign in at gemini.google.com." : "Signed out"
             }
             if provider == .antigravity { return "Signed out" }
-            if provider == .codex { return "Signed out. Sign in with codex (file login in auth.json)." }
+            if provider == .codex { return "No login in Codex's auth.json. Run codex to sign in." }
             if let cli = provider.cliCommand { return "Signed out. Run \(cli) to sign in." }
             return "Signed out"
         case .notInstalled:
