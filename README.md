@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Your AI limits, in the notch.</b><br>
-  See how much of your Claude, Gemini and Antigravity limits you've used, and whether they'll last.
+  See how much of your Claude, Codex, Gemini and Antigravity limits you've used, and whether they'll last.
 </p>
 
 <p align="center">
@@ -21,17 +21,14 @@
   <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a ring each for Claude, Gemini and Antigravity">
 </p>
 
-Rest the pointer on the notch and Headroom opens under it. Each ring is a five-hour limit. The small
-pointer is where steady use would be by now: behind it, you have room to spare. Move away and it's gone.
+Rest the pointer on the notch and your limits open under it. Each ring is a five-hour limit. The small pointer is
+where steady use would be by now: behind it, you have room to spare. Move away and it's gone.
 
 ## Features
 
-- **Every limit at a glance.** Five-hour limits first, and the week when you point. With one provider, both sit side by side in a smaller panel, and pointing shows which models used each.
-- **Pace, not just percent.** The mark shows whether you're ahead of steady use or behind it.
-- **Speaks up only when it matters.** Color and a short warning appear when a limit is used up or will run out early.
+- **Every limit at a glance.** Five hours first, and the week when you point. With one provider you see both, and pointing shows which models used them.
+- **Quiet until it matters.** Color and a short warning appear when a limit will run out early. There's an optional notification too.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
-- **What got done.** Agent time, tool calls and lines changed.
-- **Optional alerts.** One notification when a weekly limit is going to run out early, at most once a week for each.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
 - **Tiny.** 2.1 MB to download, and no CPU use while it waits.
 
@@ -56,8 +53,8 @@ pointer is where steady use would be by now: behind it, you have room to spare. 
 
 ## Dashboard
 
-Click the glance to see the last 7, 30 or 90 days. Point at a day for its numbers, click it for its hours, or
-pick a model to see it alone.
+Click the glance for the last 7, 30 or 90 days. Point at a day for its numbers, click it for its hours, or pick a
+model to see it alone.
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days as smooth lines, use by weekday and hour, agent time, tool calls and lines changed">
@@ -101,16 +98,11 @@ You need macOS 14 (Sonoma) or later, on Apple Silicon or Intel.
 2. Open Headroom. macOS stops it, because it isn't signed with a paid Apple developer account.
 3. In System Settings, Privacy & Security, scroll down and click **Open Anyway**. You only do this once.
 
-After that it keeps itself up to date: it checks once a day, and installs a new version while nothing of its own is
-open. You can turn that off in Settings, or check whenever you like.
-
-Headroom has no Dock or menu bar icon. It says hello from the notch when it starts, then waits there. On a Mac
-without a notch, rest the pointer at the middle of the screen's top edge.
+It keeps itself up to date after that. You can turn that off in Settings.
 
 | To | Do this |
 |---|---|
-| See your limits | Rest the pointer on the notch |
-| See a weekly limit | Point at its gauge |
+| See your limits | Rest the pointer on the notch, or the middle of the top edge on a Mac without one |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
 
@@ -134,25 +126,29 @@ open /Applications/Headroom.app
 
 | | Limits | Tokens and cost |
 |---|---|---|
-| **Claude** | Claude Code's login on this Mac | Claude Code's history |
-| **Gemini app** | A Google sign-in window in Headroom | Not available |
+| **Claude** | Claude Code's login | Claude Code's history |
+| **Codex** (Beta) | Codex's login | Codex's history |
+| **Gemini app** | A Google sign-in, if you turn it on | Not available |
 | **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
 
-Sign in to Claude Code or Antigravity as usual and Headroom finds them. Gemini is off until you turn it on in
-Settings.
+Sign in to those apps as usual and Headroom finds them. Codex is a Beta because it has only been tested with made-up
+data. If you use it, [say how it goes](#faq).
+
+> [!IMPORTANT]
+> **These limits have no official way in.** To read Claude's, Headroom uses Claude Code's login and identifies itself
+> as Claude Code. Anthropic means that login for its own apps, and its terms don't clearly allow this. Headroom only
+> asks how much you've used, and never sends a prompt, but Anthropic could block it or act on an account. If that
+> worries you, turn Claude off in Settings. Codex's and Gemini's limits aren't official either.
 
 ## Privacy
 
-- **No account, no server, no tracking.** Headroom talks only to Anthropic, Google,
-  [models.dev](https://models.dev), which lists API prices, and GitHub, for updates.
-- **Your history stays on your Mac.** It's read here, and Headroom keeps token counts and totals, never your prompts or
-  the replies.
-- **Your logins are only read.** Headroom never renews, changes or prints Claude Code's or Antigravity's login.
-- **The Gemini sign-in is the exception.** Google has no official way to read those limits, so Headroom keeps a
-  session of its own, in a file only your user account can read. It isn't encrypted. Turning Gemini off deletes it.
+- **No account, no server, no tracking.** Headroom talks only to the providers you use,
+  [models.dev](https://models.dev) for API prices, and GitHub for updates.
+- **Your history stays on your Mac.** Headroom keeps token counts and totals, never your prompts or the replies.
+- **Your logins are only read,** never renewed, changed or shown. The exception is Gemini: Headroom keeps a Google
+  session of its own, in an unencrypted file only your user account can read. Turning Gemini off deletes it.
 
-The reasoning is in [read-only logins](docs/adr/0001-read-only-credentials.md) and
-[the Google sign-in](docs/adr/0005-browser-cookie-consent.md).
+[SECURITY.md](SECURITY.md) lists what it reads and every address it contacts.
 
 ## FAQ
 
@@ -160,17 +156,18 @@ The reasoning is in [read-only logins](docs/adr/0001-read-only-credentials.md) a
 No. It's what the same tokens would cost through the API. On a subscription, you pay your plan's price.
 
 **How does it know which models used a limit?**
-It estimates. The limits themselves only give one percentage, so Headroom splits it from the history on this Mac.
+It estimates, from the history on this Mac. The limits themselves are only one percentage.
 
 **Why did a limit stop updating?**
-Its login has probably expired. Open Claude Code or sign in to Antigravity again, and Headroom picks it up.
+The glance says why. Most often a login has expired: open Claude Code, Codex or Antigravity again and Headroom picks
+it up.
 
 **How light is it?**
-About 14 MB of memory while waiting, on an M4. There's no polling: limits refresh when you open the
-glance, and Claude's about every 20 minutes if alerts are on. See the [measurements](docs/EFFICIENCY.md).
+About 14 MB of memory while waiting, on an M4. Limits refresh when you open the glance, and about every 20 minutes
+if alerts are on. See the [measurements](docs/EFFICIENCY.md).
 
 **Found a bug?**
-Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform).
+Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform), which needs no account.
 
 ## Development
 
@@ -195,21 +192,14 @@ Headroom started from [Tinybar](https://github.com/ThiloReintjes/tinybar) by Thi
 Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). Two palettes come from
 [Catppuccin](https://catppuccin.com) and [Tokyo Night](https://github.com/folke/tokyonight.nvim).
 
-Headroom is an independent project. It isn't made or endorsed by Anthropic or Google, and their product names are
-their trademarks.
+Headroom is an independent project. It isn't made or endorsed by Anthropic, Google or OpenAI, and their product names
+are their trademarks.
 
 ## License
 
-Copyright (C) 2026 JayBirdZhang.
+Copyright (C) 2026 JayBirdZhang. Headroom is free software under the [GNU General Public License](LICENSE), version 3
+or later, without any warranty.
 
-Headroom is free software: you can redistribute it and/or modify it under the terms of the
-[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU General Public License for more details.
-
-In short: you may use, change and share it, even for money, but anything you distribute that is based on it must
-also be released under the GPL with its full source code.
-
-The parts that come from other projects keep their own licenses; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The name "Headroom" and the app icon are not covered by the license.
+You may use, change and share it, even for money, but anything you distribute that is based on it must also be
+released under the GPL with its full source code. Parts from other projects keep
+[their own licenses](THIRD_PARTY_NOTICES.md). The name "Headroom" and the app icon are not covered by the license.
