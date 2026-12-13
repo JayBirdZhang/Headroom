@@ -10,6 +10,8 @@ struct Greeting: View {
 
     static let size = CGSize(width: 264, height: 46)
     static let rows = 6
+    /// Displays without a notch get a strip a few points tall.
+    static func hint(notchHeight: CGFloat) -> String { notchHeight > 12 ? "Point at the notch" : "Point here to open" }
 
     /// One mini meter in the greeting: white for five hours, supplier color for a week shown directly.
     struct Column: Equatable {
@@ -32,7 +34,7 @@ struct Greeting: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Headroom is on").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                Text("Point at the notch").font(.system(size: 11)).foregroundStyle(Surface.secondary)
+                Text(Self.hint(notchHeight: notchHeight)).font(.system(size: 11)).foregroundStyle(Surface.secondary)
             }
             Spacer(minLength: 0)
             HStack(spacing: 4) {
@@ -79,7 +81,7 @@ struct Greeting: View {
 @MainActor
 final class GreetingPanelView: NSView {
     private static let titleText = "Headroom is on"
-    private static let subtitleText = "Point at the notch"
+    private var subtitleText: String { Greeting.hint(notchHeight: notch.height) }
     private static let horizontalPadding: CGFloat = 20
     private static let bottomPadding: CGFloat = 8
     private static let columnWidth: CGFloat = 14
@@ -123,7 +125,7 @@ final class GreetingPanelView: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityLabel() -> String? { "\(Self.titleText), \(Self.subtitleText)" }
+    override func accessibilityLabel() -> String? { "\(Self.titleText), \(subtitleText)" }
 
     // MARK: Setup & Backing Scale
 
@@ -326,7 +328,7 @@ final class GreetingPanelView: NSView {
             .font: titleFont,
             .foregroundColor: NSColor(cgColor: Self.whiteColor(alpha: 1))!,
         ]))
-        let subtitleLine = CTLineCreateWithAttributedString(NSAttributedString(string: Self.subtitleText, attributes: [
+        let subtitleLine = CTLineCreateWithAttributedString(NSAttributedString(string: subtitleText, attributes: [
             .font: subtitleFont,
             .foregroundColor: NSColor(cgColor: Self.whiteColor(alpha: 0.65))!,
         ]))
