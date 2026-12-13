@@ -28,6 +28,8 @@
 	<false/>
 	<key>SUFeedURL</key>
 	<string>https://github.com/JayBirdZhang/Headroom/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>wQxMteaD2C26PSPCpUHnp14rqD3Sj7K0WzgACnNZtv4=</string>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 </dict>
