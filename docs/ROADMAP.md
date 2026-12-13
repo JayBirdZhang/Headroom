@@ -9,7 +9,6 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 
 | # | Feature | Why | Size |
 |---|---|---|---|
-| 5 | **First run** | Say where the app lives, show which providers were found, offer Gemini, and offer open at login. Today there's a two-second hello and then nothing on screen. | M |
 | 6 | **Say why a reading failed** | Signed out, offline, rate limited, CLI not installed and "they changed their format" each need their own words and one clear next step, and the glance should say how old a stale number is. | M |
 | 7 | **Codex** | The most used assistant that's missing. Tinybar's code for its limits and history is in this repository's history. | M |
 | 8 | **Choose which limits to show** | More than three or four gauges won't fit under the notch. Turning providers on, off and into order has to come with the fifth one, and a provider that isn't installed shouldn't take up room. | M |

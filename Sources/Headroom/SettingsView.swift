@@ -374,7 +374,7 @@ struct RowActionButton: View {
 }
 
 /// A small switch, white when it's on so it doesn't look like a model's colour.
-private struct Switch: ToggleStyle {
+struct Switch: ToggleStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {

@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var alerts = Alerts(model: model)
     private let updates = Updates()
     private var notch: NotchController?
+    private var firstRun: NSWindow?
     private var dashboard: NSWindow?
     private var settings: NSWindow?
     private let hasOldSettings: Bool
@@ -16,6 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        if FirstRun.isDue {
+            // Once the hello is back in the notch.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [self] in openFirstRun() }
+        }
         // Dark, like the notch it belongs to.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         _ = alerts
@@ -70,6 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         show(settings)
     }
 
+    private func openFirstRun() {
+        if model.isDemo { Preferences.shared.isTemporary = true } else { UserDefaults.standard.set(true, forKey: FirstRun.shown) }
+        model.detectProviders()
+        firstRun = makeWindow(FirstRunView(model: model) { [weak self] in self?.firstRun?.close() }, title: "Headroom")
+        show(firstRun)
+    }
+
     private func makeWindow(_ view: some View, title: String) -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = title
@@ -94,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === settings {
             settings = nil
+        } else if notification.object as? NSWindow === firstRun {
+            firstRun = nil
         } else {
             dashboard = nil
             model.isDashboardOpen = false
