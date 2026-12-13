@@ -17,6 +17,8 @@ final class NotchController {
     private var hasSwiftUIHost = false
     private var greetingView: GreetingPanelView?
     private var session = 0
+    /// Called once the notch is back to its own size.
+    var onClosed: () -> Void = {}
 
     /// Long enough that a pointer crossing to a menu doesn't open it.
     private static let dwell = Duration.milliseconds(70)
@@ -245,6 +247,7 @@ final class NotchController {
             panel.sensor.show(nil)
             placeClosed()
             malloc_zone_pressure_relief(nil, 0)
+            onClosed()
         }
     }
 

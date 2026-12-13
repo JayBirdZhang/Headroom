@@ -36,7 +36,7 @@ final class Alerts {
 
     private func startChecking() {
         turnOff()
-        let scheduler = NSBackgroundActivityScheduler(identifier: "local.headroom.alerts")
+        let scheduler = NSBackgroundActivityScheduler(identifier: "io.github.jaybirdzhang.Headroom.alerts")
         scheduler.repeats = true
         scheduler.interval = 20 * 60
         scheduler.tolerance = 5 * 60

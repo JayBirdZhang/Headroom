@@ -1,0 +1,26 @@
+name: Checks
+
+on:
+  push:
+
+permissions: {}
+
+# Only the newest push matters, and Mac minutes are expensive.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        run: swift test
+      - name: Make the app
+        run: ./Scripts/build-app.sh
