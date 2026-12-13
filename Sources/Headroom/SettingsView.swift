@@ -18,7 +18,8 @@ struct SettingsView: View {
     private static let width: CGFloat = 560
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        // Just short enough for the smallest MacBook screen.
+        VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Settings").font(.figure(22))

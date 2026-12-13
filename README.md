@@ -13,7 +13,7 @@
   <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.0.0"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
   <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
-  <img src="docs/images/badge-size.svg" height="28" alt="Download: 1.7 MB">
+  <img src="docs/images/badge-size.svg" height="28" alt="Download: 1.8 MB">
   <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
 </p>
 
@@ -33,7 +33,7 @@ pointer is where steady use would be by now: below it, you have room to spare. M
 - **What got done.** Agent time, tool calls and lines changed.
 - **Optional alerts.** One notification when a weekly limit is going to run out early, at most once a week for each.
 - **Yours to look at.** Meters or rings, bars or lines, and six palettes.
-- **Tiny.** 1.7 MB to download, and no CPU use while it waits.
+- **Tiny.** 1.8 MB to download, and no CPU use while it waits.
 
 <table>
   <tr>
