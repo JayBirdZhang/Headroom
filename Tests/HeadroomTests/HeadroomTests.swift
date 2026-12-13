@@ -140,25 +140,9 @@ private func makeGauge(
     }
 }
 
-@MainActor @Test func theGlanceTakesTheColorOfTheModelThatLeadsTheDashboard() throws {
-    func leaders(_ models: [ModelFamily: Activity]) -> [Measure: ModelFamily] {
-        DashboardData(range: .week, days: [.init(date: Date(), weekday: 0, models: models), .init(date: Date(), weekday: 1, models: [.neon: Activity(cost: 2, tokens: 50)])]).leaders
-    }
-    // Each way of counting has its own, over all the days, and "Other" never leads.
-    #expect(leaders([.opus: Activity(cost: 9, tokens: 60), .neon: Activity(cost: 1, tokens: 20), .other: Activity(cost: 99, tokens: 999)]) == [.cost: .opus, .tokens: .neon])
-    #expect(DashboardData(range: .week, days: []).leaders.isEmpty)
-
-    let name = "headroom-tests-\(UUID())", store = try #require(UserDefaults(suiteName: name))
-    defer { store.removePersistentDomain(forName: name) }
-    let preferences = Preferences(store: store)
-    preferences.palette = .makers
-    #expect(preferences.accent == Palette.makers.hex(.opus))
-    preferences.leaders = [.cost: .sonnet, .tokens: .neon]
-    let next = Preferences(store: store)
-    #expect(next.accent == Palette.makers.hex(.sonnet))
-    next.measure = .tokens
-    next.palette = .apple
-    #expect(next.accent == Palette.apple.hex(.neon))
+@MainActor @Test func theWeekTakesItsSuppliersColor() {
+    let palette = Preferences.shared.palette
+    #expect(Snapshot.sampleGauges(Date()).map(\.accent) == [palette.hex(.opus), palette.hex(.neon), palette.hex(.neon)])
 }
 
 @Test func modelNamesFindTheirColour() {

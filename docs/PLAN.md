@@ -3,8 +3,8 @@
 ## What it shows
 **Glance (hover the notch):** each app's five-hour limit drawn as 15 blocks or a ring of 40
 lines (Meters or Rings, chosen in Settings), with the time left until it resets and a small mark where
-steady use would be. Lit segments are white, and for the week
-they take the color of the model that leads the dashboard. Pointing at one turns it into the weekly limit; Antigravity's also lights one segment at the
+steady use would be. Lit segments are white, and for the week in
+the supplier's color. Pointing at one turns it into the weekly limit; Antigravity's also lights one segment at the
 level of Claude's separate allowance. A sentence appears on top only when a weekly limit is used up
 or will run out early, and red only means that. Click anywhere for the dashboard, the gear for Settings, or the power
 button to quit.

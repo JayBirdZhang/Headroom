@@ -7,12 +7,12 @@ enum DashboardLoader {
     private static let hourTokensPrefixBytes = StatKey.hourTokensPrefix.utf8.count
 
     /// nil until some history has been read.
-    static func load(_ range: DashboardRange, refreshesPrices: Bool = true) async -> DashboardData? {
+    static func load(_ range: DashboardRange) async -> DashboardData? {
         guard let store = openStore() else { return nil }
         let since = DayKey.daysAgo(range.rawValue - 1)
         guard let usage = try? await store.daily(since: since), let stats = try? await store.stats(since: since),
               !usage.isEmpty else { return nil }
-        return build(usage: usage, stats: stats, prices: refreshesPrices ? await pricing.refreshIfNeeded() : await pricing.current(), range: range)
+        return build(usage: usage, stats: stats, prices: await pricing.refreshIfNeeded(), range: range)
     }
 
     private static func openStore() -> UsageStore? {

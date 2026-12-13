@@ -125,6 +125,9 @@ extension Gauge {
     /// Claude inside Antigravity has a weekly limit of its own. It shows as one lit segment in
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
+
+    /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, or Google's.
+    @MainActor var accent: UInt32 { Preferences.shared.palette.hex(id == "claude" ? .opus : .neon) }
 }
 
 struct GaugeRow: View {
@@ -184,16 +187,15 @@ struct GaugeColumn: View {
 
     private func peak(of count: Int) -> Peak? {
         guard isWeek, isFilled, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
-        // Grey, so it shows above the level and within it.
-        return Peak(segment: claude.lit(of: count) - 1, color: claude.needsAttention ? Surface.warning : Surface.aside)
+        return Peak(segment: claude.lit(of: count) - 1, color: Color(hex: Preferences.shared.palette.hex(.opus)))
     }
 
-    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: Preferences.shared.accent) : Surface.secondary).switchesAtOnce() }
+    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: Preferences.shared.accent, peak: peak(of: RingTicks.count))
+        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
             .overlay { VStack(spacing: 1) { percent(16); window } }
@@ -208,7 +210,7 @@ struct GaugeColumn: View {
                 .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: Preferences.shared.accent, peak: peak(of: MeterBlocks.count))
+            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, peak: peak(of: MeterBlocks.count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)

@@ -15,9 +15,9 @@ something to match. A better idea beats it: try the idea, look at it, then updat
   unlit tiles (`Tile`, `Surface.unlit`). Their corners come from GitHub's contribution graph: about a fifth
   of the short side, two points at most.
 - **Crisp corners for what's measured, round ones for what you press.**
-- **The glance has three colors.** White is the five hours, red is a limit that runs out early or is
-  used up, and the week takes the color of the model that leads the dashboard, so the two belong together. It's one
-  accent for every gauge: which models used a limit isn't the glance's business.
+- **The glance is white until you point.** White is the five hours. The week takes its supplier's color, orange for
+  Claude and blue for Google in the Makers palette. Coral is a limit that runs out early or is used up. Which models
+  used a limit isn't its business.
 - **In the dashboard color mostly names a model.** A green and red mark lines added and removed. The rest is
   white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
@@ -41,13 +41,14 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 These came from them directly, about the thing named:
 - Opening and loading animations short and modest; rolling digits with less dissolve.
 - Five hours first, the week when pointing at a gauge. No second ring or bar for it.
-- Claude in Antigravity inside Antigravity's graphic: one tile at its level, grey or red. The glance's text never
+- Claude in Antigravity inside Antigravity's graphic: one tile at its level, in Claude's color. The glance's text never
   mentions it.
 - The glance's sentence only for what's pressing, and no text when nothing is.
 - What's left until a reset, not the time of it.
 - A button in the glance to quit.
 - The glance as minimal as possible: no model colors or legend, few colors, and a smaller panel.
-- A color that tells the week from the five hours: the one of the model used most in the dashboard.
+- A color that tells the week from the five hours: the supplier's. One blue for all, and the color of the most
+  used model, were tried and dropped.
 - A Dashboard button that looks like one.
 - A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
