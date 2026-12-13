@@ -65,7 +65,7 @@ private final class NotedDefaults: UserDefaults {
     #expect(!FirstRunView.place(hasNotch: false).contains("notch"))
 }
 
-/// The smallest screen macOS 14 runs on leaves about 700 points between the menu bar and the Dock, and the title bar takes 28.
+/// With the 28 points of its title bar, it fits below the menu bar of a screen 800 points high.
 @MainActor @Test func firstRunFitsASmallScreen() {
     let gauges = Snapshot.sampleGauges(Date())
     for shown in [[], [gauges[0]], gauges] {
