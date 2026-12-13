@@ -437,9 +437,9 @@ private struct PaletteCard: View {
                     ForEach(ModelFamily.allCases.filter { $0 != .other }) { Tile().fill(palette.color($0)) }
                 }
                 .frame(height: 14)
-                Text(palette.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.9).foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
+                Text(palette.name).font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize().foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
             }
-            .padding(7)
+            .padding(10)
             .background(Surface.raised.opacity(isChosen ? 1 : 0), in: .rect(cornerRadius: 10))
             .outlined(10, isChosen: isChosen, isPointed: isPointed)
             .contentShape(.rect)
