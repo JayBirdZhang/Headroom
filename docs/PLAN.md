@@ -19,7 +19,8 @@ lines changed. Point at a day to see that day; click it to see its hours.
 
 **Settings (the gear):** look (Meters or Rings), palette, chart (Bars or Line), which limits to show,
 their order and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out
-from behind the notch, and open at login.
+from behind the notch, open at login, and reporting a bug (pre-filled GitHub issue or Google Form, shown
+and editable before opening the browser).
 
 ## Where numbers come from
 | | Limits | Tokens and cost |
