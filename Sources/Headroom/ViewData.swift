@@ -158,12 +158,23 @@ struct ReadingProblem: Codable, Equatable, Sendable {
 
 /// One graphic in the glance: the primary limit, or the secondary one while it's pointed at.
 struct Gauge: Identifiable, Equatable {
+    /// Part of a limit's use, and the model that made it.
+    struct Part: Equatable, Codable {
+        var family: ModelFamily
+        /// 0...1 of what was used, not of the limit.
+        var share: Double
+    }
+
     var id: String
     var name: String
     var fiveHour: Limit
     var week: Limit
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
+    /// Which models used the five hours, as far as this Mac's history knows. Empty when it doesn't.
+    var parts: [Part] = []
+    /// The same for the week.
+    var weekParts: [Part] = []
     var problem: ReadingProblem?
     /// When the numbers shown were last read, for saying how old a stale reading is.
     var fetchedAt: Date?

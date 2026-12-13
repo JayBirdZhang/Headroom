@@ -175,6 +175,145 @@ enum DashboardLoader {
         return data
     }
 
+    /// An estimate for one provider's windows: the limits themselves only report one percentage, so this
+    /// weighs what ran on this Mac during each window by estimated hourly cost. Keyed like "claude.session".
+    static func parts(
+        of snapshot: ProviderSnapshot, source: LimitCache.Source,
+        now: Date = Date(), calendar: Calendar = .current
+    ) async -> [String: [Gauge.Part]] {
+        guard source.provider != .gemini else { return [:] }
+        let windows = snapshot.windows.filter { !$0.isModelSpecific }
+        guard let first = windows.compactMap({ Self.range(of: $0, now: now)?.lowerBound }).min(),
+              let store = openStore()
+        else { return [:] }
+        let since = DayKey.string(for: first, calendar: calendar)
+        guard let rows = try? await store.daily(since: since, provider: source.provider),
+              let stats = try? await store.stats(since: since, provider: source.provider, keyPrefix: StatKey.hourTokensPrefix),
+              !rows.isEmpty, !stats.isEmpty
+        else { return [:] }
+        let prices = await pricing.current()
+        let hourTokens = buildHourTokens(withEveryHour(stats, usage: rows))
+        var result: [String: [Gauge.Part]] = [:]
+        for window in windows {
+            let split = parts(rows, hourTokens: hourTokens, prices: prices, window: window, now: now, calendar: calendar)
+            if !split.isEmpty { result["\(source.id).\(window.id)"] = split }
+        }
+        return result
+    }
+
+    static func parts(
+        _ rows: [DailyUsage], stats: [DailyStat], prices: PriceTable,
+        window: LimitWindow?, now: Date = Date(), calendar: Calendar = .current
+    ) -> [Gauge.Part] {
+        guard Self.range(of: window, now: now) != nil, !rows.isEmpty, !stats.isEmpty else { return [] }
+        return parts(rows, hourTokens: buildHourTokens(withEveryHour(stats, usage: rows)), prices: prices, window: window, now: now, calendar: calendar)
+    }
+
+    private static func range(of window: LimitWindow?, now: Date) -> Range<Date>? {
+        guard let window, let resets = window.resetsAt, resets > now,
+              let length = window.durationSeconds, length > 0
+        else { return nil }
+        return resets.addingTimeInterval(-TimeInterval(length))..<resets
+    }
+
+    /// Spreads models with tokens but no hourly stats (e.g. Claude advisor calls) over the hours the provider was busy.
+    private static func withEveryHour(_ stats: [DailyStat], usage: [DailyUsage]) -> [DailyStat] {
+        struct Day: Hashable { var day: String, provider: ProviderID }
+        var busy: [Day: [String: Double]] = [:], known: [Day: Set<String>] = [:]
+        for stat in stats where stat.value > 0 && stat.key.hasPrefix(StatKey.hourTokensPrefix) {
+            let day = Day(day: stat.day, provider: stat.provider)
+            busy[day, default: [:]][stat.key, default: 0] += Double(stat.value)
+            known[day, default: []].insert(stat.model)
+        }
+        return stats + usage.flatMap { row -> [DailyStat] in
+            let day = Day(day: row.day, provider: row.provider)
+            guard !row.tokens.isZero, let hours = busy[day], known[day]?.contains(row.model) == false else { return [] }
+            let total = hours.values.reduce(0, +)
+            return hours.map { DailyStat(day: row.day, provider: row.provider, model: row.model, key: $0, value: Int64((Double(row.tokens.total) * $1 / total).rounded())) }
+        }
+    }
+
+    private struct ModelDay: Hashable {
+        var day: String
+        var provider: ProviderID
+        var model: String
+    }
+
+    private struct HourTokens {
+        var rows: [ModelDay: Int] = [:]
+        var matrix = HourMatrix()
+        var isEmpty: Bool { rows.isEmpty }
+    }
+
+    private struct WindowWeights {
+        var days: [String: Int] = [:]
+        var matrix = HourMatrix()
+    }
+
+    private static func buildHourTokens(_ expandedStats: [DailyStat]) -> HourTokens {
+        var out = HourTokens()
+        for stat in expandedStats where stat.value > 0 {
+            guard let hour = parseHourTokensKey(stat.key) else { continue }
+            let key = ModelDay(day: stat.day, provider: stat.provider, model: stat.model)
+            let row = out.rows[key] ?? {
+                let r = out.matrix.appendRow()
+                out.rows[key] = r
+                return r
+            }()
+            out.matrix.add(Double(stat.value), row: row, hour: hour)
+        }
+        return out
+    }
+
+    private static func windowWeights(for range: Range<Date>, calendar: Calendar) -> WindowWeights {
+        var out = WindowWeights()
+        var cursor = calendar.dateInterval(of: .hour, for: range.lowerBound)?.start ?? range.lowerBound
+        while cursor < range.upperBound {
+            let interval = calendar.dateInterval(of: .hour, for: cursor)
+            let next = interval.map { $0.end > cursor ? $0.end : cursor.addingTimeInterval(3600) } ?? cursor.addingTimeInterval(3600)
+            let from = max(cursor, range.lowerBound)
+            let fraction = next.timeIntervalSince(from) / next.timeIntervalSince(cursor)
+            let day = DayKey.string(for: cursor, calendar: calendar)
+            let hour = calendar.component(.hour, from: cursor)
+            if (0..<24).contains(hour) {
+                let row = out.days[day] ?? {
+                    let r = out.matrix.appendRow()
+                    out.days[day] = r
+                    return r
+                }()
+                out.matrix.addCapped(fraction, row: row, hour: hour)
+            }
+            cursor = next
+        }
+        return out
+    }
+
+    private static func parts(
+        _ rows: [DailyUsage], hourTokens: HourTokens, prices: PriceTable,
+        window: LimitWindow?, now: Date, calendar: Calendar
+    ) -> [Gauge.Part] {
+        guard let range = Self.range(of: window, now: now), !rows.isEmpty, !hourTokens.isEmpty else { return [] }
+        let weights = windowWeights(for: range, calendar: calendar)
+        var costs: [ModelFamily: Double] = [:]
+        for row in rows {
+            if row.provider == .antigravity, row.model.lowercased().contains("claude") { continue }
+            guard let weightRow = weights.days[row.day],
+                  let tokenRow = hourTokens.rows[ModelDay(day: row.day, provider: row.provider, model: row.model)]
+            else { continue }
+            let dayTotal = hourTokens.matrix.sums[tokenRow]
+            guard dayTotal > 0, let cost = prices.cost(row), cost > 0 else { continue }
+            let windowTokens = hourTokens.matrix.dot(row: tokenRow, with: weights.matrix, otherRow: weightRow)
+            guard windowTokens > 0 else { continue }
+            costs[ModelFamily(model: row.model), default: 0] += cost * windowTokens / dayTotal
+        }
+        let total = costs.values.reduce(0, +)
+        guard total > 0 else { return [] }
+        let kept = ModelFamily.allCases.compactMap { f in costs[f].map { Gauge.Part(family: f, share: $0 / total) } }.filter { $0.share >= 0.02 }
+        let keptSum = kept.reduce(0) { $0 + $1.share }
+        guard keptSum > 0 else { return [] }
+        return kept.map { Gauge.Part(family: $0.family, share: $0.share / keptSum) }
+    }
+
     /// Flat 24-Double-per-row matrix so neither window weights nor per-model hourly token counts
     /// allocate a dictionary per day/model or copy 24-Double structs by value.
     private struct HourMatrix {
@@ -196,6 +335,12 @@ enum DashboardLoader {
             masks[row] |= (UInt32(1) << UInt32(hour))
         }
 
+        mutating func addCapped(_ fraction: Double, row: Int, hour: Int) {
+            let i = row * 24 + hour
+            values[i] = min(values[i] + fraction, 1)
+            masks[row] |= (UInt32(1) << UInt32(hour))
+        }
+
         func forEachNonZeroHour(in row: Int, _ body: (Int, Double) -> Void) {
             var mask = masks[row]
             let base = row * 24
@@ -204,6 +349,19 @@ enum DashboardLoader {
                 body(h, values[base + h])
                 mask &= mask &- 1
             }
+        }
+
+        func dot(row: Int, with other: HourMatrix, otherRow: Int) -> Double {
+            var mask = masks[row] & other.masks[otherRow]
+            guard mask != 0 else { return 0 }
+            let aBase = row * 24, bBase = otherRow * 24
+            var total = 0.0
+            while mask != 0 {
+                let h = mask.trailingZeroBitCount
+                total += values[aBase + h] * other.values[bBase + h]
+                mask &= mask &- 1
+            }
+            return total
         }
     }
 }
