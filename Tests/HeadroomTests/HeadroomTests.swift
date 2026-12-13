@@ -338,7 +338,9 @@ private func makeGauge(
     #expect(target(gear, 0) == .settings && target(power, 0) == .quit && target(gear, 25, notch: 6) == .settings)
     // Between the two, a near miss never quits.
     #expect(target((GlanceView.gear.lowerBound + GlanceView.power.upperBound) / 2, 16) == .settings)
-    for (x, y) in [(350.0, 16.0), (200, 16), (power, 40), (gear, 120), (2, 16)] { #expect(target(x, y) == .dashboard) }
+    #expect(target(middle(GlanceView.dashboard), 16) == .dashboard && target(middle(GlanceView.dashboard), 0) == .dashboard)
+    // No button lights up anywhere else.
+    for (x, y) in [(200.0, 16.0), (power, 40), (gear, 120), (2, 16), (350, 60)] { #expect(target(x, y) == .none) }
 }
 
 @MainActor

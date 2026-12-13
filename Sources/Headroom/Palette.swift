@@ -68,11 +68,21 @@ enum Surface {
     static let raised = Color(hex: 0x1F1F22)
     /// The chosen part of a switch, one step above `raised`.
     static let chosen = Color(hex: 0x3D3D41)
+    /// A button that has to look like one by itself, and while it's pointed at.
+    static let button = Color(hex: 0x2C2C30), pressed = Color(hex: 0x4A4A50)
     static let hairline = Color.white.opacity(0.11)
     /// A segment that isn't lit.
     static let unlit = Color(hex: 0x262628)
-    /// A segment that is. White, so that color in the glance always means something's wrong.
-    static let lit = Color(hex: 0xE4E4E7)
+    /// A segment that is: white for the five hours, and the week's color for the week.
+    static let lit = lit(week: 0), week = lit(week: 1)
+    static func lit(week: Double) -> Color {
+        func blend(_ from: UInt32, _ to: UInt32, _ shift: UInt32) -> Double {
+            let a = Double(from >> shift & 0xFF), b = Double(to >> shift & 0xFF)
+            return (a + (b - a) * min(max(week, 0), 1)) / 255
+        }
+        let a: UInt32 = 0xE4E4E7, b: UInt32 = 0x5B8DEF
+        return Color(.sRGB, red: blend(a, b, 16), green: blend(a, b, 8), blue: blend(a, b, 0))
+    }
     /// A level that isn't the main one.
     static let aside = Color(hex: 0x8E8E94)
     static let primary = Color.white

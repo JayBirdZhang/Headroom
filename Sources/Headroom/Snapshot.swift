@@ -96,7 +96,6 @@ enum Snapshot {
         state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges, notchHeight: 32)
         state.isGreeting = isGreeting
         state.isOpen = true
-        state.hover = .dashboard
         state.pointed = pointed
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
             .frame(width: 540, height: 330)

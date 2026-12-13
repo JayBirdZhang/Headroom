@@ -15,14 +15,15 @@ something to match. A better idea beats it: try the idea, look at it, then updat
   unlit tiles (`Tile`, `Surface.unlit`). Their corners come from GitHub's contribution graph: about a fifth
   of the short side, two points at most.
 - **Crisp corners for what's measured, round ones for what you press.**
-- **The glance is white, and color there means trouble.** Coral marks a limit that runs out early or is used
-  up. Which models used a limit isn't its business.
+- **The glance has three colors.** White is the five hours, blue is the week, and coral is a limit that runs
+  out early or is used up. Which models used a limit isn't its business.
 - **In the dashboard color mostly names a model.** A green and red mark lines added and removed. The rest is
   white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
 - **Words only when they help, and only once.** A five-hour limit in trouble says so under its gauge. The week
   is out of view, so the glance grows a sentence when one is used up or will be too soon. Resting on a gauge shows
   the week and when it resets, because the pace mark already says whether it will last.
+- **A button with words is filled in,** and lights up only while it's pointed at.
 - **Buttons beside the notch.** That row is there anyway, so the panel needs no other, and the edge of the
   screen stops the pointer on them.
 - **Pace marks sit outside the graphic,** a small pointer, so they're never lost among lit segments.
@@ -45,6 +46,7 @@ These came from them directly, about the thing named:
 - What's left until a reset, not the time of it.
 - A button in the glance to quit.
 - The glance as minimal as possible: no model colors or legend, few colors, and a smaller panel.
+- A color that tells the week from the five hours, and a Dashboard button that looks like one.
 - A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
