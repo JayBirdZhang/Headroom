@@ -6,11 +6,6 @@ import UsageCore
 /// Nothing is sent by the app: the person reads and edits every field first, then opens it in their browser.
 /// Built only from a fixed list of safe fields, with a final redactor as a second line of defense.
 struct BugReport: Equatable, Sendable {
-    enum Destination: Equatable, Sendable {
-        case github
-        case form
-    }
-
     struct ProviderState: Equatable, Sendable {
         var name: String
         var isBeta: Bool = false
@@ -51,6 +46,9 @@ struct BugReport: Equatable, Sendable {
         model: UsageModel,
         preferences: Preferences = .shared,
         now: Date = Date(),
+        appVersion: String = Diagnostics.appVersion(),
+        macOSVersion: String = Diagnostics.macOSVersion(),
+        macModel: String = Diagnostics.macModel(),
         redactor: Redactor = Redactor()
     ) -> BugReport {
         let fetched = Dictionary(model.gauges.map { ($0.id, $0.fetchedAt) }, uniquingKeysWith: { first, _ in first })
@@ -68,37 +66,6 @@ struct BugReport: Equatable, Sendable {
             providers: entries,
             layout: preferences.layout,
             chart: preferences.chart,
-            now: now,
-            redactor: redactor)
-    }
-
-    static func make(
-        cache: LimitCache,
-        hidden: Set<String> = [],
-        shown: Set<String> = [],
-        order: [String] = [],
-        layout: GlanceLayout = .meters,
-        chart: ChartStyle = .bars,
-        now: Date = Date(),
-        appVersion: String = Diagnostics.appVersion(),
-        macOSVersion: String = Diagnostics.macOSVersion(),
-        macModel: String = Diagnostics.macModel(),
-        redactor: Redactor = Redactor()
-    ) -> BugReport {
-        let entries = LimitCache.orderedSources(order: order)
-            .filter { cache.isEnabled($0, hidden: hidden, shown: shown) }
-            .map { source in
-                ProviderState(
-                    name: source.name,
-                    isBeta: source.isBeta,
-                    usesBrowser: source.provider == .gemini && cache.geminiUsesBrowser == true,
-                    problem: cache.problems[source.provider],
-                    fetchedAt: cache.snapshots[source.provider]?.fetchedAt)
-            }
-        return make(
-            providers: entries,
-            layout: layout,
-            chart: chart,
             now: now,
             appVersion: appVersion,
             macOSVersion: macOSVersion,
@@ -170,7 +137,7 @@ struct BugReport: Equatable, Sendable {
         }
     }
 
-    func sanitized(with redactor: Redactor = Redactor()) -> BugReport {
+    private func sanitized(with redactor: Redactor) -> BugReport {
         BugReport(
             whatHappened: redactor(Self.normalize(whatHappened)),
             appVersion: redactor(Self.normalize(appVersion)),

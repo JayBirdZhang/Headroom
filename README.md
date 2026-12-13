@@ -151,7 +151,7 @@ About 14 MB of memory while waiting, on an M4. There's no polling: limits refres
 glance, and Claude's about every 20 minutes if alerts are on. See the [measurements](docs/EFFICIENCY.md).
 
 **Found a bug?**
-Open Settings and use **Report a bug** to review what's filled in and open a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform) (no account needed).
+Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform).
 
 ## Development
 

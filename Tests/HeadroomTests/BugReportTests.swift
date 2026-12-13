@@ -52,43 +52,26 @@ private func queryItems(of url: URL) -> [(String, String)] {
         windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 44.4, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
         source: .browser,
         fetchedAt: now - 600)
-    // Antigravity is hidden, so it should not appear at all.
-    cache.snapshots[.antigravity] = ProviderSnapshot(
-        provider: .antigravity,
-        plan: "Pro",
-        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 19.9, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
-        source: .cliProcess,
-        fetchedAt: now - 120)
-
+    // Antigravity is not enabled (no snapshot / not detected), so it should not appear at all.
     // Inject hostile detail containing every kind of forbidden string as a second-line redactor test.
     cache.problems[.codex] = ReadingProblem(
         .badFormat,
         detail: "for \(leakedEmail) at \(secretHomePath) \(secretTildePath) \(secretFileURL) token \(secretToken) jwt \(secretJWT) \(secretCookie) id \(secretUUID) by Alice Smith")
 
-    let report = BugReport.make(
-        cache: cache,
-        hidden: ["antigravity"],
-        shown: [],
-        order: ["claude", "codex", "gemini", "antigravity"],
-        layout: .rings,
-        chart: .line,
-        now: now,
-        appVersion: "1.0 (1)",
-        macOSVersion: "15.4 (24E248)",
-        macModel: "Mac16,1 (Apple M4)",
-        redactor: redactor)
-
-    // Also test building from UsageModel directly without mutating Preferences.shared.
     let suite = UserDefaults(suiteName: "BugReportTests-\(UUID().uuidString)")!
     let prefs = Preferences(store: suite)
     prefs.isTemporary = true
     prefs.layout = .rings
     prefs.chart = .line
-    var modelCache = cache
-    modelCache.snapshots[.antigravity] = nil
-    let model = UsageModel(limits: modelCache, makeProviders: { _, _ in [] })
-    let fromModel = BugReport.make(model: model, preferences: prefs, now: now, redactor: redactor)
-    #expect(fromModel.providers == report.providers)
+    let model = UsageModel(limits: cache, makeProviders: { _, _ in [] })
+    let report = BugReport.make(
+        model: model,
+        preferences: prefs,
+        now: now,
+        appVersion: "1.0 (1)",
+        macOSVersion: "15.4 (24E248)",
+        macModel: "Mac16,1 (Apple M4)",
+        redactor: redactor)
 
     let issue = report.issueURL(redactor: redactor)
     let form = report.formURL(redactor: redactor)

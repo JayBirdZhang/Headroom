@@ -13,7 +13,7 @@ struct SettingsView: View {
     @State private var pointed: Gauge.ID?
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
-    @State private var bugReport: BugReportSession?
+    @State private var showingBugReport = false
 
     private static let width: CGFloat = 560
 
@@ -45,7 +45,12 @@ struct SettingsView: View {
                 line
                 row("Open at login", isOn: $opensAtLogin)
             }
-            BugReportSection { openBugReport(preferred: $0) }
+            HStack {
+                Text("Report a bug")
+                Spacer()
+                RowActionButton(title: "Report…", isEnabled: true) { showingBugReport = true }
+            }
+            .frame(height: 36)
             if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
         .font(.system(size: 13))
@@ -80,11 +85,9 @@ struct SettingsView: View {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
-        .sheet(item: $bugReport) { BugReportSheet(session: $0) }
-    }
-
-    private func openBugReport(preferred: BugReport.Destination?) {
-        bugReport = BugReportSession(report: BugReport.make(model: model, preferences: preferences), preferred: preferred)
+        .sheet(isPresented: $showingBugReport) {
+            BugReportSheet(report: BugReport.make(model: model, preferences: preferences))
+        }
     }
 
     private func shows(_ source: LimitCache.Source) -> Binding<Bool> {
@@ -197,13 +200,13 @@ struct SettingsView: View {
                 action = model.signInGemini
             } else if problem.reason == .badFormat {
                 actionTitle = "Report"
-                action = { openBugReport(preferred: nil) }
+                action = { showingBugReport = true }
             } else if problem.canRetry() {
                 actionTitle = "Retry"
                 action = { model.refreshLimits(only: [source.provider], force: true) }
                 if problem.canReport {
                     secondaryTitle = "Report"
-                    secondaryAction = { openBugReport(preferred: nil) }
+                    secondaryAction = { showingBugReport = true }
                 }
             }
         } else if source.provider == .gemini {

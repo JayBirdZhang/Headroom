@@ -144,7 +144,7 @@ enum Snapshot {
                 layout: .rings, chart: .bars, now: now,
                 appVersion: "1.0 (1)", macOSVersion: "15.4 (24E248)", macModel: "Mac16,1 (Apple M4)",
                 redactor: BugReport.Redactor(home: "/Users/example", userNames: []))
-            writeWindow(BugReportSheet(session: BugReportSession(report: sampleReport, preferred: .github), openURL: { _ in }), to: folder, "bug-report")
+            writeWindow(BugReportSheet(report: sampleReport, openURL: { _ in }), to: folder, "bug-report")
         }
     }
 
