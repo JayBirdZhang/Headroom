@@ -114,22 +114,29 @@ import Testing
 }
 
 @MainActor
-@Test func chartStylePreferenceDefaultsToBarsAndPersists() {
+@Test func preferencesDefaultToRingsAndLineAndPreserveSavedChoices() {
     let suite = "headroom.test.chart.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
 
     #expect(ChartStyle.bars.name == "Bars")
     #expect(ChartStyle.line.name == "Line")
+    #expect(GlanceLayout.rings.name == "Rings")
+    #expect(GlanceLayout.meters.name == "Meters")
 
     let first = Preferences(store: defaults)
-    #expect(first.chart == .bars)
+    #expect(first.layout == .rings)
+    #expect(first.chart == .line)
+    #expect(first.palette == .makers)
 
-    first.chart = .line
-    #expect(defaults.string(forKey: "chart") == "line")
+    first.layout = .meters
+    first.chart = .bars
+    #expect(defaults.string(forKey: "layout") == "meters")
+    #expect(defaults.string(forKey: "chart") == "bars")
 
     let reloaded = Preferences(store: defaults)
-    #expect(reloaded.chart == .line)
+    #expect(reloaded.layout == .meters)
+    #expect(reloaded.chart == .bars)
 }
 
 @MainActor
