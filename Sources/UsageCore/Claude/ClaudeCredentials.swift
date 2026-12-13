@@ -60,6 +60,14 @@ public struct ClaudeCredentials: Sendable {
         }
     }
 
+    /// Cheap, non-prompting detection: checks only for Claude Code's config directory or CLI binary.
+    /// Never reads the Keychain or starts a subprocess.
+    public static func hasLocalSetup(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        hasConfigDirectory(home: home, env: env) || Paths.locateCLI("claude", home: home) != nil
+    }
+
     public static func hasStoredLogin() -> Bool {
         if credentialFiles().contains(where: { FileManager.default.fileExists(atPath: $0.path) }) { return true }
         // Attribute-only lookup: never touches the secret, never prompts. Bounded, as for the read,

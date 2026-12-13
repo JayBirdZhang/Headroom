@@ -10,7 +10,7 @@ public struct ClaudeProvider: UsageProvider {
     }
 
     public func isConfigured() -> Bool {
-        ClaudeCredentials.hasStoredLogin()
+        ClaudeCredentials.hasLocalSetup()
     }
 
     public func fetch() async throws -> ProviderSnapshot {

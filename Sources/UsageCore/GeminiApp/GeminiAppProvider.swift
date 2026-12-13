@@ -34,7 +34,7 @@ public struct GeminiAppProvider: UsageProvider {
         self.found = found
     }
 
-    public func isConfigured() -> Bool { true }
+    public func isConfigured() -> Bool { false }
 
     public func fetch() async throws -> ProviderSnapshot {
         let logins = logins()
