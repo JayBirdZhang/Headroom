@@ -3,11 +3,11 @@
 //
 //   swift Scripts/dmg-background.swift <folder> [note under the icons]
 //
-// The places have to match ICONS in dmg-layout.py. Finder writes the names under the icons in black or white,
-// depending on the Mac's appearance, so they get a strip of grey that both can be read on.
+// The places have to match ICONS in dmg-layout.py. It's light because Finder writes the names under the icons in black
+// on any picture, in dark mode too.
 import AppKit
 
-let size = NSSize(width: 600, height: 440), iconY: CGFloat = 190, icons: [CGFloat] = [160, 440]
+let size = NSSize(width: 600, height: 440), iconY: CGFloat = 190
 let note = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
 
 func text(_ words: String, y: CGFloat, font: NSFont, white: CGFloat) {
@@ -15,7 +15,7 @@ func text(_ words: String, y: CGFloat, font: NSFont, white: CGFloat) {
     centered.alignment = .center
     centered.lineSpacing = 3
     (words as NSString).draw(
-        with: NSRect(x: 40, y: y, width: size.width - 80, height: 60), options: .usesLineFragmentOrigin,
+        with: NSRect(x: 40, y: y, width: size.width - 80, height: 80), options: .usesLineFragmentOrigin,
         attributes: [.font: font, .foregroundColor: NSColor(white: white, alpha: 1), .paragraphStyle: centered])
 }
 
@@ -25,21 +25,12 @@ func fill(_ rect: NSRect, radius: CGFloat, white: CGFloat) {
 }
 
 func draw() {
-    NSColor.black.setFill()
+    NSColor(white: 0.97, alpha: 1).setFill()
     NSRect(origin: .zero, size: size).fill()
-    text("Drag Headroom into Applications", y: 34, font: .systemFont(ofSize: 18, weight: .medium, width: .expanded), white: 1)
+    text("Drag Headroom into Applications", y: 38, font: .systemFont(ofSize: 21, weight: .medium, width: .expanded), white: 0.08)
 
-    for x in icons {
-        let card = NSRect(x: x - 84, y: iconY - 80, width: 168, height: 184)
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: card, xRadius: 16, yRadius: 16).addClip()
-        fill(card, radius: 0, white: 0.11)
-        fill(NSRect(x: card.minX, y: card.maxY - 38, width: card.width, height: 38), radius: 0, white: 0.465)
-        NSGraphicsContext.restoreGraphicsState()
-    }
-
-    // Segments that light up on the way to Applications.
-    let tile: CGFloat = 10, step: CGFloat = 13, levels: [CGFloat] = [0.2, 0.3, 0.45, 0.65, 0.85]
+    // Segments that darken on the way to Applications.
+    let tile: CGFloat = 10, step: CGFloat = 13, levels: [CGFloat] = [0.85, 0.75, 0.6, 0.42, 0.25]
     var x = size.width / 2 - (step * 7 - 3) / 2
     for level in levels {
         fill(NSRect(x: x, y: iconY - tile / 2, width: tile, height: tile), radius: 2, white: level)
@@ -47,10 +38,10 @@ func draw() {
     }
     for (column, rows) in [(0, -2...2), (1, -1...1), (2, 0...0)] {
         for row in rows {
-            fill(NSRect(x: x + CGFloat(column) * step - step, y: iconY - tile / 2 + CGFloat(row) * step, width: tile, height: tile), radius: 2, white: 1)
+            fill(NSRect(x: x + CGFloat(column) * step - step, y: iconY - tile / 2 + CGFloat(row) * step, width: tile, height: tile), radius: 2, white: 0.08)
         }
     }
-    text(note, y: 326, font: .systemFont(ofSize: 12), white: 0.62)
+    text(note, y: 330, font: .systemFont(ofSize: 13), white: 0.36)
 }
 
 for scale in [1, 2] {
