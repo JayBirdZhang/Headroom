@@ -56,11 +56,11 @@ private let feed = """
 }
 private final class BundleMarker {}
 
-/// Updates are the last row, so a small screen would cut them off.
-@MainActor @Test func settingsScrollWhenTheScreenIsTooSmall() {
-    var view = SettingsView(model: UsageModel(showing: []), updates: Updates(showing: "1.0"))
-    #expect(view.room(on: 2000) == nil)
-    view.room = view.room(on: 600)
-    #expect(view.room == 600)
-    #expect(NSHostingController(rootView: view).view.fittingSize.height <= 632)
+/// Settings is a short window, and the page scrolls in it.
+@MainActor @Test func settingsFitAnyScreen() {
+    let gauges = Snapshot.sampleGauges(Date())
+    let model = UsageModel(showing: gauges)
+    func height(_ view: SettingsView) -> CGFloat { NSHostingController(rootView: view).view.fittingSize.height }
+    #expect(height(SettingsView(model: model)) > 600)
+    #expect(height(SettingsView(model: model, height: 600)) == 600)
 }

@@ -12,7 +12,7 @@ struct GlanceView: View {
     var hover = GlanceHover.none
     /// The dial being pointed at: a provider id (shows its week) or a one-provider dial id (shows its models).
     var pointed: Dial.ID?
-    var drag: Reorder?
+    var drag: () -> Reorder? = { nil }
     /// Panel width, narrower when showing two dials or fewer.
     var width = GlanceView.width
     /// Below the notch. Tall enough for the sentence or not, whatever the gauges say by now: they hold still while the glance is open.
@@ -291,7 +291,7 @@ struct GaugeRow: View {
     var layout: GlanceLayout
     var isFilled: Bool
     var pointed: Dial.ID?
-    var drag: Reorder?
+    var drag: () -> Reorder? = { nil }
     /// Optional column pitch override for compact previews (such as first-run selection cards).
     var pitch: CGFloat?
     var point: (Dial.ID?) -> Void = { _ in }
@@ -314,7 +314,7 @@ struct GaugeRow: View {
                             if dial.showsModelsOnHover { point(dial.canShowModels ? dial.id : nil) }
                             else { point(dial.inView ? nil : dial.id) }
                         }
-                        .reorders(dial.gauge.id, drag, .horizontal)
+                        .reorders(dial.gauge.id, .horizontal, drag)
                 }
             }
         }

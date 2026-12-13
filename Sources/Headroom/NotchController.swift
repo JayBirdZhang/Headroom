@@ -118,7 +118,7 @@ final class NotchController {
         drops &+= 1
         let token = drops
         guard presentsPanel, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return settle() }
-        withAnimation(.easeOut(duration: 0.15)) { state.drag?.move(by: drag.rest) } completion: { [weak self] in
+        withAnimation(.reorder) { state.drag?.move(by: drag.rest) } completion: { [weak self] in
             if self?.drops == token { self?.settle() }
         }
     }
@@ -296,7 +296,7 @@ final class NotchController {
     }
 
     /// The built-in display if it has a notch, otherwise the one with the menu bar.
-    private static var screen: NSScreen? { NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first }
+    static var screen: NSScreen? { NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first }
 }
 
 @MainActor @Observable
@@ -348,7 +348,7 @@ struct GlanceShell: View {
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, drag: state.drag, width: state.content.width, height: state.content.height)
+                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, drag: { state.drag }, width: state.content.width, height: state.content.height)
             }
         }
             .opacity(state.isOpen ? 1 : 0)
@@ -455,11 +455,10 @@ private final class SensorView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let held else { return }
         let distance = event.locationInWindow.x - held.x
-        if !isDragging {
-            guard abs(distance) > 3, onGrab(held) else { return }
-            isDragging = true
-        }
-        onDrag(distance)
+        if isDragging { return onDrag(distance) }
+        guard abs(distance) > 3, onGrab(held) else { return }
+        // From here on, so it doesn't jump by what it took to notice.
+        (self.held, isDragging) = (event.locationInWindow, true)
     }
     override func mouseUp(with event: NSEvent) {
         if isDragging {

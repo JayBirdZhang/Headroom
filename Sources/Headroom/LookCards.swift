@@ -13,13 +13,13 @@ struct LookCards: View {
             heading("Limits", detail: "Example numbers")
             HStack(spacing: 8) {
                 ForEach(GlanceLayout.allCases) { layout in
-                    card(layout.name, isChosen: preferences.layout == layout, AnyView(glance(layout, gauges))) { preferences.layout = layout }
+                    Card(name: layout.name, isChosen: preferences.layout == layout, preview: AnyView(glance(layout, gauges))) { preferences.layout = layout }
                 }
             }
             heading("Dashboard").padding(.top, 8)
             HStack(spacing: 8) {
                 ForEach(ChartStyle.allCases) { style in
-                    card(style.name, isChosen: preferences.chart == style, AnyView(chart(style, days))) { preferences.chart = style }
+                    Card(name: style.name, isChosen: preferences.chart == style, preview: AnyView(chart(style, days))) { preferences.chart = style }
                 }
             }
         }
@@ -65,23 +65,6 @@ struct LookCards: View {
         .clipped()
     }
 
-    private func card(_ name: String, isChosen: Bool, _ preview: AnyView, choose: @escaping () -> Void) -> some View {
-        Button(action: choose) {
-            VStack(spacing: 8) {
-                preview.allowsHitTesting(false).accessibilityHidden(true)
-                HStack {
-                    Text(name).font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
-                }
-                .foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
-            }
-            .padding(12)
-        }
-        .buttonStyle(Card(isChosen: isChosen))
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
-    }
-
     private func heading(_ title: String, detail: String = "") -> some View {
         HStack {
             Text(title).font(.system(size: 12, weight: .medium))
@@ -92,19 +75,37 @@ struct LookCards: View {
     }
 }
 
-/// Outlined like the palettes in Settings, but always black, so the unlit segments stay visible.
-private struct Card: ButtonStyle {
+/// Outlined like the palettes in Settings. Pointing at it lights up all of it a little, so the unlit segments stay visible.
+private struct Card: View {
+    var name: String
     var isChosen: Bool
+    var preview: AnyView
+    var choose: () -> Void
     @State private var isPointed = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isChosen ? Surface.secondary : isPointed ? Surface.pressed : Surface.hairline, lineWidth: isChosen ? 1.5 : 1)
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 8) {
+                preview.allowsHitTesting(false).accessibilityHidden(true)
+                HStack {
+                    Text(name).font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
+                }
+                .foregroundStyle(isChosen || isPointed ? Surface.primary : Surface.secondary)
             }
+            .padding(12)
             .contentShape(.rect)
-            .onHover { isPointed = $0 }
-            .animation(.easeOut(duration: 0.12), value: isPointed)
+        }
+        .buttonStyle(.plain)
+        .overlay {
+            let shape = RoundedRectangle(cornerRadius: 12)
+            shape.fill(.white.opacity(isPointed ? 0.07 : 0))
+                .overlay { shape.strokeBorder(isChosen ? Surface.secondary : isPointed ? Surface.pressed : Surface.hairline, lineWidth: isChosen ? 1.5 : 1) }
+                .animation(.easeOut(duration: 0.12), value: isPointed)
+                .allowsHitTesting(false)
+        }
+        .pointed($isPointed)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }
