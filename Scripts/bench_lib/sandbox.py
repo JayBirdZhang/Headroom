@@ -71,7 +71,7 @@ class Variant:
 
     def _install(self, part, app, binary=None):
         copy = self.folder / part / "Headroom.app"
-        shutil.copytree(app, copy)
+        shutil.copytree(app, copy, symlinks=True)
         if binary:
             shutil.copy(binary, copy / "Contents/MacOS/Headroom")
         info = copy / "Contents/Info.plist"
