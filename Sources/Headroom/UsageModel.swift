@@ -60,6 +60,7 @@ final class UsageModel {
             limits = LimitCache.load()
             syncSignIns()
             setGauges(limits.gauges())
+            if Preferences.shared.leaders.isEmpty { Task { await loadDashboard() } }
         }
     }
 
@@ -254,8 +255,8 @@ final class UsageModel {
 
     // MARK: History
 
-    /// Reading only what's new takes a few hundredths of a second. It keeps the model colours in the
-    /// glance current, and saves history before Claude Code deletes its old logs.
+    /// Reading only what's new takes a few hundredths of a second. It keeps the glance's
+    /// accent current, and saves history before Claude Code deletes its old logs.
     func collectHistoryIfStale() {
         guard !isDemo, readsHistory, importing == nil else { return }
         let last = UserDefaults.standard.object(forKey: "historyReadAt") as? Date
@@ -279,7 +280,7 @@ final class UsageModel {
             importProgress = nil
             importing = nil
             guard succeeded else { return }
-            if isDashboardOpen { await loadDashboard() }
+            await loadDashboard()
         }
     }
 
@@ -287,11 +288,14 @@ final class UsageModel {
         didSet { if !isDashboardOpen, !isDemo { dashboard = nil } }
     }
 
+    /// With the dashboard closed this only finds out which model leads it, for the glance's accent.
     private func loadDashboard() async {
         guard !isDemo else { return }
-        let range = range
-        let data = await Task.detached(priority: .userInitiated) { await DashboardLoader.load(range) }.value
-        if range == self.range, isDashboardOpen { dashboard = data }
+        let range = range, isOpen = isDashboardOpen
+        let data = await Task.detached(priority: isOpen ? .userInitiated : .utility) { await DashboardLoader.load(range, refreshesPrices: isOpen) }.value
+        guard range == self.range else { return }
+        if let leaders = data?.leaders, leaders != Preferences.shared.leaders { Preferences.shared.leaders = leaders }
+        if isDashboardOpen { dashboard = data }
     }
 }
 

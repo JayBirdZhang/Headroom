@@ -188,12 +188,12 @@ struct GaugeColumn: View {
         return Peak(segment: claude.lit(of: count) - 1, color: claude.needsAttention ? Surface.warning : Surface.aside)
     }
 
-    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Surface.week : Surface.secondary).switchesAtOnce() }
+    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: Preferences.shared.accent) : Surface.secondary).switchesAtOnce() }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, peak: peak(of: RingTicks.count))
+        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: Preferences.shared.accent, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
             .overlay { VStack(spacing: 1) { percent(16); window } }
@@ -208,7 +208,7 @@ struct GaugeColumn: View {
                 .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, peak: peak(of: MeterBlocks.count))
+            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: Preferences.shared.accent, peak: peak(of: MeterBlocks.count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
@@ -242,6 +242,7 @@ private struct RingTicks: View, Animatable {
     var pace: Double?
     /// 0 for the five hours, 1 for the week, and in between while one turns into the other.
     var week: Double
+    var accent: UInt32
     var peak: Peak?
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
@@ -249,7 +250,7 @@ private struct RingTicks: View, Animatable {
     }
 
     var body: some View {
-        let lit = Surface.lit(week: week), unlit = Surface.unlit
+        let lit = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         Canvas { context, size in
             let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 7
             func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
@@ -291,6 +292,7 @@ private struct MeterBlocks: View, Animatable {
     var pace: Double?
     /// 0 for the five hours, 1 for the week, and in between while one turns into the other.
     var week: Double
+    var accent: UInt32
     var peak: Peak?
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
@@ -298,7 +300,7 @@ private struct MeterBlocks: View, Animatable {
     }
 
     var body: some View {
-        let lit = Surface.lit(week: week), unlit = Surface.unlit
+        let lit = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         Canvas { context, size in
             let left = Self.margin, wide = size.width - left
             for i in 0..<Self.count {
