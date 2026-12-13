@@ -239,7 +239,7 @@
     <span class="pill ok">18/18 digests identical</span>
     <span class="pill ok">60/60 PNGs 0-diff</span>
     <span class="pill">Apple M4 · macOS 27.2.1 · Swift 6.4.2</span>
-    <span class="pill">branch: night/efficiency (79263b1)</span>
+    <span class="pill">branch: night/efficiency (82dba42)</span>
   </div>
 
   <div class="kpi-grid">
@@ -292,8 +292,8 @@
       <span class="sub">Normalized to post-design baseline = 100% (lower is better; exact values on right)</span>
     </div>
     <div class="legend">
-      <span class="legend-item"><span class="swatch" style="background: var(--line);"></span>Post-design baseline (7119c37 / fd841b6)</span>
-      <span class="legend-item"><span class="swatch" style="background: var(--c1);"></span>Final night/efficiency (79263b1)</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--line);"></span>Post-design baseline (1c313eb / b794b5f)</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--c1);"></span>Final night/efficiency (82dba42)</span>
       <span class="legend-item"><span class="swatch" style="background: var(--c3);"></span>Trade-off (&gt;100%: clean build time)</span>
       <span class="legend-item"><span class="swatch diamond" style="background: var(--c5);"></span>Measured hardware / OS control floor</span>
     </div>
@@ -339,56 +339,56 @@
       <tbody>
         <tr>
           <td class="mono">Step 1</td>
-          <td class="mono">e920b78</td>
+          <td class="mono">3a2e94d</td>
           <td>SWAR UTF-8 <code>JSONScanner</code>, zero-copy <code>ClaudeLogParser</code>, zero-alloc <code>parseISODate</code>, cached <code>DayKey</code>/<code>StatKey</code>/<code>ModelName</code>, reused <code>JSONLReader.Buffer</code>, buffered Proto</td>
           <td class="mono">Gemini 4 Neon<br><span class="sub">rev: Neon xhigh</span></td>
           <td><span class="gain">2.27×</span> 1x import<br><span class="gain">28.4×</span> Claude usage</td>
         </tr>
         <tr>
           <td class="mono">Step 2</td>
-          <td class="mono">96048c6</td>
+          <td class="mono">0ddb814</td>
           <td>Pure AppKit + CoreAnimation 2.2s launch <code>Greeting</code> (zero SwiftUI at launch; 0.080/255 solid &amp; 0.115/255 dither MAE)</td>
           <td class="mono">Gemini 4 Neon<br><span class="sub">rev: Sonnet 5.5</span></td>
           <td><span class="gain">5.13×</span> launch peak RAM<br><span class="gain">2.14×</span> idle RAM · <span class="gain">1.96×</span> CPU</td>
         </tr>
         <tr>
           <td class="mono">Step 3</td>
-          <td class="mono">068e0c4</td>
+          <td class="mono">f3c8ba1</td>
           <td>8px horizontally-tiled Bayer <code>Dither</code> strip (~9.6 KB vs ~1 MB), single-<code>Canvas</code> <code>HeatGrid</code> + <code>Equatable</code>, zero-alloc <code>ViewData</code> totals, cached <code>When</code> formatters</td>
           <td class="mono">Gemini 4 Neon<br><span class="sub">rev: Sonnet 5.5</span></td>
           <td><span class="gain">5.81×</span> heat hover<br><span class="gain">7.07×</span> hover RAM · <span class="gain">4.55×</span> dither RAM</td>
         </tr>
         <tr>
           <td class="mono">Step 4</td>
-          <td class="mono">848b197</td>
+          <td class="mono">a86ec83</td>
           <td><code>-Osize -internalize-at-link -dead_strip</code> + <code>strip</code>, flattened <code>SafeStorage</code> (69 KB → 756 B), replaced <code>CryptoKit</code> with <code>CommonCrypto</code>, lossless <code>AppIcon.icns</code></td>
           <td class="mono">Gemini 4 Carbon<br><span class="sub">rev: Sonnet 5.5</span></td>
           <td><span class="gain">2.59×</span> binary · <span class="gain">12.5×</span> LINKEDIT<br><span class="gain">1.39×</span> icon (2.96× vs pre-design)</td>
         </tr>
         <tr>
           <td class="mono">Step 5</td>
-          <td class="mono">7dca5ec</td>
+          <td class="mono">5c7b2c2</td>
           <td>Shared <code>PricingService</code>, flat <code>HourMatrix</code> in <code>DashboardLoader.parts</code>, <code>UsageModel</code> coalescing &amp; demo guard, off-MainActor <code>HistoryImport</code>, static Gemini query</td>
           <td class="mono">Gemini 4 Carbon<br><span class="sub">rev: Sonnet 5.5</span></td>
           <td><span class="gain">3.06×</span> parts 1x<br><span class="gain">1.27×</span> Gemini request</td>
         </tr>
         <tr>
           <td class="mono">Step 6</td>
-          <td class="mono">c30d161</td>
+          <td class="mono">77d6384</td>
           <td>Zero-boxing SQLite + read-only open, <code>getattrlistbulk(2)</code> walk, <code>TokenBatch</code>/<code>StatBatch</code> + <code>INSERT OR IGNORE</code>, streaming <code>PriceTable</code>/Claude/Antigravity/Gemini parsers, SQL prefix filter</td>
           <td class="mono">Gemini 4 Neon<br><span class="sub">rev: Sonnet 5.5</span></td>
           <td><span class="gain">64.8×</span> Claude · <span class="gain">8.50×</span> prices<br><span class="gain">3.78×</span> 1x import · <span class="gain">54.3×</span> price RAM</td>
         </tr>
         <tr>
           <td class="mono">Step 7</td>
-          <td class="mono">d63a3e8</td>
+          <td class="mono">96b5fd8</td>
           <td>Single-pass <code>DashboardLoader.build</code> + ASCII <code>ModelFamily</code>, iterative <code>JSONScanner.skipValue</code>, zero-alloc <code>SafeStorage.decryptUTF8</code>, sync <code>main.swift</code> + <code>malloc_zone_pressure_relief</code></td>
           <td class="mono">Gemini 4 Neon<br><span class="sub">rev: Sonnet 5.5</span></td>
           <td><span class="gain">5.79×</span> peak RAM (14.1 MB)<br><span class="gain">5.61×</span> 90d load · <span class="gain">1.05×</span> cookies</td>
         </tr>
         <tr>
           <td class="mono">Step 8</td>
-          <td class="mono">79263b1</td>
+          <td class="mono">82dba42</td>
           <td>History Schema v2: integer days/dicts, 144-bit base62 &amp; UUID <code>CompactID</code>s, binary <code>MessageData</code>/<code>Session</code>, sorted batch inserts, 1 MB Bloom filter, <code>incremental_vacuum</code>, lossless v1→v2 migration</td>
           <td class="mono">Claude Opus 5.5<br><span class="sub">rev: Gemini 4 Neon</span></td>
           <td><span class="gain">2.78×</span> 10x DB (6.5 MB)<br><span class="gain">2.78×</span> writes · <span class="gain">3.94×</span> 10x import</td>
@@ -442,11 +442,11 @@
         <tbody>
           <tr>
             <td class="mono" style="white-space: nowrap;">claude-opus-5-5<br><span class="sub">Anthropic</span></td>
-            <td>9-department Seatbelt benchmark suite &amp; fixtures (<code>72608ba</code>); History Schema v2, Bloom filter, sorted batch inserts &amp; v1→v2 migration (<code>79263b1</code>)</td>
+            <td>9-department Seatbelt benchmark suite &amp; fixtures (<code>f3c0c37</code>); History Schema v2, Bloom filter, sorted batch inserts &amp; v1→v2 migration (<code>82dba42</code>)</td>
           </tr>
           <tr>
             <td class="mono" style="white-space: nowrap;">claude-sonnet-5-5<br><span class="sub">Anthropic</span></td>
-            <td>Empty AppKit / SwiftUI floor controls (<code>0ff5dfb</code>); 4 cross-company reviews catching 5 blocking bugs (Greeting, UI, demo wipe, BOM/symlink, sync BenchApp)</td>
+            <td>Empty AppKit / SwiftUI floor controls (<code>29503d2</code>); 4 cross-company reviews catching 5 blocking bugs (Greeting, UI, demo wipe, BOM/symlink, sync BenchApp)</td>
           </tr>
           <tr>
             <td class="mono" style="white-space: nowrap;">gemini-4-neon<br><span class="sub">Google</span></td>
@@ -454,7 +454,7 @@
           </tr>
           <tr>
             <td class="mono" style="white-space: nowrap;">gemini-4-carbon<br><span class="sub">Google</span></td>
-            <td>Release build flags, 62 KB <code>SafeStorage</code> fix, CryptoKit removal, lossless icon (<code>848b197</code>); <code>DashboardLoader.parts</code>, <code>UsageModel</code> &amp; <code>HistoryImport</code> (<code>7dca5ec</code>)</td>
+            <td>Release build flags, 62 KB <code>SafeStorage</code> fix, CryptoKit removal, lossless icon (<code>a86ec83</code>); <code>DashboardLoader.parts</code>, <code>UsageModel</code> &amp; <code>HistoryImport</code> (<code>5c7b2c2</code>)</td>
           </tr>
           <tr>
             <td class="mono" style="white-space: nowrap;">claude-fable-5-2<br><span class="sub">Anthropic</span></td>

@@ -1,13 +1,13 @@
 [
   {
-    "id": "baseline-f06e00f",
+    "id": "baseline-7b80149",
     "timestamp": "2026-12-12T01:20:00-08:00",
-    "commit": "f06e00f",
+    "commit": "7b80149",
     "status": "baseline_pre_design",
     "model": "claude-opus-5-5",
     "provider": "anthropic",
-    "title": "Pre-design baseline (f06e00f, before Greeting & 4 backgrounds)",
-    "notes": "Original starting point from prompt before the design round (0896c3f). No launch Greeting; 91,184 B icon; 3,339,440 B binary; 11.8 MB post-launch memory; 101 ms launch; 1x history 459 ms / 2.01 MB DB; 10x 4,987 ms / 18.07 MB DB; 100x 66.1 s / 171.9 MB DB.",
+    "title": "Pre-design baseline (7b80149, before Greeting & 4 backgrounds)",
+    "notes": "Original starting point from prompt before the design round (05eb8cd). No launch Greeting; 91,184 B icon; 3,339,440 B binary; 11.8 MB post-launch memory; 101 ms launch; 1x history 459 ms / 2.01 MB DB; 10x 4,987 ms / 18.07 MB DB; 100x 66.1 s / 171.9 MB DB.",
     "metrics": {
       "size": {
         "binary_bytes": 3339440,
@@ -41,12 +41,12 @@
   {
     "id": "baseline-post-design",
     "timestamp": "2026-12-12T03:07:13-08:00",
-    "commit": "fd841b6",
+    "commit": "b794b5f",
     "status": "baseline",
     "model": "gemini-4-neon",
     "provider": "google",
-    "title": "Post-design baseline (main 7119c37 + benchmark harness, zero production changes)",
-    "notes": "Includes design round (0896c3f..7119c37): 2.2s SwiftUI launch Greeting (causes 81.56 MB peak and 28.77 MB settled launch memory vs 11.98 MB without Greeting), 4 backgrounds (Solid/Dither/Glass/Fade), updated 42,759 B icon. Saved as A/B comparison baseline in .build/bench/artifacts/baseline. Screen locked overnight so on-screen animation metrics marked invalid; off-screen draw/hover, launch/memory probe, idle, size, history, limits, and build metrics are valid.",
+    "title": "Post-design baseline (main 1c313eb + benchmark harness, zero production changes)",
+    "notes": "Includes design round (05eb8cd..1c313eb): 2.2s SwiftUI launch Greeting (causes 81.56 MB peak and 28.77 MB settled launch memory vs 11.98 MB without Greeting), 4 backgrounds (Solid/Dither/Glass/Fade), updated 42,759 B icon. Saved as A/B comparison baseline in .build/bench/artifacts/baseline. Screen locked overnight so on-screen animation metrics marked invalid; off-screen draw/hover, launch/memory probe, idle, size, history, limits, and build metrics are valid.",
     "metrics": {
       "size": {
         "binary_bytes": 3578512,
@@ -126,7 +126,7 @@
   {
     "id": "step-01-history-parsing-iso-dates",
     "timestamp": "2026-12-12T03:19:15-08:00",
-    "commit": "e920b78",
+    "commit": "3a2e94d",
     "status": "kept",
     "model": "gemini-4-neon",
     "provider": "google",
@@ -161,7 +161,7 @@
   {
     "id": "step-02-appkit-greeting",
     "timestamp": "2026-12-12T03:24:30-08:00",
-    "commit": "96048c6",
+    "commit": "0ddb814",
     "status": "kept",
     "model": "gemini-4-neon",
     "provider": "google",
@@ -194,7 +194,7 @@
   {
     "id": "step-03-dashboard-backdrop-ui",
     "timestamp": "2026-12-12T03:30:38-08:00",
-    "commit": "068e0c4",
+    "commit": "f3c8ba1",
     "status": "kept",
     "model": "gemini-4-neon",
     "provider": "google",
@@ -231,7 +231,7 @@
   {
     "id": "step-04-size-icon-cookies-cryptokit",
     "timestamp": "2026-12-12T03:35:56-08:00",
-    "commit": "848b197",
+    "commit": "a86ec83",
     "status": "kept",
     "model": "gemini-4-carbon",
     "provider": "google",
@@ -259,14 +259,14 @@
       "bundle_size": 2.56,
       "zip_size": 1.58,
       "icon_size_vs_post_design": 1.39,
-      "icon_size_vs_f06e00f": 2.96,
+      "icon_size_vs_7b80149": 2.96,
       "linkedit_size": 12.51
     }
   },
   {
     "id": "step-05-loader-model-gemini-api",
     "timestamp": "2026-12-12T03:40:29-08:00",
-    "commit": "7dca5ec",
+    "commit": "5c7b2c2",
     "status": "kept",
     "model": "gemini-4-carbon",
     "provider": "google",
@@ -310,7 +310,7 @@
   {
     "id": "step-06-history-batch-sqlite-limits-streaming",
     "timestamp": "2026-12-12T03:47:52-08:00",
-    "commit": "c30d161",
+    "commit": "77d6384",
     "status": "kept",
     "model": "gemini-4-neon",
     "provider": "google",
@@ -384,7 +384,7 @@
   {
     "id": "step-07-round2-loader-skip-cookies-sync-main",
     "timestamp": "2026-12-12T08:06:16-08:00",
-    "commit": "d63a3e8",
+    "commit": "96b5fd8",
     "status": "kept",
     "model": "gemini-4-neon",
     "provider": "google",
@@ -452,13 +452,13 @@
   {
     "id": "step-08-history-schema-v2",
     "timestamp": "2026-12-12T08:17:59-08:00",
-    "commit": "79263b1",
+    "commit": "82dba42",
     "status": "kept",
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "reviewed_by": "gemini-4-neon",
     "title": "History Engine Part 3: Schema v2 compact DB storage (integer days/dicts, CompactID base62/UUID packing, binary MessageData/Session, sorted batch inserts, 1 MB Bloom filter, incremental auto_vacuum, lossless v1->v2 migration)",
-    "notes": "Cross-company reviewed by Gemini 4 Neon (approved with 2 minor validation fixes applied in 79263b1). Final 8-department A/B run confirmed 18/18 history/dashboard/limits digests 100% identical and 60/60 --snapshot PNGs bit-for-bit pixel identical (0 max diff). 157/157 unit tests pass with 0 warnings.",
+    "notes": "Cross-company reviewed by Gemini 4 Neon (approved with 2 minor validation fixes applied in 82dba42). Final 8-department A/B run confirmed 18/18 history/dashboard/limits digests 100% identical and 60/60 --snapshot PNGs bit-for-bit pixel identical (0 max diff). 157/157 unit tests pass with 0 warnings.",
     "metrics": {
       "size": {
         "binary_bytes": 1580240,
@@ -548,7 +548,7 @@
       "binary_size": 2.26,
       "linkedit_size": 12.38,
       "icon_size_vs_post_design": 1.39,
-      "icon_size_vs_f06e00f": 2.96,
+      "icon_size_vs_7b80149": 2.96,
       "launch_peak_memory": 5.79,
       "launch_cpu": 2.43,
       "idle_memory": 2.16,
