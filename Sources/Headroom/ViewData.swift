@@ -338,15 +338,6 @@ struct DashboardData: Equatable {
 
     var families: [ModelFamily] { familyTotals().map(\.family) }
 
-    /// The model there's most of, by cost and by tokens. "Other" is grey and several models, so it never leads.
-    var leaders: [Measure: ModelFamily] {
-        let totals = familyTotals().filter { $0.family != .other }
-        var result: [Measure: ModelFamily] = [:]
-        if let most = totals.max(by: { $0.cost < $1.cost }), most.cost > 0 { result[.cost] = most.family }
-        if let most = totals.max(by: { $0.tokens < $1.tokens }), most.tokens > 0 { result[.tokens] = most.family }
-        return result
-    }
-
     /// Tokens by weekday and hour.
     func heat(_ only: ModelFamily? = nil) -> [[Double]] {
         var grid = Array(repeating: Array(repeating: 0.0, count: 24), count: 7)

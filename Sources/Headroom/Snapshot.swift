@@ -33,7 +33,6 @@ enum Snapshot {
         preferences.isTemporary = true
         preferences.measure = .cost
         preferences.chart = .bars
-        preferences.leaders = [:]
         let glances = live ? [("live-glance", LimitCache.load().gauges())]
             : [("glance", sampleGauges(now)), ("glance-empty", emptyGauges), ("glance-full", fullGauges(now))]
         for layout in GlanceLayout.allCases {
