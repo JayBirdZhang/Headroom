@@ -47,20 +47,27 @@ struct LookCards: View {
             .frame(width: 220, height: 127 * scale)
     }
 
-    /// Two weeks with a few busy days and two makers.
-    private static let days = Snapshot.sampleDashboard(Date(), range: .month).days.suffix(14).map { $0.models.mapValues(\.cost) }
+    /// Twelve days of two makers, none of them empty, so the bars have something to show.
+    private static let days: [[ModelFamily: Double]] = [5, 7, 4, 9, 6, 3, 8, 12, 10, 6, 9, 11].map { (total: Double) in
+        [.opus: total * 0.5, .sonnet: total * 0.2, .neon: total * 0.2, .carbon: total * 0.1]
+    }
 
-    /// The dashboard's own chart at half its size, without the amounts and names around it, which would be too small to read.
+    /// The dashboard's own charts, without the amounts and names around them.
     private func chart(_ style: ChartStyle, _ days: [[ModelFamily: Double]]) -> some View {
         let height: CGFloat = isCompact ? 50 : 78
         return Group {
             switch style {
-            case .line: LineChart(values: days, measure: .cost, labels: [:], name: { _ in "" }, pointed: .constant(nil))
-            case .bars: BarChart(values: days, measure: .cost, labels: [:], name: { _ in "" }, pointed: .constant(nil))
+            case .line:
+                // At half its size, so the line is as fine as it looks in the dashboard.
+                LineChart(values: days, measure: .cost, labels: [:], name: { _ in "" }, pointed: .constant(nil))
+                    .frame(width: 484, height: 2 * height + 20)
+                    .scaleEffect(0.5, anchor: .topLeading)
+            case .bars:
+                // Fewer segments instead, or they'd be slivers.
+                BarChart(values: days, measure: .cost, labels: [:], name: { _ in "" }, pointed: .constant(nil), segments: (height / 4.5).rounded())
+                    .frame(width: 264, height: height + 22)
             }
         }
-        .frame(width: 484, height: 2 * height + 20)
-        .scaleEffect(0.5, anchor: .topLeading)
         .frame(width: 220, height: height, alignment: .topLeading)
         .clipped()
     }
@@ -75,7 +82,7 @@ struct LookCards: View {
     }
 }
 
-/// Outlined like the palettes in Settings. Pointing at it lights up all of it a little, so the unlit segments stay visible.
+/// Outlined like the palettes in Settings, but always black, so the unlit segments stay visible.
 private struct Card: View {
     var name: String
     var isChosen: Bool
@@ -92,20 +99,27 @@ private struct Card: View {
                     Spacer()
                     Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
                 }
-                .foregroundStyle(isChosen || isPointed ? Surface.primary : Surface.secondary)
+                .foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
             }
             .padding(12)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .overlay {
-            let shape = RoundedRectangle(cornerRadius: 12)
-            shape.fill(.white.opacity(isPointed ? 0.07 : 0))
-                .overlay { shape.strokeBorder(isChosen ? Surface.secondary : isPointed ? Surface.pressed : Surface.hairline, lineWidth: isChosen ? 1.5 : 1) }
+        .outlined(12, isChosen: isChosen, isPointed: isPointed)
+        .pointed($isPointed)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+extension View {
+    /// The outline of something to choose. It's one white at three strengths: fading from a faint white to a solid grey
+    /// is brighter halfway than at either end, which flashes.
+    func outlined(_ radius: CGFloat, isChosen: Bool, isPointed: Bool) -> some View {
+        overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(.white.opacity(isChosen ? 0.65 : isPointed ? 0.35 : 0.11), lineWidth: isChosen ? 1.5 : 1)
                 .animation(.easeOut(duration: 0.12), value: isPointed)
                 .allowsHitTesting(false)
         }
-        .pointed($isPointed)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

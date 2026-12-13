@@ -14,6 +14,8 @@ struct BarChart: View {
     var name: (Int) -> String
     @Binding var pointed: Int?
     var open: ((Int) -> Void)?
+    /// About how many segments reach the top.
+    var segments = 30.0
 
     @State private var progress = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,7 +34,7 @@ struct BarChart: View {
     var body: some View {
         let peak = Self.peakValue(in: values)
         let shown = isSnapshot || reduceMotion ? 1 : progress
-        ChartFrame(count: values.count, peak: peak, measure: measure, labels: labels, name: name, pointed: $pointed, open: open) { _, scale, slot in
+        ChartFrame(count: values.count, peak: peak, measure: measure, labels: labels, name: name, pointed: $pointed, open: open, segments: segments) { _, scale, slot in
             Bars(
                 ends: Steps(stacking: values, block: scale.block), rows: scale.rows, progress: shown, width: Self.barWidth(slot: slot),
                 colors: ModelFamily.allCases.map(Preferences.shared.palette.color), pointed: pointed)
@@ -70,6 +72,7 @@ struct ChartFrame<Plot: View>: View {
     /// Bars sit behind the zero line; lines sit above it so zero stretches keep their colour.
     var baselineAbovePlot = true
     var subject = "model"
+    var segments = 30.0
     @ViewBuilder var plot: (_ size: CGSize, _ scale: Scale, _ slot: CGFloat) -> Plot
 
     /// Room on the right for the amounts, and below for the names.
@@ -79,7 +82,7 @@ struct ChartFrame<Plot: View>: View {
     private static var top: CGFloat { 7 }
 
     var body: some View {
-        let scale = Scale(peak: peak)
+        let scale = Scale(peak: peak, segments: segments)
         GeometryReader { geo in
             let size = CGSize(width: max(geo.size.width - Self.side, 0), height: max(geo.size.height - Self.top - Self.bottom, 0))
             let slot = size.width / CGFloat(max(count, 1))
@@ -147,14 +150,14 @@ struct Scale: Equatable {
     var rows: Double
     var block: Double { top / rows }
 
-    init(peak: Double) {
-        guard peak > 0 else { (lines, top, rows) = ([], 1, 30); return }
+    init(peak: Double, segments: Double = 30) {
+        guard peak > 0 else { (lines, top, rows) = ([], 1, segments); return }
         let least = peak / 4, power = pow(10, floor(log10(least)))
         let step = ([1, 1.5, 2, 2.5, 3, 4, 5, 10].first { $0 * power >= least * 0.999_999 } ?? 10) * power
         let count = Int((peak / step * 0.999_999).rounded(.up))
         lines = (1...count).map { Double($0) * step }
         top = Double(count) * step
-        rows = Double(count * max(Int((30 / Double(count)).rounded()), 1))
+        rows = Double(count * max(Int((segments / Double(count)).rounded()), 1))
     }
 }
 

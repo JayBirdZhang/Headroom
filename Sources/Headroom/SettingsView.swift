@@ -440,13 +440,12 @@ private struct PaletteCard: View {
                 Text(palette.name).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.9).foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
             }
             .padding(7)
-            .background(Surface.raised.opacity(isChosen || isPointed ? 1 : 0), in: .rect(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(isChosen ? Surface.secondary : Surface.hairline, lineWidth: isChosen ? 1.5 : 1) }
+            .background(Surface.raised.opacity(isChosen ? 1 : 0), in: .rect(cornerRadius: 10))
+            .outlined(10, isChosen: isChosen, isPointed: isPointed)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .pointed($isPointed)
-        .animation(.easeOut(duration: 0.12), value: isPointed)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

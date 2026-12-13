@@ -128,8 +128,7 @@ struct DragArea: NSViewRepresentable {
 }
 
 extension View {
-    /// Whether the pointer is over it. macOS says so once on the way in and once on the way out, whatever is drawn inside,
-    /// where SwiftUI's own flickers over a chart.
+    /// Whether the pointer is over it. macOS says so once on the way in and once on the way out, whatever is drawn inside.
     func pointed(_ isPointed: Binding<Bool>) -> some View { overlay { PointerArea(isPointed: isPointed).accessibilityHidden(true) } }
 }
 
