@@ -73,22 +73,22 @@ enum Surface {
     static let hairline = Color.white.opacity(0.11)
     /// A segment that isn't lit.
     static let unlit = Color(hex: 0x262628)
-    /// A segment that is: white for the five hours, and the week's color for the week.
-    static let lit = lit(week: 0), week = lit(week: 1)
-    static func lit(week: Double) -> Color {
+    /// A segment that is: white for the five hours, and the accent for the week.
+    static let lit = Color(hex: 0xE4E4E7)
+    static func lit(week: Double, accent: UInt32) -> Color {
         func blend(_ from: UInt32, _ to: UInt32, _ shift: UInt32) -> Double {
             let a = Double(from >> shift & 0xFF), b = Double(to >> shift & 0xFF)
             return (a + (b - a) * min(max(week, 0), 1)) / 255
         }
-        let a: UInt32 = 0xE4E4E7, b: UInt32 = 0x5B8DEF
+        let a: UInt32 = 0xE4E4E7, b = accent
         return Color(.sRGB, red: blend(a, b, 16), green: blend(a, b, 8), blue: blend(a, b, 0))
     }
     /// A level that isn't the main one.
     static let aside = Color(hex: 0x8E8E94)
     static let primary = Color.white
     static let secondary = Color.white.opacity(0.65)
-    /// This runs out early.
-    static let warning = Color(hex: 0xFF6B5E)
+    /// This runs out early. Red enough to stay apart from the orange of Opus, which is often the glance's accent.
+    static let warning = Color(hex: 0xFF453A)
 }
 
 extension Color {

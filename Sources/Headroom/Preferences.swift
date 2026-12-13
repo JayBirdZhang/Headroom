@@ -36,6 +36,13 @@ final class Preferences {
     var chart: ChartStyle { didSet { store?.set(chart.rawValue, forKey: "chart") } }
     /// What the dashboard counts.
     var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
+    /// The model that leads the dashboard, counted each way. Not a choice, but kept here so the glance has its
+    /// accent the moment it opens.
+    var leaders: [Measure: ModelFamily] {
+        didSet { store?.set(Dictionary(uniqueKeysWithValues: leaders.map { ($0.key.rawValue, $0.value.rawValue) }), forKey: "leaders") }
+    }
+    /// The color of the week in the glance: the one there's most of in the dashboard.
+    var accent: UInt32 { palette.hex(leaders[measure] ?? .opus) }
     /// Gauges the user doesn't want in the glance, by id.
     var hiddenGauges: Set<String> { didSet { store?.set(Array(hiddenGauges), forKey: "hiddenGauges") } }
     /// Slides the pointer out from behind the notch when the glance opens.
@@ -52,6 +59,9 @@ final class Preferences {
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
         chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .bars
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
+        leaders = (store.dictionary(forKey: "leaders") as? [String: Int] ?? [:]).reduce(into: [:]) { found, saved in
+            if let measure = Measure(rawValue: saved.key) { found[measure] = ModelFamily(rawValue: saved.value) }
+        }
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true
         sendsAlerts = store.bool(forKey: "sendsAlerts")
