@@ -341,6 +341,12 @@ struct LimitCache: Codable {
         }
         var gauge = Gauge(
             id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week), problem: problems[source.provider])
+        if let snapshot = snapshots[source.provider] {
+            var present: Set<Limit.Window> = []
+            if snapshot.windows.contains(where: { $0.id == "session" }) { present.insert(.fiveHour) }
+            if snapshot.windows.contains(where: { $0.id == "weekly" }) { present.insert(.week) }
+            if !present.isEmpty { gauge.windows = present }
+        }
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             gauge.others = [limit("third-party-weekly", .week, name: "Claude in Antigravity"), limit("third-party-session", .fiveHour, name: "Claude in Antigravity")]

@@ -30,6 +30,8 @@ struct Gauge: Identifiable, Equatable {
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
     var problem: String?
+    /// The limits its plan has. Some plans have only one of the two.
+    var windows: Set<Limit.Window> = [.fiveHour, .week]
 
     var limits: [Limit] { [fiveHour, week] + others }
     var needsSignIn: Bool { problem == Self.signIn }
