@@ -6,13 +6,23 @@ enum DashboardLoader {
     private static let pricing = PricingService()
     private static let hourTokensPrefixBytes = StatKey.hourTokensPrefix.utf8.count
 
-    /// nil until some history has been read.
+    /// nil only if the history store can't be opened.
     static func load(_ range: DashboardRange) async -> DashboardData? {
         guard let store = openStore() else { return nil }
         let since = DayKey.daysAgo(range.rawValue - 1)
-        guard let usage = try? await store.daily(since: since), let stats = try? await store.stats(since: since),
-              !usage.isEmpty else { return nil }
+        guard let usage = try? await store.daily(since: since), let stats = try? await store.stats(since: since) else { return nil }
+        if usage.isEmpty { return empty(range: range) }
         return build(usage: usage, stats: stats, prices: await pricing.refreshIfNeeded(), range: range)
+    }
+
+    static func empty(range: DashboardRange, now: Date = Date(), calendar: Calendar = .current) -> DashboardData {
+        let today = calendar.startOfDay(for: now)
+        let days = (0..<range.rawValue).compactMap { i in
+            calendar.date(byAdding: .day, value: i - range.rawValue + 1, to: today).map {
+                DashboardData.Day(date: $0, weekday: (calendar.component(.weekday, from: $0) + 5) % 7)
+            }
+        }
+        return DashboardData(range: range, days: days)
     }
 
     private static func openStore() -> UsageStore? {

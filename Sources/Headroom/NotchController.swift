@@ -39,8 +39,8 @@ final class NotchController {
             guard let self, isShown, !state.isGreeting else { return }
             let hover = target(at: point)
             if state.hover != hover { state.hover = hover }
-            let gauge = gauge(at: point)
-            if state.pointed != gauge { state.pointed = gauge }
+            let pointed = GlanceShell.pointed(atPanel: point, gauges: model.visibleGauges, width: state.content.width)
+            if state.pointed != pointed { state.pointed = pointed }
         }
         panel.sensor.onClick = { [weak self] point in
             guard let self, isShown else { return }
@@ -63,14 +63,10 @@ final class NotchController {
     /// The views never get the mouse, so this decides what a point in the panel means.
     private func target(at point: CGPoint) -> GlanceHover {
         // Signing in or setting up happens in Settings, so that's where a gauge asking for it leads.
-        if let id = gauge(at: point), model.visibleGauges.first(where: { $0.id == id })?.opensSettings == true { return .settings }
+        if GlanceShell.gauge(atPanel: point, gauges: model.visibleGauges, width: state.content.width)?.opensSettings == true { return .settings }
         return GlanceView.target(
-            at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: panel.frame.height - point.y), notchHeight: state.notch.height)
-    }
-
-    private func gauge(at point: CGPoint) -> Gauge.ID? {
-        let gauges = model.visibleGauges
-        return GlanceShell.gauge(atPanel: point, count: gauges.count).map { gauges[$0].id }
+            at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: panel.frame.height - point.y),
+            width: state.content.width, notchHeight: state.notch.height)
     }
 
     private func pointerEntered() {
@@ -265,8 +261,16 @@ struct GlanceShell: View {
     static let flare: CGFloat = 8
 
     /// Which gauge is at a point measured from the open panel's bottom left.
-    static func gauge(atPanel point: CGPoint, count: Int) -> Int? {
-        GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), count: count)
+    static func gauge(atPanel point: CGPoint, count: Int, width: CGFloat = GlanceView.width) -> Int? {
+        GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), count: count, width: width)
+    }
+
+    static func gauge(atPanel point: CGPoint, gauges: [Gauge], width: CGFloat = GlanceView.width) -> Gauge? {
+        GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), gauges: gauges, width: width)
+    }
+
+    static func pointed(atPanel point: CGPoint, gauges: [Gauge], width: CGFloat = GlanceView.width) -> Gauge.ID? {
+        GlanceView.pointed(at: CGPoint(x: point.x - flare, y: point.y), gauges: gauges, width: width)
     }
 
     var model: UsageModel

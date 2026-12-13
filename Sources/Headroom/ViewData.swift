@@ -162,15 +162,20 @@ struct Gauge: Identifiable, Equatable {
     var name: String
     var fiveHour: Limit
     var week: Limit
-    /// False when the provider only reports one window, so pointing doesn't flip to a blank gauge.
-    var hasSecondary = true
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
     var problem: ReadingProblem?
     /// When the numbers shown were last read, for saying how old a stale reading is.
     var fetchedAt: Date?
+    /// The limits its plan has. Some plans have only one of the two.
+    var windows: Set<Limit.Window> = [.fiveHour, .week]
 
-    var limits: [Limit] { (hasSecondary ? [fiveHour, week] : [fiveHour]) + others }
+    var limits: [Limit] {
+        var out: [Limit] = []
+        if windows.contains(.fiveHour) { out.append(fiveHour) }
+        if windows.contains(.week) { out.append(week) }
+        return out + others
+    }
     var needsSignIn: Bool { problem?.reason == .signedOut }
     var opensSettings: Bool {
         problem?.reason == .signedOut || problem?.reason == .notInstalled || problem?.reason == .apiKeyOnly
@@ -190,10 +195,7 @@ struct Headline: Equatable {
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
         // Only each app's own live long limits: Claude inside Antigravity has its place in Antigravity's graphic.
-        let weeks: [Limit] = gauges.filter { $0.problem == nil }.compactMap { gauge in
-            if gauge.hasSecondary { return gauge.week }
-            return gauge.fiveHour.window == .week ? gauge.fiveHour : nil
-        }
+        let weeks = gauges.filter { $0.problem == nil && $0.windows.contains(.week) }.map(\.week)
         func subject(for limit: Limit) -> String {
             let period = limit.windowLabel == "Week" ? "week" : limit.windowLabel.lowercased()
             return "\(limit.name)'s \(period)"
@@ -522,6 +524,30 @@ struct DashboardData: Equatable {
     }
 
     var families: [ModelFamily] { familyTotals().map(\.family) }
+
+    /// Whether there is no usage recorded anywhere in this range.
+    var isEmpty: Bool {
+        for day in days {
+            for activity in day.models.values where activity.tokens > 0 || activity.cost > 0 { return false }
+        }
+        return true
+    }
+
+    /// Whether every model with usage in this range belongs to the same maker.
+    /// Decided from the whole range so the line chart never flips while pointing at or opening a day.
+    var isSingleMaker: Bool {
+        var found: Maker?
+        for day in days {
+            for (family, activity) in day.models where activity.tokens > 0 || activity.cost > 0 {
+                let maker = Maker(family)
+                // An unknown model is one more line, not a second supplier.
+                if maker == .other { continue }
+                if let found, found != maker { return false }
+                found = maker
+            }
+        }
+        return found != nil
+    }
 
     /// Tokens by weekday and hour.
     func heat(_ only: ModelFamily? = nil) -> [[Double]] {

@@ -6,14 +6,16 @@ lines (Meters or Rings, chosen in Settings), with the time left until it resets 
 reading is after 30 minutes) and a small mark where steady use would be. Lit segments are white, and
 for the secondary window in the supplier's color. Pointing at one turns it into its secondary limit
 when it has one (weekly, 30-day, etc.); Antigravity's also lights one segment at the level of Claude's
-separate allowance. Only providers found on this Mac show by default. A sentence appears on top only
-when a weekly limit is used up or will run out early, and red only means that. Click anywhere for the
-dashboard, the gear for Settings, or the power button to quit.
+separate allowance. With only one app, its two limits stand side by side (or just the one its plan has),
+so both are in view without pointing, and the week says when it will run out under its own gauge. Only
+providers found on this Mac show by default. A sentence appears on top only when a hidden weekly limit
+is used up or will run out early, and red only means that. Click anywhere for the dashboard, the gear
+for Settings, or the power button to quit.
 
 **Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks
-stacked by model that can show cost or tokens, a model list that filters everything, density by
-weekday and hour, and agent time, tool calls and lines changed. Point at a day to see that day;
-click it to see its hours.
+stacked by model or smooth lines (by maker, or by model when everything in the range comes from one maker) that can
+show cost or tokens, a model list that filters everything, density by weekday and hour, and agent time, tool calls and
+lines changed. Point at a day to see that day; click it to see its hours.
 
 **Settings (the gear):** look (Meters or Rings), palette, chart (Bars or Line), which limits to show,
 their order and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out

@@ -34,16 +34,17 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// One maker's values over a chart's slots, paired with the model family that colours it.
+/// One curve's values over a chart's slots, paired with the model family that colours it.
 struct LineSeries: Equatable {
     var maker: Maker
     var family: ModelFamily
+    var name: String
     var values: [Double]
     var peak: Double
     var total: Double
 }
 
-/// Smooth overlapping curves by maker on the same frame as `BarChart`.
+/// Smooth overlapping curves by maker (or by model when all usage comes from one maker) on the same frame as `BarChart`.
 struct LineChart: View {
     var values: [[ModelFamily: Double]]
     var measure: Measure
@@ -51,15 +52,45 @@ struct LineChart: View {
     var name: (Int) -> String
     @Binding var pointed: Int?
     var open: ((Int) -> Void)?
+    var byModel = false
 
     @State private var progress = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
 
-    static func series(from values: [[ModelFamily: Double]]) -> [LineSeries] {
+    static func series(from values: [[ModelFamily: Double]], byModel: Bool = false) -> [LineSeries] {
         let count = values.count
         guard count > 0 else { return [] }
         let families = ModelFamily.allCases
+        if byModel {
+            var familyValues = Array(repeating: [Double](repeating: 0, count: count), count: families.count)
+            var familyPeaks = [Double](repeating: 0, count: families.count)
+            var familyTotals = [Double](repeating: 0, count: families.count)
+
+            for (i, slot) in values.enumerated() {
+                for (family, raw) in slot {
+                    let v = max(raw, 0)
+                    guard v > 0 else { continue }
+                    let f = family.rawValue
+                    familyValues[f][i] += v
+                    if familyValues[f][i] > familyPeaks[f] { familyPeaks[f] = familyValues[f][i] }
+                    familyTotals[f] += v
+                }
+            }
+
+            var result: [LineSeries] = []
+            result.reserveCapacity(families.count)
+            for family in families {
+                let f = family.rawValue
+                guard familyPeaks[f] > 0 else { continue }
+                result.append(LineSeries(
+                    maker: Maker(family), family: family, name: family.name,
+                    values: familyValues[f], peak: familyPeaks[f], total: familyTotals[f]))
+            }
+            return result
+        }
+
         var familyTotals = [Double](repeating: 0, count: families.count)
         var makerValues = Array(repeating: [Double](repeating: 0, count: count), count: Maker.allCases.count)
         var makerPeaks = [Double](repeating: 0, count: Maker.allCases.count)
@@ -94,7 +125,9 @@ struct LineChart: View {
                     bestFamily = family
                 }
             }
-            result.append(LineSeries(maker: maker, family: bestFamily, values: makerValues[m], peak: makerPeaks[m], total: makerTotals[m]))
+            result.append(LineSeries(
+                maker: maker, family: bestFamily, name: maker.name,
+                values: makerValues[m], peak: makerPeaks[m], total: makerTotals[m]))
         }
         return result
     }
@@ -104,38 +137,42 @@ struct LineChart: View {
     }
 
     var body: some View {
-        let series = Self.series(from: values)
+        let series = Self.series(from: values, byModel: byModel)
         let peak = Self.peakValue(in: series)
         let shown = isSnapshot || reduceMotion ? 1 : progress
         let palette = Preferences.shared.palette
-        let byMaker = Dictionary(uniqueKeysWithValues: series.map { ($0.maker, $0) })
-        let colors = Maker.allCases.map { palette.color(byMaker[$0]?.family ?? $0.fallbackFamily) }
+        let bySlot = Self.slots(from: series, byModel: byModel)
+        let colors: [Color] = byModel
+            ? ModelFamily.allCases.map(palette.color)
+            : Maker.allCases.map { palette.color(bySlot[$0.rawValue]?.family ?? $0.fallbackFamily) }
         // Draw the larger series first so smaller curves stay readable on top.
-        let order = Maker.allCases.sorted { lhs, rhs in
-            let lt = byMaker[lhs]?.total ?? 0
-            let rt = byMaker[rhs]?.total ?? 0
-            return lt != rt ? lt > rt : lhs.rawValue < rhs.rawValue
+        let order = (0..<bySlot.count).sorted { lhs, rhs in
+            let lt = bySlot[lhs]?.total ?? 0
+            let rt = bySlot[rhs]?.total ?? 0
+            return lt != rt ? lt > rt : lhs < rhs
         }
 
         ChartFrame(
             count: values.count, peak: peak, measure: measure, labels: labels, name: name,
-            pointed: $pointed, open: open, baselineAbovePlot: false
+            pointed: $pointed, open: open, baselineAbovePlot: false, subject: byModel ? "model" : "maker"
         ) { size, scale, _ in
-            let heights = Self.normalizedHeights(count: values.count, byMaker: byMaker, top: scale.top)
-            let visibility = Steps(Maker.allCases.map { byMaker[$0] != nil ? 1.0 : 0.0 })
+            let heights = Self.normalizedHeights(count: values.count, bySlot: bySlot, top: scale.top)
+            let visibility = Steps(bySlot.map { $0 != nil ? 1.0 : 0.0 })
+            let dashes = Self.dashes(for: bySlot, byModel: byModel && withoutColor)
             LinePlot(
                 count: values.count, heights: heights, visibility: visibility, progress: shown,
-                colors: colors, order: order, pointed: pointed, plotSize: size)
+                colors: colors, dashes: dashes, order: order, pointed: pointed, plotSize: size)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: values)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: shown)
                 .overlay(alignment: .topTrailing) {
                     if series.count >= 2 {
                         // A quiet key above the top grid line stays clear of nested peaks and dense 90-day spikes.
-                        HStack(spacing: 14) {
-                            ForEach(series, id: \.maker) { item in
+                        HStack(spacing: series.count > 3 ? 11 : 14) {
+                            ForEach(series, id: \.name) { item in
+                                let dash = dashes[byModel ? item.family.rawValue : item.maker.rawValue]
                                 HStack(spacing: 5) {
-                                    Capsule().fill(palette.color(item.family)).frame(width: 10, height: 2)
-                                    Text(item.maker.name)
+                                    KeyStroke(color: palette.color(item.family), dash: dash)
+                                    Text(item.name)
                                 }
                             }
                         }
@@ -150,14 +187,36 @@ struct LineChart: View {
         .onAppear { progress = 1 }
     }
 
-    private static func normalizedHeights(count: Int, byMaker: [Maker: LineSeries], top: Double) -> Steps {
+    /// Distinct stroke patterns when drawing multiple models, ordered by `ModelFamily` so a model keeps
+    /// the same stroke between the full range and an open day. Only for people who ask macOS to
+    /// differentiate without color: solid lines are calmer, and the list beside them names every model.
+    static func dashes(for bySlot: [LineSeries?], byModel: Bool) -> [[CGFloat]] {
+        let empty = Array(repeating: [CGFloat](), count: bySlot.count)
+        guard byModel else { return empty }
+        let active = bySlot.indices.filter { bySlot[$0] != nil }
+        guard active.count >= 2 else { return empty }
+        let patterns: [[CGFloat]] = [[], [6, 4.5], [0.5, 4.5], [6, 4, 0.5, 4], [10, 4.5], [3, 4]]
+        var result = empty
+        for (rank, slot) in active.enumerated() {
+            result[slot] = patterns[min(rank, patterns.count - 1)]
+        }
+        return result
+    }
+
+    private static func slots(from series: [LineSeries], byModel: Bool) -> [LineSeries?] {
+        var result = [LineSeries?](repeating: nil, count: byModel ? ModelFamily.allCases.count : Maker.allCases.count)
+        for item in series { result[byModel ? item.family.rawValue : item.maker.rawValue] = item }
+        return result
+    }
+
+    private static func normalizedHeights(count: Int, bySlot: [LineSeries?], top: Double) -> Steps {
         guard count > 0, top > 0 else { return Steps() }
-        var flat = [Double](repeating: 0, count: Maker.allCases.count * count)
-        for maker in Maker.allCases {
-            guard let s = byMaker[maker] else { continue }
-            let base = maker.rawValue * count
+        var flat = [Double](repeating: 0, count: bySlot.count * count)
+        for (slot, item) in bySlot.enumerated() {
+            guard let item else { continue }
+            let base = slot * count
             for i in 0..<count {
-                flat[base + i] = min(max(s.values[i] / top, 0), 1)
+                flat[base + i] = min(max(item.values[i] / top, 0), 1)
             }
         }
         return Steps(flat)
@@ -261,13 +320,36 @@ enum MonotoneSpline {
     }
 }
 
+private struct KeyStroke: View {
+    var color: Color
+    var dash: [CGFloat]
+
+    var body: some View {
+        if dash.isEmpty {
+            Capsule().fill(color).frame(width: 10, height: 2)
+        } else {
+            let isDashDot = dash.count > 2
+            Canvas { context, size in
+                let y = size.height / 2
+                var p = Path()
+                p.move(to: CGPoint(x: 1.5, y: y))
+                p.addLine(to: CGPoint(x: size.width - 1.5, y: y))
+                let keyDash: [CGFloat] = isDashDot ? [5, 4, 0.5, 4] : dash[0] <= 1 ? [0.5, 4.5] : [4.5, 4.5]
+                context.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: keyDash))
+            }
+            .frame(width: isDashDot ? 16 : 14, height: 4)
+        }
+    }
+}
+
 private struct LinePlot: View, Animatable {
     var count: Int
     var heights: Steps
     var visibility: Steps
     var progress: Double
     var colors: [Color]
-    var order: [Maker]
+    var dashes: [[CGFloat]]
+    var order: [Int]
     var pointed: Int?
     var plotSize: CGSize
 
@@ -296,6 +378,7 @@ private struct LinePlot: View, Animatable {
 
                     struct Drawn {
                         var color: Color
+                        var dash: [CGFloat]
                         var opacity: Double
                         var points: [CGPoint]
                         var segments: [CubicSegment]
@@ -305,11 +388,10 @@ private struct LinePlot: View, Animatable {
                     var drawn: [Drawn] = []
                     drawn.reserveCapacity(order.count)
 
-                    for maker in order {
-                        let m = maker.rawValue
-                        let opacity = m < visibility.values.count ? min(max(visibility.values[m], 0), 1) : 0
+                    for slotIndex in order {
+                        let opacity = slotIndex < visibility.values.count ? min(max(visibility.values[slotIndex], 0), 1) : 0
                         guard opacity > 0.005 else { continue }
-                        let base = m * count
+                        let base = slotIndex * count
                         var pts: [CGPoint] = []
                         pts.reserveCapacity(count)
                         var minY = baseline
@@ -321,7 +403,7 @@ private struct LinePlot: View, Animatable {
                             pts.append(CGPoint(x: x, y: y))
                             if y < minY { minY = y }
                         }
-                        drawn.append(Drawn(color: colors[m], opacity: opacity, points: pts, segments: MonotoneSpline.segments(for: pts), minY: minY))
+                        drawn.append(Drawn(color: colors[slotIndex], dash: dashes[slotIndex], opacity: opacity, points: pts, segments: MonotoneSpline.segments(for: pts), minY: minY))
                     }
 
                     // Left-to-right entrance clip for fills and strokes.
@@ -345,7 +427,7 @@ private struct LinePlot: View, Animatable {
                             ])
                             layer.fill(fill, with: .linearGradient(gradient, startPoint: CGPoint(x: 0, y: max(item.minY, 0)), endPoint: CGPoint(x: 0, y: baseline)))
                             let stroke = MonotoneSpline.strokePath(for: item.segments)
-                            layer.stroke(stroke, with: .color(item.color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                            layer.stroke(stroke, with: .color(item.color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: item.dash))
                         }
                     }
 

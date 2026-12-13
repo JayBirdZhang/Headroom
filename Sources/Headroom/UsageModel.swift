@@ -22,6 +22,7 @@ final class UsageModel {
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
+    private(set) var isReadingHistory = false
     private(set) var gemini = GeminiState.off
     private(set) var problems: [ProviderID: ReadingProblem] = [:]
     private(set) var knownProviders: Set<ProviderID> = []
@@ -411,6 +412,7 @@ final class UsageModel {
 
     func openDashboard() {
         guard !isDemo else { return }
+        if dashboard == nil { isReadingHistory = true }
         Task {
             await loadDashboard()
             if importing == nil { readHistory() }
@@ -419,10 +421,12 @@ final class UsageModel {
 
     /// Reading runs in a child process, so its memory goes back to the system when it ends.
     private func readHistory() {
+        isReadingHistory = true
         importing = Task {
             let succeeded = await HistoryImport.run { done in self.importProgress = done }
             if succeeded { UserDefaults.standard.set(Date(), forKey: "historyReadAt") }
             importProgress = nil
+            isReadingHistory = false
             importing = nil
             guard succeeded else { return }
             if isDashboardOpen { await loadDashboard() }
@@ -437,7 +441,10 @@ final class UsageModel {
         guard !isDemo else { return }
         let range = range
         let data = await Task.detached(priority: .userInitiated) { await DashboardLoader.load(range) }.value
-        if range == self.range, isDashboardOpen { dashboard = data }
+        if range == self.range, isDashboardOpen {
+            dashboard = data
+            if importing == nil { isReadingHistory = false }
+        }
     }
 }
 
@@ -545,25 +552,31 @@ struct LimitCache: Codable {
 
         let primary: Limit
         let secondary: Limit
-        let hasSecondary: Bool
+        let present: Set<Limit.Window>
         if mainWindows.count >= 2, let snapshot {
             primary = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now)
             secondary = Self.limit(snapshot, window: mainWindows[1], name: source.name, id: "\(source.id).\(mainWindows[1].id)", now: now)
-            hasSecondary = true
+            present = [.fiveHour, .week]
         } else if mainWindows.count == 1, let snapshot {
             let only = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now)
-            primary = only
-            secondary = only.window == .week ? only : Limit(id: "\(source.id).weekly", name: source.name, window: .week)
-            hasSecondary = false
+            if only.window == .week {
+                primary = Limit(id: "\(source.id).session", name: source.name, window: .fiveHour)
+                secondary = only
+                present = [.week]
+            } else {
+                primary = only
+                secondary = Limit(id: "\(source.id).weekly", name: source.name, window: .week)
+                present = [.fiveHour]
+            }
         } else {
             primary = Limit(id: "\(source.id).session", name: source.name, window: .fiveHour)
             secondary = Limit(id: "\(source.id).weekly", name: source.name, window: .week)
-            hasSecondary = true
+            present = [.fiveHour, .week]
         }
 
         var gauge = Gauge(
-            id: source.id, name: source.name, fiveHour: primary, week: secondary, hasSecondary: hasSecondary,
-            problem: problems[source.provider], fetchedAt: snapshot?.fetchedAt)
+            id: source.id, name: source.name, fiveHour: primary, week: secondary,
+            problem: problems[source.provider], fetchedAt: snapshot?.fetchedAt, windows: present)
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             func named(_ windowID: String, _ kind: Limit.Window) -> Limit {

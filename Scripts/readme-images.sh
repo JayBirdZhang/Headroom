@@ -12,6 +12,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/shots" docs/images
 
 swift build --product Headroom
+BIN_DIR="$(swift build --show-bin-path)"
 cat > "$WORK/no-logins.sb" <<SB
 (version 1)
 (allow default)
@@ -21,7 +22,7 @@ cat > "$WORK/no-logins.sb" <<SB
 (allow file-read* (subpath "$PWD") (subpath "$WORK"))
 SB
 env -i PATH=/usr/bin:/bin HOME="$WORK/home" CFFIXED_USER_HOME="$WORK/home" TMPDIR="$WORK/" \
-  sandbox-exec -f "$WORK/no-logins.sb" "$(swift build --show-bin-path)/Headroom" --snapshot "$WORK/shots" --clear
+  sandbox-exec -f "$WORK/no-logins.sb" "$BIN_DIR/Headroom" --snapshot "$WORK/shots" --clear
 
 sips -s format png -Z 256 Resources/AppIcon.icns --out docs/images/icon.png >/dev/null
 swift Scripts/readme-images.swift "$WORK/shots" docs/images

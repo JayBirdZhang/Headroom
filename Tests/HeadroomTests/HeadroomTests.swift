@@ -1020,6 +1020,7 @@ private struct StubUsageProvider: UsageProvider {
     // Used up when last seen, but that window ends before the glance opens.
     var cache = LimitCache()
     cache.snapshots[.claude] = reading(100, resets: 0.2)
+    cache.everFound = [.claude, .antigravity]
     let model = UsageModel(limits: cache, makeProviders: { _, _ in
         [(StubUsageProvider(id: .claude) {
             try await Task.sleep(for: .milliseconds(150))
@@ -1284,45 +1285,49 @@ private struct StubUsageProvider: UsageProvider {
     #expect(codexSource.isBeta)
     #expect(LimitCache.sources.filter { $0.provider != .codex }.allSatisfy { !$0.isBeta })
 
-    // 1. 30-day-only Codex plan: shows 30 days immediately, never "Reading", warns truthfully.
+    // 1. 30-day-only Codex plan: shows 30 days immediately via Gauge.windows == [.week], never "Reading", warns truthfully.
     var monthly = LimitCache()
     monthly.snapshots[.codex] = ProviderSnapshot(
         provider: .codex, plan: "Free",
         windows: [LimitWindow(id: "primary", title: "30-day", usedPercent: 80, resetsAt: now + 15 * 86400, durationSeconds: 30 * 86400)],
         fetchedAt: now)
     let monthlyGauge = try #require(monthly.gauges(now: now).first)
-    #expect(!monthlyGauge.hasSecondary)
-    #expect(monthlyGauge.fiveHour.used == 0.8)
-    #expect(monthlyGauge.fiveHour.windowLabel == "30 days")
-    #expect(monthlyGauge.status(week: false, now: now) != "Reading")
-    #expect(monthlyGauge.status(week: true, now: now) == monthlyGauge.status(week: false, now: now))
+    #expect(monthlyGauge.windows == [.week])
+    #expect(monthlyGauge.week.used == 0.8)
+    #expect(monthlyGauge.week.windowLabel == "30 days")
+    let monthlyDials = Dial.make([monthlyGauge])
+    #expect(monthlyDials.count == 1 && monthlyDials[0].window == .week && monthlyDials[0].inView)
+    #expect(monthlyDials[0].status(pointed: nil, now: now) != "Reading")
+    #expect(monthlyDials[0].status(pointed: monthlyGauge.id, now: now) == monthlyDials[0].status(pointed: nil, now: now))
     let monthlyHeadline = Headline.make([monthlyGauge], now: now)
     #expect(monthlyHeadline.subject == "Codex's 30 days")
     let monthlyAlerts = Alerts.due([monthlyGauge], sent: [:])
     #expect(monthlyAlerts.count == 1)
     #expect(Alerts.text(for: monthlyAlerts[0].0, now: now).body.contains("30 days limit"))
 
-    // 2. Weekly-only Codex plan: shows Week in primary position, never "Reading".
+    // 2. Weekly-only Codex plan: shows Week via Gauge.windows == [.week], never "Reading".
     var weeklyOnly = LimitCache()
     weeklyOnly.snapshots[.codex] = ProviderSnapshot(
         provider: .codex, plan: "Plus",
         windows: [LimitWindow(id: "weekly", title: "Weekly", usedPercent: 45, resetsAt: now + 4 * 86400, durationSeconds: 7 * 86400)],
         fetchedAt: now)
     let weeklyGauge = try #require(weeklyOnly.gauges(now: now).first)
-    #expect(!weeklyGauge.hasSecondary)
-    #expect(weeklyGauge.fiveHour.used == 0.45 && weeklyGauge.fiveHour.windowLabel == "Week")
-    #expect(weeklyGauge.status(week: false, now: now) == "Resets in 4 days")
+    #expect(weeklyGauge.windows == [.week])
+    #expect(weeklyGauge.week.used == 0.45 && weeklyGauge.week.windowLabel == "Week")
+    let weeklyDial = try #require(Dial.make([weeklyGauge]).first)
+    #expect(weeklyDial.window == .week && weeklyDial.status(pointed: nil, now: now) == "Resets in 4 days")
 
-    // 3. 5-hour-only Codex plan: shows 5 hours, hovering does not flip to a blank "Reading" gauge.
+    // 3. 5-hour-only Codex plan: shows 5 hours via Gauge.windows == [.fiveHour], hovering does not flip to a blank "Reading" gauge.
     var fiveOnly = LimitCache()
     fiveOnly.snapshots[.codex] = ProviderSnapshot(
         provider: .codex, plan: "Team",
         windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 30, resetsAt: now + 2 * 3600, durationSeconds: 5 * 3600)],
         fetchedAt: now)
     let fiveGauge = try #require(fiveOnly.gauges(now: now).first)
-    #expect(!fiveGauge.hasSecondary)
+    #expect(fiveGauge.windows == [.fiveHour])
     #expect(fiveGauge.fiveHour.used == 0.3 && fiveGauge.fiveHour.windowLabel == "5 hours")
-    #expect(fiveGauge.status(week: true, now: now) == "Resets in 2 hr")
+    let fiveDial = try #require(Dial.make([fiveGauge]).first)
+    #expect(fiveDial.window == .fiveHour && fiveDial.status(pointed: fiveGauge.id, now: now) == "Resets in 2 hr")
     #expect(Headline.make([fiveGauge], now: now).isEmpty)
 
     // 4. 5-hour + 30-day plan: primary is 5 hours, secondary is 30 days.
@@ -1335,7 +1340,7 @@ private struct StubUsageProvider: UsageProvider {
         ],
         fetchedAt: now)
     let twoGauge = try #require(twoWindow.gauges(now: now).first)
-    #expect(twoGauge.hasSecondary)
+    #expect(twoGauge.windows == [.fiveHour, .week])
     #expect(twoGauge.fiveHour.windowLabel == "5 hours" && twoGauge.fiveHour.used == 0.15)
     #expect(twoGauge.week.windowLabel == "30 days" && twoGauge.week.used == 0.50)
 }
@@ -1467,4 +1472,159 @@ private struct StubUsageProvider: UsageProvider {
 
     let signedOutCodex = ReadingProblem(.signedOut).settingsDetail(for: .codex, now: now)
     #expect(signedOutCodex.contains("auth.json"))
+}
+
+@MainActor @Test func oneProviderShowsItsFiveHoursAndWeekSideBySide() {
+    let now = parseISODate("2026-12-11T12:00:00Z")!
+    let samples = Snapshot.sampleGauges(now)
+    var claude = samples[0]
+    claude.week.used = 0.8
+    claude.week.runsOutAt = now + 2 * 86400
+
+    // One provider with both windows splits into a pair; no sentence on top because the week is in view.
+    let pair = Dial.make([claude])
+    #expect(pair.count == 2 && Dial.arePair(pair))
+    #expect(pair.map(\.window) == [.fiveHour, .week])
+    #expect(pair.allSatisfy { $0.inView })
+    #expect(GlanceView.headline([claude], now: now).isEmpty)
+    #expect(GlanceView.size(for: [claude], notchHeight: 32).height == GlanceView.plainHeight)
+    #expect(pair[1].status(pointed: nil, now: now) == "Runs out in 2 days")
+    #expect(pair[1].warns(pointed: nil))
+
+    // A provider that lacks a week or lacks five hours gets only the one gauge it has.
+    var fiveHourOnly = claude
+    fiveHourOnly.windows = [.fiveHour]
+    let only5 = Dial.make([fiveHourOnly])
+    #expect(only5.count == 1 && !Dial.arePair(only5) && only5[0].window == .fiveHour)
+
+    var weekOnly = claude
+    weekOnly.windows = [.week]
+    let onlyWeek = Dial.make([weekOnly])
+    #expect(onlyWeek.count == 1 && !Dial.arePair(onlyWeek) && onlyWeek[0].window == .week)
+    #expect(onlyWeek[0].status(pointed: nil, now: now) == "Runs out in 2 days" && onlyWeek[0].warns(pointed: nil))
+
+    // Two or more providers stay one gauge per provider and keep the top sentence for a pressing week.
+    let multi = Dial.make([claude, samples[1]])
+    #expect(multi.count == 2 && !Dial.arePair(multi))
+    #expect(multi.allSatisfy { $0.window == nil && !$0.inView })
+    #expect(!GlanceView.headline([claude, samples[1]], now: now).isEmpty)
+
+    // VoiceOver speaks each dial's own window, includes Claude-in-Antigravity only on its week, and names problems cleanly.
+    let antigravityPair = Dial.make([samples[2]])
+    #expect(!GaugeColumn.spoken(antigravityPair[0]).contains("Claude"))
+    #expect(GaugeColumn.spoken(antigravityPair[1]).contains("Claude 50% of its week"))
+    let signedOut = makeGauge(problem: ReadingProblem(.signedOut))
+    #expect(GaugeColumn.spoken(Dial.make([signedOut])[0]) == "Sign in")
+    #expect(!signedOut.warns(week: false, inView: true))
+
+    // LimitCache derives windows from whichever limits a snapshot actually contains.
+    var cache = LimitCache()
+    cache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [
+        LimitWindow(id: "session", title: "5-hour", usedPercent: 20, resetsAt: now + 3600, durationSeconds: 5 * 3600),
+    ], fetchedAt: now)
+    let fromCache = cache.gauges(now: now).first { $0.id == "claude" }
+    #expect(fromCache?.windows == [.fiveHour])
+}
+
+@MainActor @Test func hitAreasMatchOneProviderPairsAndMultipleWidths() {
+    let now = Date()
+    let samples = Snapshot.sampleGauges(now)
+    let claude = samples[0]
+    let middle: CGFloat = 100
+    let pairLeft = (GlanceView.width - 2 * GaugeRow.pairPitch) / 2
+    let pairRight = pairLeft + 2 * GaugeRow.pairPitch
+
+    // Pair hit-testing covers both dials and excludes the side margins and bar.
+    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft - 1, y: middle), gauges: [claude]) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft + 1, y: middle), gauges: [claude])?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: GlanceView.width / 2, y: middle), gauges: [claude])?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: pairRight - 1, y: middle), gauges: [claude])?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: pairRight + 1, y: middle), gauges: [claude]) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: GlanceView.width / 2, y: GlanceView.plainHeight + 1), gauges: [claude]) == nil)
+
+    // Pointing never swaps a one-provider pair or a single-window dial.
+    #expect(GlanceView.pointed(at: CGPoint(x: GlanceView.width / 2, y: middle), gauges: [claude]) == nil)
+    #expect(GlanceShell.pointed(atPanel: CGPoint(x: GlanceView.width / 2 + GlanceShell.flare, y: middle), gauges: [claude]) == nil)
+
+    var singleWindow = samples[1]
+    singleWindow.windows = [.fiveHour]
+    let mixed = [claude, singleWindow]
+    #expect(GlanceView.pointed(at: CGPoint(x: 100, y: middle), gauges: mixed) == "claude")
+    #expect(GlanceView.pointed(at: CGPoint(x: 300, y: middle), gauges: mixed) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: 300, y: middle), gauges: mixed)?.id == "gemini")
+
+    // Top bar targets stay aligned at any width.
+    let narrow: CGFloat = 340
+    let dashMid = (GlanceView.dashboardRange(width: narrow).lowerBound + GlanceView.dashboardRange(width: narrow).upperBound) / 2
+    #expect(GlanceView.target(at: CGPoint(x: dashMid, y: 16), width: narrow, notchHeight: 32) == .dashboard)
+    #expect(GlanceView.target(at: CGPoint(x: 25, y: 16), width: narrow, notchHeight: 32) == .quit)
+    #expect(GlanceView.target(at: CGPoint(x: 53, y: 16), width: narrow, notchHeight: 32) == .settings)
+}
+
+@MainActor @Test func greetingFollowsOneProviderRuleAndMatchesAppKitPixels() throws {
+    let prefs = Preferences.shared
+    prefs.isTemporary = true
+    prefs.palette = .makers
+    let claude = Snapshot.sampleGauges(Date())[0]
+
+    // One provider: 5h white, week in supplier color.
+    let cols = Greeting.columns(for: [claude])
+    #expect(cols.count == 2)
+    #expect(cols[0].hex == nil && cols[1].hex == claude.accent)
+
+    // Three providers: 3 white columns.
+    let multiCols = Greeting.columns(for: Snapshot.sampleGauges(Date()))
+    #expect(multiCols.count == 3 && multiCols.allSatisfy { $0.hex == nil })
+
+    // AppKit GreetingPanelView matches SwiftUI Greeting for one provider too.
+    let notch = CGSize(width: 185, height: 32)
+    let state = GlanceState()
+    state.notch = notch
+    state.content = Greeting.size
+    state.isGreeting = true
+    state.isOpen = true
+    let swiftUIView = GlanceShell(model: UsageModel(showing: [claude]), state: state)
+        .frame(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
+        .environment(\.isSnapshot, true)
+        .environment(\.colorScheme, .dark)
+    let renderer = ImageRenderer(content: swiftUIView)
+    renderer.scale = 2
+    let swiftUIImg = try #require(renderer.cgImage)
+
+    let panelView = GreetingPanelView(gauges: [claude], notch: notch, backingScale: 2)
+    panelView.setOpen(true, animated: false)
+    let appKitImg = try #require(panelView.renderCGImage(scale: 2))
+    #expect(swiftUIImg.width == appKitImg.width && swiftUIImg.height == appKitImg.height)
+
+    // Compare rendered pixels.
+    let w = swiftUIImg.width, h = swiftUIImg.height
+    func rgba(_ cg: CGImage) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return data
+    }
+    let a = rgba(swiftUIImg), b = rgba(appKitImg)
+    var sum = 0
+    for i in 0..<a.count { sum += abs(Int(a[i]) - Int(b[i])) }
+    let mae = Double(sum) / Double(a.count)
+    #expect(mae < 0.5, "One-provider AppKit greeting diverged from SwiftUI: MAE=\(mae)")
+}
+
+@Test func heatGridDetectsSingleModel() {
+    let day = Date(timeIntervalSince1970: 1_700_000_000)
+    var opus = Activity(cost: 5, tokens: 1000)
+    opus.hours[10] = 1000
+    var sonnet = Activity(cost: 2, tokens: 500)
+    sonnet.hours[11] = 500
+
+    let single = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0, models: [.opus: opus])], only: nil)
+    #expect(single.singleFamily == .opus)
+
+    let multi = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0, models: [.opus: opus, .sonnet: sonnet])], only: nil)
+    #expect(multi.singleFamily == nil)
+
+    let empty = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0)], only: nil)
+    #expect(empty.singleFamily == nil)
 }
