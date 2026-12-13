@@ -36,7 +36,7 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Time left, not clock times.** "Resets in 1 hr 30 min". Forecasts are rounder, because they are guesses.
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current
-  levels.
+  levels. The first time, the welcome window comes first and shrinks into the notch, and then it says hello.
 - **A choice of looks is shown, not named.** The first-run window and Settings draw each look in a card of its own, so it's clear there
   are others. The chosen one has a brighter outline and a check.
 - **The icon is a gauge.** It swings out of the corner in the five Makers colors, a little brighter than in the app. The blocks before the

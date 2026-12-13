@@ -24,7 +24,7 @@ Read `docs/PLAN.md` before you start.
 - Say it in fewer words, in the app and in the README, and leave out what isn't needed. Keep what matters.
 - It has to suit someone with one provider as well as someone with all of them.
 - No release may be slower, heavier or bigger than the last without a reason written down. Measure with
-  `Scripts/bench` before and after.
+  `Scripts/bench` and make a disk image before a release, not for every change.
 - Every parsing or pricing change comes with a test. `swift test` must pass.
 
 Headroom is GPL-3.0-or-later (`LICENSE`). The data code started as a copy of Tinybar (MIT): keep its notice, and

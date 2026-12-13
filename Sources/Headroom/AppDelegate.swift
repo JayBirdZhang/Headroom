@@ -17,10 +17,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-        if FirstRun.isDue {
-            // Once the hello is back in the notch.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [self] in openFirstRun() }
-        }
         // Dark, like the notch it belongs to.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         _ = alerts
@@ -39,7 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
         updates?.isGlanceOpen = { [weak self] in self?.notch?.isShowingPanel ?? false }
         notch?.onClosed = { [weak self] in self?.updates?.installIfClosed() }
-        if !Updates.isFirstLaunchAfterUpdate() { notch?.greet() }
+        let isUpdate = Updates.isFirstLaunchAfterUpdate()
+        // The hello waits for that window to go into the notch, so it's clear that this is where the app went.
+        if FirstRun.isDue { openFirstRun() } else if !isUpdate { notch?.greet() }
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
         if CommandLine.arguments.contains("--check-updates") { updates?.checkNow() }
@@ -69,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.detectProviders()
         if settings == nil {
             var view = SettingsView(model: model, alerts: alerts, updates: updates)
-            view.room = view.room(on: NSScreen.main?.visibleFrame.height ?? .infinity)
+            view.height = 600
             settings = makeWindow(view, title: "Headroom Settings")
         }
         show(settings)
@@ -78,8 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func openFirstRun() {
         if model.isDemo { Preferences.shared.isTemporary = true } else { UserDefaults.standard.set(true, forKey: FirstRun.shown) }
         model.detectProviders()
-        firstRun = makeWindow(FirstRunView(model: model) { [weak self] in self?.firstRun?.close() }, title: "Headroom")
+        firstRun = makeWindow(FirstRunView(model: model) { [weak self] in self?.finishFirstRun() }, title: "Headroom")
         show(firstRun)
+    }
+
+    private func finishFirstRun() {
+        guard let window = firstRun else { return }
+        guard let screen = NotchController.screen, let flight = NotchFlight(of: window, to: screen.topCentre(screen.notchSize)) else { return window.close() }
+        // Closing it any other way says hello at once.
+        firstRun = nil
+        flight.start(closing: window) { [weak self] in self?.notch?.greet() }
     }
 
     private func makeWindow(_ view: some View, title: String) -> NSWindow {
@@ -108,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             settings = nil
         } else if notification.object as? NSWindow === firstRun {
             firstRun = nil
-        } else {
+            notch?.greet()
+        } else if notification.object as? NSWindow === dashboard {
             dashboard = nil
             model.isDashboardOpen = false
         }

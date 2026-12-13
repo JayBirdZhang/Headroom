@@ -18,12 +18,12 @@ or by model when everything in the range comes from one maker; Line by default, 
 that can show cost or tokens, a model list that filters everything, density by weekday and hour, and agent
 time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
 
-**Settings (the gear):** look (Rings or Meters) and chart (Line or Bars), each drawn in a card, palette, which limits to
+**Settings (the gear, a short window that scrolls):** look (Rings or Meters) and chart (Line or Bars), each drawn in a card, palette, which limits to
 show, their order (drag a row, or hold ⌘ and drag a gauge in the glance) and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out
 from behind the notch, open at login, updates, and reporting a bug (pre-filled GitHub issue or Google Form, shown
 and editable before opening the browser).
 
-**First run (once, after the hello):** where the app lives (the notch, or the top edge without one), Rings or Meters and
+**First run (once, before the hello, which comes out of the notch once the window has shrunk into it):** where the app lives (the notch, or the top edge without one), Rings or Meters and
 Line or Bars drawn side by side with made-up numbers, what was found on this Mac, a button to sign in to Gemini, and open
 at login. Looking for providers only checks for files. Nothing reads a login until the glance opens, and Claude's is read
 through `security`, which Claude Code already allows, so macOS normally asks nothing; the window says it may. It shows

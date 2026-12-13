@@ -118,7 +118,9 @@ enum Snapshot {
         preferences.palette = .makers
         preferences.chart = .line
         preferences.layout = .rings
-        writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com")), updates: Updates(showing: "1.0")), to: folder, "settings")
+        for (name, height) in [("settings", 600), ("settings-all", nil)] as [(String, CGFloat?)] {
+            writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com")), updates: Updates(showing: "1.0"), height: height), to: folder, name)
+        }
         for layout in GlanceLayout.allCases {
             preferences.layout = layout
             for gauge in sampleGauges(now) {

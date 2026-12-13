@@ -7,8 +7,8 @@ struct SettingsView: View {
     var model: UsageModel
     var alerts: Alerts?
     var updates: Updates?
-    /// On a screen that's too small for all of it, the height there is. The page scrolls then.
-    var room: CGFloat?
+    /// The window's. The page scrolls under its title then; without one it's all there.
+    var height: CGFloat?
     @Bindable private var preferences = Preferences.shared
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
@@ -19,17 +19,27 @@ struct SettingsView: View {
     @State private var showingBugReport = false
 
     var body: some View {
-        if let room { ScrollView { page }.frame(height: room).background(.black) } else { page }
+        if let height {
+            VStack(alignment: .leading, spacing: 0) {
+                title.padding(EdgeInsets(top: 12, leading: 32, bottom: 14, trailing: 32))
+                line
+                ScrollView { page }
+            }
+            .frame(height: height)
+            .background { Color.black.ignoresSafeArea() }
+            .movesWindow()
+        } else {
+            page
+        }
     }
 
-    /// Nothing when all of it fits, with space for a row or two to grow a second line.
-    func room(on height: CGFloat) -> CGFloat? {
-        NSHostingController(rootView: self).view.fittingSize.height + 24 > height ? height : nil
+    private var title: some View {
+        Text("Settings").font(.figure(22)).foregroundStyle(Surface.primary).accessibilityAddTraits(.isHeader)
     }
 
     private var page: some View {
         WindowPage {
-            Text("Settings").font(.figure(22)).accessibilityAddTraits(.isHeader)
+            if height == nil { title }
             VStack(alignment: .leading, spacing: 10) {
                 LookCards(model: model, isCompact: true)
                 HStack(spacing: 5) {
@@ -110,7 +120,7 @@ struct SettingsView: View {
                     row
                     line.opacity(drag?.isLast(source.id) ?? (source.id == found.last?.id) ? 0 : 1)
                 }
-                .reorders(source.id, drag, .vertical)
+                .reorders(source.id, .vertical) { drag }
             }
 
             if !others.isEmpty {
@@ -224,7 +234,7 @@ struct SettingsView: View {
                 model.moveProvider(source.id, to: dropped.ids[dropped.target])
             }
             if reduceMotion { return settle() }
-            withAnimation(.easeOut(duration: 0.15)) { drag?.move(by: dropped.rest) } completion: { settle() }
+            withAnimation(.reorder) { drag?.move(by: dropped.rest) } completion: { settle() }
         }
     }
 
@@ -435,7 +445,7 @@ private struct PaletteCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .onHover { isPointed = $0 }
+        .pointed($isPointed)
         .animation(.easeOut(duration: 0.12), value: isPointed)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
