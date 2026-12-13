@@ -25,7 +25,7 @@ pointer is where steady use would be by now: below it, you have room to spare. M
 
 ## Features
 
-- **Every limit at a glance.** Five-hour limits first. Point at one to see its week.
+- **Every limit at a glance.** Five-hour limits first. Point at one to see its week. With one provider, both are in view.
 - **Pace, not just percent.** The mark shows whether you're ahead of steady use or behind it.
 - **Speaks up only when it matters.** Color and a short warning appear when a limit is used up or will run out early.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
@@ -36,12 +36,18 @@ pointer is where steady use would be by now: below it, you have room to spare. M
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/glance-week.png" alt="Antigravity's meter showing its weekly limit"></td>
-    <td width="33%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
-    <td width="33%"><img src="docs/images/glance-rings.png" alt="The same limits drawn as rings"></td>
+    <td width="50%"><img src="docs/images/glance-one.png" alt="Claude's five-hour and weekly limits side by side when it's the only provider"></td>
+    <td width="50%"><img src="docs/images/glance-week.png" alt="Antigravity's meter showing its weekly limit"></td>
   </tr>
   <tr>
+    <td align="center">One provider: five hours and week side by side</td>
     <td align="center">Point at a limit for its week</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
+    <td width="50%"><img src="docs/images/glance-rings.png" alt="The same limits drawn as rings"></td>
+  </tr>
+  <tr>
     <td align="center">A warning when you need one</td>
     <td align="center">Rings instead of meters</td>
   </tr>
@@ -63,7 +69,7 @@ pick a model to see it alone.
   </tr>
   <tr>
     <td align="center">One day, hour by hour</td>
-    <td align="center">A line for each maker</td>
+    <td align="center">A line for each maker, or each model with one</td>
   </tr>
 </table>
 

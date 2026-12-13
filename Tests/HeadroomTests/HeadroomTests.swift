@@ -1026,3 +1026,158 @@ private struct StubUsageProvider: UsageProvider {
     #expect(controller.heights.panel == GlanceView.sentenceHeight + notch && controller.heights.content == controller.heights.panel)
     controller.close()
 }
+
+@MainActor @Test func oneProviderShowsItsFiveHoursAndWeekSideBySide() {
+    let now = parseISODate("2026-12-11T12:00:00Z")!
+    let samples = Snapshot.sampleGauges(now)
+    var claude = samples[0]
+    claude.week.used = 0.8
+    claude.week.runsOutAt = now + 2 * 86400
+
+    // One provider with both windows splits into a pair; no sentence on top because the week is in view.
+    let pair = Dial.make([claude])
+    #expect(pair.count == 2 && Dial.arePair(pair))
+    #expect(pair.map(\.window) == [.fiveHour, .week])
+    #expect(pair.allSatisfy { $0.inView })
+    #expect(GlanceView.headline([claude], now: now).isEmpty)
+    #expect(GlanceView.size(for: [claude], notchHeight: 32).height == GlanceView.plainHeight)
+    #expect(pair[1].status(pointed: nil, now: now) == "Runs out in 2 days")
+    #expect(pair[1].warns(pointed: nil))
+
+    // A provider that lacks a week or lacks five hours gets only the one gauge it has.
+    var fiveHourOnly = claude
+    fiveHourOnly.windows = [.fiveHour]
+    let only5 = Dial.make([fiveHourOnly])
+    #expect(only5.count == 1 && !Dial.arePair(only5) && only5[0].window == .fiveHour)
+
+    var weekOnly = claude
+    weekOnly.windows = [.week]
+    let onlyWeek = Dial.make([weekOnly])
+    #expect(onlyWeek.count == 1 && !Dial.arePair(onlyWeek) && onlyWeek[0].window == .week)
+    #expect(onlyWeek[0].status(pointed: nil, now: now) == "Runs out in 2 days" && onlyWeek[0].warns(pointed: nil))
+
+    // Two or more providers stay one gauge per provider and keep the top sentence for a pressing week.
+    let multi = Dial.make([claude, samples[1]])
+    #expect(multi.count == 2 && !Dial.arePair(multi))
+    #expect(multi.allSatisfy { $0.window == nil && !$0.inView })
+    #expect(!GlanceView.headline([claude, samples[1]], now: now).isEmpty)
+
+    // VoiceOver speaks each dial's own window, includes Claude-in-Antigravity only on its week, and names problems cleanly.
+    let antigravityPair = Dial.make([samples[2]])
+    #expect(!GaugeColumn.spoken(antigravityPair[0]).contains("Claude"))
+    #expect(GaugeColumn.spoken(antigravityPair[1]).contains("Claude 50% of its week"))
+    let signedOut = makeGauge(problem: Gauge.signIn)
+    #expect(GaugeColumn.spoken(Dial.make([signedOut])[0]) == Gauge.signIn)
+    #expect(!signedOut.warns(week: false, inView: true))
+
+    // LimitCache derives windows from whichever limits a snapshot actually contains.
+    var cache = LimitCache()
+    cache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [
+        LimitWindow(id: "session", title: "5-hour", usedPercent: 20, resetsAt: now + 3600, durationSeconds: 5 * 3600),
+    ], fetchedAt: now)
+    let fromCache = cache.gauges(now: now).first { $0.id == "claude" }
+    #expect(fromCache?.windows == [.fiveHour])
+}
+
+@MainActor @Test func hitAreasMatchOneProviderPairsAndMultipleWidths() {
+    let now = Date()
+    let samples = Snapshot.sampleGauges(now)
+    let claude = samples[0]
+    let middle: CGFloat = 100
+    let pairLeft = (GlanceView.width - 2 * GaugeRow.pairPitch) / 2
+    let pairRight = pairLeft + 2 * GaugeRow.pairPitch
+
+    // Pair hit-testing covers both dials and excludes the side margins and bar.
+    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft - 1, y: middle), gauges: [claude]) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft + 1, y: middle), gauges: [claude])?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: GlanceView.width / 2, y: middle), gauges: [claude])?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: pairRight - 1, y: middle), gauges: [claude])?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: pairRight + 1, y: middle), gauges: [claude]) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: GlanceView.width / 2, y: GlanceView.plainHeight + 1), gauges: [claude]) == nil)
+
+    // Pointing never swaps a one-provider pair or a single-window dial.
+    #expect(GlanceView.pointed(at: CGPoint(x: GlanceView.width / 2, y: middle), gauges: [claude]) == nil)
+    #expect(GlanceShell.pointed(atPanel: CGPoint(x: GlanceView.width / 2 + GlanceShell.flare, y: middle), gauges: [claude]) == nil)
+
+    var singleWindow = samples[1]
+    singleWindow.windows = [.fiveHour]
+    let mixed = [claude, singleWindow]
+    #expect(GlanceView.pointed(at: CGPoint(x: 100, y: middle), gauges: mixed) == "claude")
+    #expect(GlanceView.pointed(at: CGPoint(x: 300, y: middle), gauges: mixed) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: 300, y: middle), gauges: mixed)?.id == "gemini")
+
+    // Top bar targets stay aligned at any width.
+    let narrow: CGFloat = 340
+    let dashMid = (GlanceView.dashboardRange(width: narrow).lowerBound + GlanceView.dashboardRange(width: narrow).upperBound) / 2
+    #expect(GlanceView.target(at: CGPoint(x: dashMid, y: 16), width: narrow, notchHeight: 32) == .dashboard)
+    #expect(GlanceView.target(at: CGPoint(x: 25, y: 16), width: narrow, notchHeight: 32) == .quit)
+    #expect(GlanceView.target(at: CGPoint(x: 53, y: 16), width: narrow, notchHeight: 32) == .settings)
+}
+
+@MainActor @Test func greetingFollowsOneProviderRuleAndMatchesAppKitPixels() throws {
+    let prefs = Preferences.shared
+    prefs.isTemporary = true
+    prefs.palette = .makers
+    let claude = Snapshot.sampleGauges(Date())[0]
+
+    // One provider: 5h white, week in supplier color.
+    let cols = Greeting.columns(for: [claude])
+    #expect(cols.count == 2)
+    #expect(cols[0].hex == nil && cols[1].hex == claude.accent)
+
+    // Three providers: 3 white columns.
+    let multiCols = Greeting.columns(for: Snapshot.sampleGauges(Date()))
+    #expect(multiCols.count == 3 && multiCols.allSatisfy { $0.hex == nil })
+
+    // AppKit GreetingPanelView matches SwiftUI Greeting for one provider too.
+    let notch = CGSize(width: 185, height: 32)
+    let state = GlanceState()
+    state.notch = notch
+    state.content = Greeting.size
+    state.isGreeting = true
+    state.isOpen = true
+    let swiftUIView = GlanceShell(model: UsageModel(showing: [claude]), state: state)
+        .frame(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
+        .environment(\.isSnapshot, true)
+        .environment(\.colorScheme, .dark)
+    let renderer = ImageRenderer(content: swiftUIView)
+    renderer.scale = 2
+    let swiftUIImg = try #require(renderer.cgImage)
+
+    let panelView = GreetingPanelView(gauges: [claude], notch: notch, backingScale: 2)
+    panelView.setOpen(true, animated: false)
+    let appKitImg = try #require(panelView.renderCGImage(scale: 2))
+    #expect(swiftUIImg.width == appKitImg.width && swiftUIImg.height == appKitImg.height)
+
+    // Compare rendered pixels.
+    let w = swiftUIImg.width, h = swiftUIImg.height
+    func rgba(_ cg: CGImage) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return data
+    }
+    let a = rgba(swiftUIImg), b = rgba(appKitImg)
+    var sum = 0
+    for i in 0..<a.count { sum += abs(Int(a[i]) - Int(b[i])) }
+    let mae = Double(sum) / Double(a.count)
+    #expect(mae < 0.5, "One-provider AppKit greeting diverged from SwiftUI: MAE=\(mae)")
+}
+
+@Test func heatGridDetectsSingleModel() {
+    let day = Date(timeIntervalSince1970: 1_700_000_000)
+    var opus = Activity(cost: 5, tokens: 1000)
+    opus.hours[10] = 1000
+    var sonnet = Activity(cost: 2, tokens: 500)
+    sonnet.hours[11] = 500
+
+    let single = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0, models: [.opus: opus])], only: nil)
+    #expect(single.singleFamily == .opus)
+
+    let multi = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0, models: [.opus: opus, .sonnet: sonnet])], only: nil)
+    #expect(multi.singleFamily == nil)
+
+    let empty = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0)], only: nil)
+    #expect(empty.singleFamily == nil)
+}

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// What opens when the pointer rests on the notch: the five-hour limit of each app drawn large, under a
 /// sentence when one of them needs attention. Pointing at one turns it into that app's weekly limit.
+/// With only one app, its five hours and its week stand side by side instead.
 struct GlanceView: View {
     var gauges: [Gauge]
     var layout: GlanceLayout
@@ -24,28 +25,51 @@ struct GlanceView: View {
 
     /// The size below the notch.
     static func size(for gauges: [Gauge], notchHeight: CGFloat) -> CGSize {
-        CGSize(width: width, height: bar(notchHeight) - notchHeight + (Headline.make(gauges).isEmpty ? plainHeight : sentenceHeight))
+        CGSize(width: width, height: bar(notchHeight) - notchHeight + (headline(gauges).isEmpty ? plainHeight : sentenceHeight))
+    }
+
+    /// The sentence is for a week that's out of view. One app's week is always in view, and says it itself.
+    static func headline(_ gauges: [Gauge], now: Date = Date()) -> Headline {
+        gauges.count == 1 ? Headline() : Headline.make(gauges, now: now)
     }
 
     /// The two buttons, measured from the panel's right edge. They sit in the bar.
     static let power: ClosedRange<CGFloat> = 12...38, gear: ClosedRange<CGFloat> = 40...66
     /// The dashboard's button, from the right edge as well.
-    static let dashboard: ClosedRange<CGFloat> = width - 92...width - 12
+    static let dashboard: ClosedRange<CGFloat> = dashboardRange(width: width)
+    static func dashboardRange(width: CGFloat) -> ClosedRange<CGFloat> { width - 92...width - 12 }
 
     /// The button at a point measured from the top right corner. They reach up to the edge of the screen, where the
     /// pointer stops by itself. A click anywhere else opens the dashboard too.
-    static func target(at point: CGPoint, notchHeight: CGFloat) -> GlanceHover {
+    static func target(at point: CGPoint, width: CGFloat = Self.width, notchHeight: CGFloat) -> GlanceHover {
         guard point.y <= bar(notchHeight) else { return .none }
-        if dashboard.contains(point.x) { return .dashboard }
+        if dashboardRange(width: width).contains(point.x) { return .dashboard }
         guard point.x >= power.lowerBound - 4, point.x <= gear.upperBound + 4 else { return .none }
         return point.x <= power.upperBound ? .quit : .settings
     }
 
     /// Which of `count` gauges is at a point measured from the bottom left corner.
-    static func gauge(at point: CGPoint, count: Int) -> Int? {
+    static func gauge(at point: CGPoint, count: Int, width: CGFloat = Self.width) -> Int? {
         let wide = width - 2 * padding, x = point.x - padding
         guard count > 0, x >= 0, x < wide, point.y > 0, point.y < plainHeight else { return nil }
         return Int(x / wide * CGFloat(count))
+    }
+
+    /// Which gauge is under a point measured from the bottom left corner, accounting for one-provider pairs.
+    static func gauge(at point: CGPoint, gauges: [Gauge], width: CGFloat = Self.width) -> Gauge? {
+        guard !gauges.isEmpty, point.y > 0, point.y < plainHeight else { return nil }
+        let dials = Dial.make(gauges)
+        if Dial.arePair(dials) {
+            let span = 2 * GaugeRow.pairPitch, left = (width - span) / 2
+            return point.x >= left && point.x < left + span ? dials[0].gauge : nil
+        }
+        return gauge(at: point, count: gauges.count, width: width).map { gauges[$0] }
+    }
+
+    /// Which gauge swaps to its week while pointed at. Nil when every limit is already in view.
+    static func pointed(at point: CGPoint, gauges: [Gauge], width: CGFloat = Self.width) -> Gauge.ID? {
+        guard gauges.count > 1, let hit = gauge(at: point, gauges: gauges, width: width) else { return nil }
+        return Dial.make(gauges).first(where: { $0.gauge.id == hit.id })?.inView == true ? nil : hit.id
     }
 
     var body: some View {
@@ -61,7 +85,7 @@ struct GlanceView: View {
     }
 
     private var headline: some View {
-        let headline = Headline.make(gauges)
+        let headline = Self.headline(gauges)
         return (Text(headline.subject.isEmpty ? "" : headline.subject + " ")
             + Text(headline.warning).foregroundStyle(Surface.warning)
             + Text(headline.rest))
@@ -111,15 +135,23 @@ extension Limit {
 }
 
 extension Gauge {
-    /// The time left that matters: until a limit runs out, or until it starts over.
-    func status(week isWeek: Bool, now: Date = Date()) -> String {
+    /// The time left that matters: until a limit runs out, or until it starts over. A week seen only while
+    /// pointing says just when it's back, as the sentence and the pace mark already tell whether it will last.
+    /// One that's always in view gives its forecast like the five hours.
+    func status(week isWeek: Bool, inView: Bool = false, now: Date = Date()) -> String {
         if let problem { return problem }
         let limit = isWeek ? week : fiveHour
         guard limit.used != nil else { return "Reading" }
         if limit.isUsedUp { return limit.resetsAt.map { "Back in \(When.left(until: $0, now: now))" } ?? "Used up" }
-        // The week says only when it's back: the pace mark already shows whether it will last.
-        if !isWeek, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
+        if !isWeek || inView, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
         return limit.resetsAt.map { "Resets in \(When.left(until: $0, now: now))" } ?? "Not started"
+    }
+
+    /// Whether that status is a warning.
+    func warns(week isWeek: Bool, inView: Bool = false) -> Bool {
+        guard problem == nil else { return false }
+        let limit = isWeek ? week : fiveHour
+        return !isWeek || inView ? limit.needsAttention : limit.isUsedUp
     }
 
     /// Claude inside Antigravity has a weekly limit of its own. It shows as one lit segment in
@@ -130,6 +162,36 @@ extension Gauge {
     @MainActor var accent: UInt32 { Preferences.shared.palette.hex(id == "claude" ? .opus : .neon) }
 }
 
+/// One graphic in the glance. Each app gets one, showing its five hours until it's pointed at. With only
+/// one app, each of its limits gets one, so nothing is hidden and nothing needs pointing at.
+struct Dial: Identifiable, Equatable {
+    var gauge: Gauge
+    /// The limit it always shows, or nil for five hours that turn into the week while pointed at.
+    var window: Limit.Window?
+
+    var id: String { window.map { "\(gauge.id).\($0.rawValue)" } ?? gauge.id }
+    var inView: Bool { window != nil }
+
+    static func make(_ gauges: [Gauge]) -> [Dial] {
+        guard gauges.count == 1, let gauge = gauges[first: 0] else {
+            return gauges.map { Dial(gauge: $0, window: $0.windows.count == 1 ? $0.windows.first : nil) }
+        }
+        let windows = [Limit.Window.fiveHour, .week].filter(gauge.windows.contains)
+        return (windows.isEmpty ? [.fiveHour, .week] : windows).map { Dial(gauge: gauge, window: $0) }
+    }
+
+    /// Both limits of one app. They share its name, and anything wrong with it.
+    static func arePair(_ dials: [Dial]) -> Bool { dials.count == 2 && dials[0].gauge.id == dials[1].gauge.id }
+
+    func isWeek(pointed: Gauge.ID?) -> Bool { window.map { $0 == .week } ?? (pointed == gauge.id) }
+    func status(pointed: Gauge.ID?, now: Date = Date()) -> String { gauge.status(week: isWeek(pointed: pointed), inView: inView, now: now) }
+    func warns(pointed: Gauge.ID?) -> Bool { gauge.warns(week: isWeek(pointed: pointed), inView: inView) }
+}
+
+private extension Array {
+    subscript(first index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
 struct GaugeRow: View {
     var gauges: [Gauge]
     var layout: GlanceLayout
@@ -137,21 +199,100 @@ struct GaugeRow: View {
     var pointed: Gauge.ID?
     var point: (Gauge.ID?) -> Void = { _ in }
 
+    /// How far apart a pair stands: wider than three apps so it fills the panel, closer than two so it reads as one.
+    static let pairPitch: CGFloat = 144
+
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(gauges) { gauge in
-                GaugeColumn(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: pointed == gauge.id)
-                    .frame(maxWidth: .infinity)
-                    .contentShape(.rect)
-                    .onHover { point($0 ? gauge.id : nil) }
+        let dials = Dial.make(gauges)
+        if Dial.arePair(dials) {
+            pair(dials)
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(dials) { dial in
+                    GaugeColumn(dial: dial, layout: layout, isFilled: isFilled, pointed: pointed)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                        .onHover { point($0 && !dial.inView ? dial.gauge.id : nil) }
+                }
             }
+        }
+    }
+
+    /// One name for both, and one line for what they have in common.
+    private func pair(_ dials: [Dial]) -> some View {
+        let gauge = dials[0].gauge, statuses = dials.map { $0.status(pointed: nil) }
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(dials) { dial in
+                    GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.window == .week)
+                        .frame(width: Self.pairPitch)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(gauge.name), \(dial.window == .week ? "week" : "five hours")")
+                        .accessibilityValue(GaugeColumn.spoken(dial))
+                }
+            }
+            VStack(spacing: 1) {
+                Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                if statuses[0] == statuses[1] {
+                    Text(statuses[0]).font(.system(size: 11)).foregroundStyle(dials[0].warns(pointed: nil) ? Surface.warning : Surface.secondary)
+                } else {
+                    HStack(spacing: 0) {
+                        ForEach(dials) { dial in
+                            Text(dial.status(pointed: nil)).font(.system(size: 11))
+                                .foregroundStyle(dial.warns(pointed: nil) ? Surface.warning : Surface.secondary)
+                                .frame(width: Self.pairPitch)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 8)
+            .accessibilityHidden(true)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A gauge with its name and status under it.
+struct GaugeColumn: View {
+    var dial: Dial
+    var layout: GlanceLayout
+    var isFilled: Bool
+    var pointed: Gauge.ID?
+
+    var body: some View {
+        let gauge = dial.gauge
+        VStack(spacing: 0) {
+            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed))
+            VStack(spacing: 1) {
+                Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                Text(dial.status(pointed: pointed)).font(.system(size: 11)).foregroundStyle(dial.warns(pointed: pointed) ? Surface.warning : Surface.secondary)
+            }
+            .padding(.top, 8)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(gauge.name)
+        .accessibilityValue(Self.spoken(dial))
+    }
+
+    /// Everything the graphic shows, for VoiceOver, which can't point at it.
+    static func spoken(_ dial: Dial) -> String {
+        let gauge = dial.gauge
+        if let problem = gauge.problem { return problem }
+        let fiveHours = "\(gauge.fiveHour.percent) of five hours used, \(gauge.status(week: false))"
+        let week = "\(gauge.week.percent) of the week used, \(gauge.status(week: true, inView: dial.inView))"
+            + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? "")
+        switch dial.window {
+        case .fiveHour: return fiveHours
+        case .week: return week
+        case nil: return "\(fiveHours). \(week)"
         }
     }
 }
 
-/// The five hours, or the week while it's pointed at. It's one graphic either way: the same segments
-/// light up to another level.
-struct GaugeColumn: View {
+/// The five hours, or the week. It's one graphic either way: the same segments light up to another level.
+struct GaugeGraphic: View {
     var gauge: Gauge
     var layout: GlanceLayout
     var isFilled: Bool
@@ -163,26 +304,14 @@ struct GaugeColumn: View {
     private var limit: Limit { isWeek ? gauge.week : gauge.fiveHour }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                switch layout {
-                case .rings: ring
-                case .meters: meter
-                }
+        Group {
+            switch layout {
+            case .rings: ring
+            case .meters: meter
             }
-            .frame(width: 110, height: Self.size)
-            .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
-            VStack(spacing: 1) {
-                Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                Text(gauge.status(week: isWeek)).font(.system(size: 11)).foregroundStyle((isWeek ? limit.isUsedUp : limit.needsAttention) ? Surface.warning : Surface.secondary)
-            }
-            .padding(.top, 8)
         }
-        .lineLimit(1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.name)
-        .accessibilityValue("\(gauge.fiveHour.percent) of five hours used, \(gauge.status(week: false)). \(gauge.week.percent) of the week, \(gauge.status(week: true))"
-            + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? ""))
+        .frame(width: 110, height: Self.size)
+        .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
     }
 
     private func peak(of count: Int) -> Peak? {

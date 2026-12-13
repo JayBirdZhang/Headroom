@@ -30,6 +30,8 @@ struct Gauge: Identifiable, Equatable {
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
     var problem: String?
+    /// The limits its plan has. Some plans have only one of the two.
+    var windows: Set<Limit.Window> = [.fiveHour, .week]
 
     var limits: [Limit] { [fiveHour, week] + others }
     var needsSignIn: Bool { problem == Self.signIn }
@@ -337,6 +339,30 @@ struct DashboardData: Equatable {
     }
 
     var families: [ModelFamily] { familyTotals().map(\.family) }
+
+    /// Whether there is no usage recorded anywhere in this range.
+    var isEmpty: Bool {
+        for day in days {
+            for activity in day.models.values where activity.tokens > 0 || activity.cost > 0 { return false }
+        }
+        return true
+    }
+
+    /// Whether every model with usage in this range belongs to the same maker.
+    /// Decided from the whole range so the line chart never flips while pointing at or opening a day.
+    var isSingleMaker: Bool {
+        var found: Maker?
+        for day in days {
+            for (family, activity) in day.models where activity.tokens > 0 || activity.cost > 0 {
+                let maker = Maker(family)
+                // An unknown model is one more line, not a second supplier.
+                if maker == .other { continue }
+                if let found, found != maker { return false }
+                found = maker
+            }
+        }
+        return found != nil
+    }
 
     /// Tokens by weekday and hour.
     func heat(_ only: ModelFamily? = nil) -> [[Double]] {
