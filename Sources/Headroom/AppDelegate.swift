@@ -6,10 +6,14 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model = UsageModel(isDemo: CommandLine.arguments.contains("--demo"))
     private lazy var alerts = Alerts(model: model)
+    private let updates = Updates()
     private var notch: NotchController?
     private var firstRun: NSWindow?
     private var dashboard: NSWindow?
     private var settings: NSWindow?
+    private let hasOldSettings: Bool
+
+    init(hasOldSettings: Bool = false) { self.hasOldSettings = hasOldSettings }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
@@ -20,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Dark, like the notch it belongs to.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         _ = alerts
+        if hasOldSettings, Preferences.shared.sendsAlerts {
+            // Permission to notify belonged to the old app ID.
+            Task { if await !alerts.turnOn() { Preferences.shared.sendsAlerts = false } }
+        }
         notch = NotchController(
             model: model,
             openDashboard: { [weak self] in self?.openDashboard() },
@@ -29,9 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
             },
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
-        notch?.greet()
+        updates?.isGlanceOpen = { [weak self] in self?.notch?.isShowingPanel ?? false }
+        notch?.onClosed = { [weak self] in self?.updates?.installIfClosed() }
+        if !Updates.isFirstLaunchAfterUpdate() { notch?.greet() }
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
+        if CommandLine.arguments.contains("--check-updates") { updates?.checkNow() }
     }
 
     func applicationWillTerminate(_ notification: Notification) { model.cancelSignIn() }
@@ -56,7 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openSettings() {
         model.detectProviders()
-        if settings == nil { settings = makeWindow(SettingsView(model: model, alerts: alerts), title: "Headroom Settings") }
+        if settings == nil {
+            var view = SettingsView(model: model, alerts: alerts, updates: updates)
+            view.room = view.room(on: NSScreen.main?.visibleFrame.height ?? .infinity)
+            settings = makeWindow(view, title: "Headroom Settings")
+        }
         show(settings)
     }
 
@@ -98,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.isDashboardOpen = false
         }
         DispatchQueue.main.async { malloc_zone_pressure_relief(nil, 0) }
+        updates?.installIfClosed()
     }
 
     // MARK: Menus
