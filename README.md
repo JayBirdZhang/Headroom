@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Your AI limits, in the notch.</b><br>
-  See how much of your Claude, Codex, Gemini and Antigravity limits you've used, and whether they'll last.
+  See how much of your Claude, Codex, Gemini and Antigravity limits you've used, and whether they're on track for the reset.
 </p>
 
 <p align="center">
@@ -21,14 +21,14 @@
   <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a ring each for Claude, Gemini and Antigravity">
 </p>
 
-Rest the pointer on the notch and your limits open under it. Each ring is a five-hour limit. The small pointer is
-where steady use would be by now: behind it, you have room to spare. Move away and it's gone.
+Move your cursor to the notch and your limits open under it. Each ring is a five-hour limit. The small pointer is
+where steady use would be by now, and dragging your cursor onto each ring shows you your weekly usage. Move away from the notch and it's gone.
 
 ## Features
 
-- **Every limit at a glance.** Five hours first, and the week when you point. With one provider you see both, and pointing shows which models used them.
-- **Quiet until it matters.** Color and a short warning appear when a limit will run out early. There's an optional notification too.
-- **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
+- **Every limit at a glance.** Five hours first, and the week when you hover over it. With one provider you see both, and pointing shows which models used them.
+- **Only the important stuff.** Color and a short warning appear when a limit will run out early. There's an optional notification too.
+- **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
 - **Tiny.** 2.0 MB to download, and no CPU use while it waits.
 
@@ -39,7 +39,7 @@ where steady use would be by now: behind it, you have room to spare. Move away a
   </tr>
   <tr>
     <td align="center">One provider: five hours and week side by side</td>
-    <td align="center">Point at a limit for its week</td>
+    <td align="center">Hover over a limit for its week</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
@@ -77,7 +77,7 @@ model to see it alone.
   <img src="docs/images/palettes.png" width="884" alt="The same chart in the Makers, Catppuccin, Tokyo Night, Lagoon, Orchid and Apple palettes">
 </p>
 
-Lagoon and Orchid keep every pair of models apart for color-blind eyes.
+Lagoon and Orchid maintain clarity even if you're color blind.
 
 <details>
 <summary><b>See the Settings window</b></summary>
@@ -102,7 +102,7 @@ It keeps itself up to date after that. You can turn that off in Settings.
 
 | To | Do this |
 |---|---|
-| See your limits | Rest the pointer on the notch, or the middle of the top edge on a Mac without one |
+| See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
 | Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
@@ -145,8 +145,8 @@ data. If you use it, [say how it goes](#faq).
 
 - **No account, no server, no tracking.** Headroom talks only to the providers you use,
   [models.dev](https://models.dev) for API prices, and GitHub for updates.
-- **Your history stays on your Mac.** Headroom keeps token counts and totals, never your prompts or the replies.
-- **Your logins are only read,** never renewed, changed or shown. The exception is Gemini: Headroom keeps a Google
+- **Nothing leaves your mac** Headroom keeps token counts and totals, never your prompts or the replies.
+- **Your logins are only read,** never renewed, changed or shown. For Gemini, Headroom keeps a Google
   session of its own, in an unencrypted file only your user account can read. Turning Gemini off deletes it.
 
 [SECURITY.md](SECURITY.md) lists what it reads and every address it contacts.
