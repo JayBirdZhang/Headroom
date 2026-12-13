@@ -5,6 +5,7 @@ import SwiftUI
 struct DashboardView: View {
     var data: DashboardData?
     var progress: Double?
+    var isReading = false
     @Binding var range: DashboardRange
     var openSettings: () -> Void = {}
 
@@ -24,11 +25,12 @@ struct DashboardView: View {
 
     /// For snapshots, which have no pointer.
     init(
-        data: DashboardData?, progress: Double? = nil, range: Binding<DashboardRange>, openSettings: @escaping () -> Void = {},
+        data: DashboardData?, progress: Double? = nil, isReading: Bool = false, range: Binding<DashboardRange>, openSettings: @escaping () -> Void = {},
         only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil
     ) {
         self.data = data
         self.progress = progress
+        self.isReading = isReading
         _range = range
         self.openSettings = openSettings
         _only = State(initialValue: only)
@@ -39,7 +41,7 @@ struct DashboardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if let data {
+            if let data, !data.isEmpty {
                 let day = (openDay ?? pointedDay).flatMap { data.days.indices.contains($0) ? data.days[$0] : nil }
                 let total = day?.total(only) ?? data.total(only)
                 header(data, day: day, total: total)
@@ -53,13 +55,18 @@ struct DashboardView: View {
                     stats(total).frame(width: Self.side, alignment: .leading)
                 }
                 .frame(height: Self.bottom, alignment: .top)
-            } else {
+            } else if isReading || progress != nil {
                 header(nil, day: nil, total: Activity())
                 VStack(spacing: 10) {
                     if let progress { ProgressView(value: progress).frame(width: 220) } else { ProgressView() }
                     Text("Reading your history").foregroundStyle(Surface.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: Self.top + 28 + Self.bottom)
+            } else {
+                header(data, day: nil, total: Activity())
+                Text(data.map { "No history in the last \($0.range.label)" } ?? "No history yet")
+                    .foregroundStyle(Surface.secondary)
+                    .frame(maxWidth: .infinity, minHeight: Self.top + 28 + Self.bottom)
             }
         }
         .font(.system(size: 13))
@@ -141,7 +148,7 @@ struct DashboardView: View {
                 chartView(
                     values: hourlyBarValues(for: day),
                     labels: [0: hourLabel(0), 6: hourLabel(6), 12: hourLabel(12), 18: hourLabel(18)],
-                    name: hourLabel, pointed: $pointedHour)
+                    name: hourLabel, pointed: $pointedHour, byModel: data.isSingleMaker)
             }
             .id("day \(openDay)")
             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
@@ -150,7 +157,8 @@ struct DashboardView: View {
                 values: dailyBarValues(for: data.days), labels: dateLabels(data),
                 name: { data.range == .week ? When.shortWeekday(data.days[$0].date) : When.shortMonthDay(data.days[$0].date) },
                 pointed: $pointedDay,
-                open: { if data.days[$0].totalTokens(only) > 0 { pointedDay = nil; openDay = $0 } })
+                open: { if data.days[$0].totalTokens(only) > 0 { pointedDay = nil; openDay = $0 } },
+                byModel: data.isSingleMaker)
                 .id("range \(data.range.rawValue)")
                 .transition(.opacity)
         }
@@ -158,13 +166,13 @@ struct DashboardView: View {
 
     @ViewBuilder private func chartView(
         values: [[ModelFamily: Double]], labels: [Int: String], name: @escaping (Int) -> String,
-        pointed: Binding<Int?>, open: ((Int) -> Void)? = nil
+        pointed: Binding<Int?>, open: ((Int) -> Void)? = nil, byModel: Bool
     ) -> some View {
         switch preferences.chart {
         case .bars:
             BarChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: open)
         case .line:
-            LineChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: open)
+            LineChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: open, byModel: byModel)
         }
     }
 
@@ -376,12 +384,17 @@ struct ModelList: View {
     var body: some View {
         let measure = Preferences.shared.measure
         let (values, total) = rows(measure: measure)
+        let canFilter = values.count > 1 || only != nil
         VStack(alignment: .leading, spacing: 2) {
             ForEach(values, id: \.0) { family, value in
-                Button { only = only == family ? nil : family } label: { row(family, text: measure.text(value), share: value / total) }
-                    .buttonStyle(.plain)
-                    .onHover { pointed = $0 ? family : pointed == family ? nil : pointed }
-                    .accessibilityAddTraits(only == family ? .isSelected : [])
+                if canFilter {
+                    Button { only = only == family ? nil : family } label: { row(family, text: measure.text(value), share: value / total) }
+                        .buttonStyle(.plain)
+                        .onHover { pointed = $0 ? family : pointed == family ? nil : pointed }
+                        .accessibilityAddTraits(only == family ? .isSelected : [])
+                } else {
+                    row(family, text: measure.text(value), share: value / total)
+                }
             }
             if only != nil {
                 Button("Show every model") { only = nil }

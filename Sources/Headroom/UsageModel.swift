@@ -12,6 +12,7 @@ final class UsageModel {
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
+    private(set) var isReadingHistory = false
     private(set) var gemini = GeminiState.off
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
@@ -265,6 +266,7 @@ final class UsageModel {
 
     func openDashboard() {
         guard !isDemo else { return }
+        if dashboard == nil { isReadingHistory = true }
         Task {
             await loadDashboard()
             if importing == nil { readHistory() }
@@ -273,10 +275,12 @@ final class UsageModel {
 
     /// Reading runs in a child process, so its memory goes back to the system when it ends.
     private func readHistory() {
+        isReadingHistory = true
         importing = Task {
             let succeeded = await HistoryImport.run { done in self.importProgress = done }
             if succeeded { UserDefaults.standard.set(Date(), forKey: "historyReadAt") }
             importProgress = nil
+            isReadingHistory = false
             importing = nil
             guard succeeded else { return }
             if isDashboardOpen { await loadDashboard() }
@@ -291,7 +295,10 @@ final class UsageModel {
         guard !isDemo else { return }
         let range = range
         let data = await Task.detached(priority: .userInitiated) { await DashboardLoader.load(range) }.value
-        if range == self.range, isDashboardOpen { dashboard = data }
+        if range == self.range, isDashboardOpen {
+            dashboard = data
+            if importing == nil { isReadingHistory = false }
+        }
     }
 }
 
