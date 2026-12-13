@@ -31,12 +31,9 @@ rm -rf "$MOUNT/.fseventsd" "$MOUNT/.Trashes"
 unmount
 rm -f "$DMG"
 hdiutil convert -quiet "$WORK/open.dmg" -format ULMO -o "$DMG"
-if [ -n "${SIGN_IDENTITY:-}" ]; then
-  FLAGS=(--sign "$SIGN_IDENTITY")
-  [ -z "${SIGN_KEYCHAIN:-}" ] || FLAGS+=(--keychain "$SIGN_KEYCHAIN")
-  case "$SIGN_IDENTITY" in "Developer ID"*) FLAGS+=(--timestamp) ;; esac
-  codesign "${FLAGS[@]}" "$DMG"
-fi
+# Only with an Apple certificate. macOS won't open a downloaded image signed with any other, but opens an unsigned one.
+# The app inside is signed either way.
+case "${SIGN_IDENTITY:-}" in "Developer ID"*) codesign --sign "$SIGN_IDENTITY" --timestamp ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} "$DMG" ;; esac
 
 # What people will get: the layout is there, and the app inside is the one that was signed.
 hdiutil verify -quiet "$DMG"
