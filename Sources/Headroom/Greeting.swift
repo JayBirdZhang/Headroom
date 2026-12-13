@@ -213,26 +213,43 @@ final class GreetingPanelView: NSView {
 
     // MARK: Animation
 
-    /// How far it's squashed, from 1 to -1, a time after something landed in it.
-    static func bounce(_ time: Double) -> CGFloat { CGFloat(sin(2 * .pi * 3.4 * time) * exp(-5.5 * time)) }
+    /// How much wider and shorter it is, a time after something landed in it.
+    static func give(_ time: Double) -> CGSize {
+        let squash = sin(2 * .pi * 3 * time) * exp(-6 * time)
+        return CGSize(width: 4 * squash, height: -4.5 * squash)
+    }
 
-    /// Takes over from a window that turns into it at a given time: unseen until then, then squashed by it and back.
+    /// Its outline while a window is on its way, from 0 to 1. It starts out behind the notch, is wide enough by the time
+    /// the window's top gets there, and reaches down with it.
+    func receiving(_ part: Double) -> CGRect {
+        func smooth(_ from: Double, _ to: Double) -> CGFloat {
+            let t = min(max((part - from) / (to - from), 0), 1)
+            return CGFloat(t * t * t * (t * (6 * t - 15) + 10))
+        }
+        let width = notch.width + (panelSize.width - notch.width) * smooth(0, 0.65)
+        let height = notch.height + (panelSize.height - notch.height) * smooth(0.3, 1)
+        return CGRect(x: (panelSize.width - width) / 2, y: 0, width: width, height: height)
+    }
+
+    /// Opens to take in a window that lands at a given time, gives a little, and settles.
     func land(at time: CFTimeInterval) {
         setOpen(true, animated: true, at: time)
-        let wait = CABasicAnimation(keyPath: "opacity")
-        (wait.fromValue, wait.toValue) = (0, 0)
-        wait.duration = max(time - CACurrentMediaTime(), 0.001)
-        wait.beginTime = time - wait.duration
-        maskedContainer.add(wait, forKey: "wait")
-
-        let bounce = CAKeyframeAnimation(keyPath: "path"), steps = 48
-        bounce.duration = 0.8
-        bounce.values = (0...steps).map { step in
-            let squash = step == steps ? 0 : Self.bounce(bounce.duration * Double(step) / Double(steps))
-            return notchPath(width: panelSize.width + 12 * squash, height: panelSize.height - 9 * squash, radius: Self.openRadius)
+        let now = CACurrentMediaTime(), flight = max(time - now, 0.001)
+        let outline = CAKeyframeAnimation(keyPath: "path")
+        outline.duration = flight + 0.8
+        outline.beginTime = now
+        let steps = Int(outline.duration * 120)
+        outline.values = (0...steps).map { step in
+            let at = outline.duration * Double(step) / Double(steps)
+            if at < flight {
+                let size = receiving(at / flight)
+                let opened = (size.height - notch.height) / (panelSize.height - notch.height)
+                return notchPath(width: size.width, height: size.height, radius: Self.closedRadius + (Self.openRadius - Self.closedRadius) * opened)
+            }
+            let give = step == steps ? .zero : Self.give(at - flight)
+            return notchPath(width: panelSize.width + give.width, height: panelSize.height + give.height, radius: Self.openRadius)
         }
-        bounce.beginTime = time
-        shapeMaskLayer.add(bounce, forKey: "path")
+        shapeMaskLayer.add(outline, forKey: "path")
     }
 
     func setOpen(_ open: Bool, animated: Bool, at time: CFTimeInterval? = nil) {

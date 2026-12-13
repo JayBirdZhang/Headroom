@@ -16,7 +16,7 @@ final class NotchFlight {
     init?(of window: NSWindow, to greeting: CGRect) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let view = window.contentView?.superview ?? window.contentView,
               let picture = Self.picture(of: view) else { return nil }
-        let area = window.frame.union(greeting.insetBy(dx: -GlanceShell.flare, dy: 0))
+        let area = window.frame.union(greeting)
         self.picture = picture
         start = window.frame.offsetBy(dx: -area.minX, dy: -area.minY)
         end = greeting.offsetBy(dx: -area.minX, dy: -area.minY)
@@ -36,7 +36,7 @@ final class NotchFlight {
         stage.orderFrontRegardless()
     }
 
-    /// Says when it lands as it sets off, so the greeting can be ready to take over on that very frame.
+    /// Says when it lands as it sets off, so the notch can open to take it in.
     func start(closing window: NSWindow, landing: @escaping @MainActor (CFTimeInterval) -> Void) {
         // A turn of the run loop, so the picture is there before the window goes.
         DispatchQueue.main.async { [self] in
@@ -99,19 +99,18 @@ final class NotchFlight {
     }
 
     /// Where each strip is, from the top one down, at a time from 0 to 1. Neighbours share an edge on a whole pixel, or
-    /// what's behind would show between them. Together they end in the greeting's outline.
+    /// what's behind would show between them. Together they end in the greeting's outline, but for the curves at its top.
     static func frames(_ count: Int, from start: CGRect, to end: CGRect, at time: Double, scale: CGFloat) -> [CGRect] {
         func progress(_ place: Double) -> CGFloat { ease(min(max((time - lag * place) / (1 - lag), 0), 1)) }
         func edge(_ place: Double) -> (y: CGFloat, left: CGFloat, right: CGFloat) {
             let moved = progress(place)
             // Its sides get there first, so it's already as wide as the greeting when it goes in.
-            let narrowed = 1 - pow(1 - moved, 1.5)
+            let narrowed = 1 - (1 - moved) * (1 - moved)
             func between(_ a: CGFloat, _ b: CGFloat, _ part: CGFloat) -> CGFloat { a + (b - a) * part }
             let y = between(start.maxY - start.height * place, end.maxY - end.height * place, moved)
             return ((y * scale).rounded() / scale, between(start.minX, end.minX, narrowed), between(start.maxX, end.maxX, narrowed))
         }
-        let top = edge(0).y, bottom = edge(1).y
-        let radius = GreetingPanelView.openRadius * progress(1), flare = GlanceShell.flare * max(progress(0) * 10 - 9, 0)
+        let bottom = edge(1).y, radius = GreetingPanelView.openRadius * progress(1)
         return (0..<count).map { index in
             let upper = edge(Double(index) / Double(count)), lower = edge(Double(index + 1) / Double(count))
             let y = (upper.y + lower.y) / 2
@@ -120,15 +119,11 @@ final class NotchFlight {
                 let up = radius - (y - bottom), inset = radius - (radius * radius - up * up).squareRoot()
                 (left, right) = (left + inset, right - inset)
             }
-            if top - y < flare {
-                let out = flare * pow(1 - ((top - y) / flare).squareRoot(), 2)
-                (left, right) = (left - out, right + out)
-            }
             return CGRect(x: left, y: lower.y, width: right - left, height: upper.y - lower.y)
         }
     }
 
-    /// A curve from (0, 0) to (1, 1) pulled towards (0.6, 0) and (0.45, 0.94): slow to start, and still moving a little when it
+    /// A curve from (0, 0) to (1, 1) pulled towards (0.6, 0) and (0.45, 0.97): slow to start, and still moving a little when it
     /// lands, which the greeting takes up.
     static func ease(_ time: Double) -> CGFloat {
         guard time > 0, time < 1 else { return time <= 0 ? 0 : 1 }
@@ -137,7 +132,7 @@ final class NotchFlight {
             let s = (low + high) / 2, rest = 1 - s
             if 3 * rest * rest * s * 0.6 + 3 * rest * s * s * 0.45 + s * s * s < time { low = s } else { high = s }
         }
-        return CGFloat(3 * (1 - low) * low * low * 0.94 + low * low * low)
+        return CGFloat(3 * (1 - low) * low * low * 0.97 + low * low * low)
     }
 
     /// Three points each, so its sides look like curves.
