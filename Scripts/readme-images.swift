@@ -51,7 +51,7 @@ struct Hero: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 20)
             .frame(height: 32)
-            Image(nsImage: shot("glance-meters-makers"))
+            Image(nsImage: shot("glance-rings-makers"))
         }
         .frame(width: 896, height: 340, alignment: .top)
         .clipShape(.rect(topLeadingRadius: 14, topTrailingRadius: 14))
@@ -132,13 +132,13 @@ struct Palettes: View {
 
 MainActor.assumeIsolated {
     save(Hero(), "hero")
-    save(Window(name: "dashboard-30-makers"), "dashboard")
-    save(Window(name: "line-30-makers"), "dashboard-line")
-    save(Window(name: "busiest-day"), "dashboard-day")
+    save(Window(name: "line-30-makers"), "dashboard")
+    save(Window(name: "dashboard-30-makers"), "dashboard-bars")
+    save(Window(name: "line-busiest-day"), "dashboard-day")
     save(Window(name: "settings", buttons: [0xFF5F57, 0x4B4B4D, 0x4B4B4D]), "settings")
-    save(Tile(name: "glance-rings-makers"), "glance-rings")
-    save(Tile(name: "glance-full-meters-makers"), "glance-warning")
-    save(Tile(name: "week-antigravity-meters"), "glance-week")
-    save(Tile(name: "one-claude-meters"), "glance-one")
+    save(Tile(name: "glance-meters-makers"), "glance-meters")
+    save(Tile(name: "glance-full-rings-makers"), "glance-warning")
+    save(Tile(name: "week-antigravity-rings"), "glance-week")
+    save(Tile(name: "one-claude-rings"), "glance-one")
     save(Palettes(), "palettes")
 }

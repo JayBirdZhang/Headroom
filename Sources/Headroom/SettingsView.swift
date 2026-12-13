@@ -10,7 +10,7 @@ struct SettingsView: View {
     @Bindable private var preferences = Preferences.shared
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
-    @State private var pointed: Gauge.ID?
+    @State private var pointed: Dial.ID?
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
 
@@ -130,7 +130,7 @@ struct SettingsView: View {
                 Text("Nothing chosen to show").foregroundStyle(.white.opacity(0.65))
             } else {
                 GaugeRow(gauges: model.visibleGauges, layout: preferences.layout, isFilled: true, pointed: pointed) { pointed = $0 }
-                    .frame(width: GlanceView.width - 2 * GlanceView.padding)
+                    .frame(width: GlanceView.width(for: model.visibleGauges) - 2 * GlanceView.padding)
             }
         }
         .frame(maxWidth: .infinity)
