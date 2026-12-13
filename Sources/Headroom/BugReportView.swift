@@ -76,16 +76,14 @@ struct BugReportSheet: View {
                 RowActionButton(title: "Cancel", isEnabled: true) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                if preferred == .github {
-                    RowActionButton(title: "Google Form", isEnabled: true) { send(.form) }
-                    PrimaryReportButton(title: "Open GitHub", emphasized: true) { send(.github) }
-                } else if preferred == .form {
-                    RowActionButton(title: "GitHub", isEnabled: true) { send(.github) }
-                    PrimaryReportButton(title: "Open Google Form", emphasized: true) { send(.form) }
-                } else {
-                    PrimaryReportButton(title: "Open Google Form", emphasized: false) { send(.form) }
-                    PrimaryReportButton(title: "Open GitHub", emphasized: false) { send(.github) }
-                }
+                let first: (String, BugReport.Destination, Bool) = preferred == .form
+                    ? ("GitHub", .github, false)
+                    : (preferred == .github ? "Google Form" : "Open Google Form", .form, false)
+                let second: (String, BugReport.Destination, Bool) = preferred == .form
+                    ? ("Open Google Form", .form, true)
+                    : ("Open GitHub", .github, preferred == .github)
+                PrimaryReportButton(title: first.0, style: preferred == nil ? .filled : .quiet) { send(first.1) }
+                PrimaryReportButton(title: second.0, style: second.2 ? .emphasized : .filled) { send(second.1) }
             }
         }
         .font(.system(size: 13))
@@ -150,27 +148,35 @@ struct BugReportSheet: View {
 }
 
 private struct PrimaryReportButton: View {
+    enum Style { case quiet, filled, emphasized }
     var title: String
-    var emphasized: Bool
+    var style: Style
     var action: () -> Void
     @State private var isPointed = false
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(emphasized ? Color.black : Surface.primary)
-                .padding(.horizontal, 12)
+                .font(.system(size: 12, weight: style == .quiet ? .medium : .semibold))
+                .foregroundStyle(style == .emphasized ? Color.black : (style == .quiet && !isPointed ? Surface.secondary : Surface.primary))
+                .padding(.horizontal, style == .quiet ? 10 : 12)
                 .frame(height: 26)
-                .background(
-                    emphasized
-                        ? Color.white.opacity(isPointed ? 0.86 : 1)
-                        : (isPointed ? Surface.pressed : Surface.button),
-                    in: .rect(cornerRadius: 7))
+                .background(fill, in: .rect(cornerRadius: 7))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7).strokeBorder(style == .quiet ? Surface.hairline : .clear)
+                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
         .animation(.easeOut(duration: 0.12), value: isPointed)
+    }
+
+    private var fill: Color {
+        switch style {
+        case .emphasized: Color.white.opacity(isPointed ? 0.86 : 1)
+        case .filled: isPointed ? Surface.pressed : Surface.button
+        case .quiet: isPointed ? Surface.chosen : Surface.raised
+        }
     }
 }
