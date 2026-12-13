@@ -233,20 +233,24 @@ private struct Bars: View, Animatable {
 
     var body: some View {
         let unlit = Surface.unlit
-        Canvas { context, size in
+        Canvas { (context: inout GraphicsContext, size: CGSize) in
             let parts = colors.count, bars = ends.values.count / parts
             guard bars > 0, rows > 0 else { return }
-            let slot = size.width / CGFloat(bars), step = size.height / rows
-            let tileHeight = step - 1.5
+            let slot: CGFloat = size.width / CGFloat(bars), step: CGFloat = size.height / CGFloat(rows)
+            let tileHeight: CGFloat = step - 1.5
             let totalRows = Int(rows)
             for bar in 0..<bars {
                 let base = bar * parts
                 // Each bar starts a little after the one before it and climbs at the same speed.
-                let reach = Int(((progress * 1.6 - 0.6 * Double(bar) / Double(bars)) * rows).rounded())
-                let x = slot * (CGFloat(bar) + 0.5) - width / 2
+                let wait: Double = 0.6 * Double(bar) / Double(bars)
+                let reach = Int(((progress * 1.6 - wait) * rows).rounded())
+                let x: CGFloat = slot * (CGFloat(bar) + 0.5) - width / 2
                 func segments(_ range: Range<Int>) -> Path {
                     Path { path in
-                        for i in range { path.addTile(CGRect(x: x, y: size.height - CGFloat(i + 1) * step + 0.75, width: width, height: tileHeight)) }
+                        for i in range {
+                            let y: CGFloat = size.height - CGFloat(i + 1) * step + 0.75
+                            path.addTile(CGRect(x: x, y: y, width: width, height: tileHeight))
+                        }
                     }
                 }
                 var from = 0
