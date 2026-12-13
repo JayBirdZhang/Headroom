@@ -159,7 +159,7 @@ private func withFakeAgy(_ body: String, test: (String, URL) async throws -> Voi
         }
     }
     let otherError = #"{"status":"ERROR","response":"internal server error"}"#
-    #expect(throws: ProviderError.unexpected("agy usage report failed")) {
+    #expect(throws: ProviderError.unexpectedFormat("status not SUCCESS")) {
         try AntigravityCLI.snapshot(fromUsageReport: Data(otherError.utf8))
     }
 }

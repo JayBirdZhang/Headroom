@@ -50,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openSettings() {
+        model.detectProviders()
         if settings == nil { settings = makeWindow(SettingsView(model: model, alerts: alerts), title: "Headroom Settings") }
         show(settings)
     }

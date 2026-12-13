@@ -135,6 +135,8 @@ enum BenchSandbox {
         preferences.layout = .meters
         preferences.measure = .cost
         preferences.hiddenGauges = []
+        preferences.shownGauges = []
+        preferences.gaugeOrder = []
         preferences.movesPointer = false
         preferences.sendsAlerts = false
     }
