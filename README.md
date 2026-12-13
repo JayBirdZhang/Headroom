@@ -18,27 +18,27 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a meter each for Claude, Gemini and Antigravity">
+  <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a ring each for Claude, Gemini and Antigravity">
 </p>
 
-Rest the pointer on the notch and Headroom opens under it. Each meter is a five-hour limit. The small
-pointer is where steady use would be by now: below it, you have room to spare. Move away and it's gone.
+Rest the pointer on the notch and Headroom opens under it. Each ring is a five-hour limit. The small
+pointer is where steady use would be by now: behind it, you have room to spare. Move away and it's gone.
 
 ## Features
 
-- **Every limit at a glance.** Five-hour limits first. Point at one to see its week. With one provider, both are in view.
+- **Every limit at a glance.** Five-hour limits first, and the week when you point. With one provider, both sit side by side in a smaller panel, and pointing shows which models used each.
 - **Pace, not just percent.** The mark shows whether you're ahead of steady use or behind it.
 - **Speaks up only when it matters.** Color and a short warning appear when a limit is used up or will run out early.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
 - **What got done.** Agent time, tool calls and lines changed.
 - **Optional alerts.** One notification when a weekly limit is going to run out early, at most once a week for each.
-- **Yours to look at.** Meters or rings, bars or lines, and six palettes.
+- **Yours to look at.** Rings or meters, lines or bars, and six palettes.
 - **Tiny.** 2.0 MB to download, and no CPU use while it waits.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/glance-one.png" alt="Claude's five-hour and weekly limits side by side when it's the only provider"></td>
-    <td width="50%"><img src="docs/images/glance-week.png" alt="Antigravity's meter showing its weekly limit"></td>
+    <td width="50%"><img src="docs/images/glance-one.png" alt="Claude's five-hour and weekly limits side by side in the smaller panel when it's the only provider"></td>
+    <td width="50%"><img src="docs/images/glance-week.png" alt="Antigravity's ring showing its weekly limit"></td>
   </tr>
   <tr>
     <td align="center">One provider: five hours and week side by side</td>
@@ -46,11 +46,11 @@ pointer is where steady use would be by now: below it, you have room to spare. M
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
-    <td width="50%"><img src="docs/images/glance-rings.png" alt="The same limits drawn as rings"></td>
+    <td width="50%"><img src="docs/images/glance-meters.png" alt="The same limits drawn as meters"></td>
   </tr>
   <tr>
     <td align="center">A warning when you need one</td>
-    <td align="center">Rings instead of meters</td>
+    <td align="center">Meters instead of rings</td>
   </tr>
 </table>
 
@@ -60,17 +60,17 @@ Click the glance to see the last 7, 30 or 90 days. Point at a day for its number
 pick a model to see it alone.
 
 <p align="center">
-  <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days stacked by model, use by weekday and hour, agent time, tool calls and lines changed">
+  <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days as smooth lines, use by weekday and hour, agent time, tool calls and lines changed">
 </p>
 
 <table>
   <tr>
     <td width="50%"><img src="docs/images/dashboard-day.png" alt="One day, hour by hour"></td>
-    <td width="50%"><img src="docs/images/dashboard-line.png" alt="The same 30 days as a line for each maker"></td>
+    <td width="50%"><img src="docs/images/dashboard-bars.png" alt="The same 30 days as stacked bars by model"></td>
   </tr>
   <tr>
     <td align="center">One day, hour by hour</td>
-    <td align="center">A line for each maker, or each model with one</td>
+    <td align="center">Stacked bars instead of lines</td>
   </tr>
 </table>
 
@@ -159,12 +159,18 @@ The reasoning is in [read-only logins](docs/adr/0001-read-only-credentials.md) a
 **Is the cost what I pay?**
 No. It's what the same tokens would cost through the API. On a subscription, you pay your plan's price.
 
+**How does it know which models used a limit?**
+It estimates. The limits themselves only give one percentage, so Headroom splits it from the history on this Mac.
+
 **Why did a limit stop updating?**
 Its login has probably expired. Open Claude Code or sign in to Antigravity again, and Headroom picks it up.
 
 **How light is it?**
 About 14 MB of memory while waiting, on an M4. There's no polling: limits refresh when you open the
 glance, and Claude's about every 20 minutes if alerts are on. See the [measurements](docs/EFFICIENCY.md).
+
+**Found a bug?**
+Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform).
 
 ## Development
 

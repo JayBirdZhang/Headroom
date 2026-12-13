@@ -3,14 +3,14 @@ import Observation
 
 /// How the glance draws each limit.
 enum GlanceLayout: String, CaseIterable, Identifiable {
-    case meters, rings
+    case rings, meters
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
 }
 
 /// How the dashboard draws its chart.
 enum ChartStyle: String, CaseIterable, Identifiable {
-    case bars, line
+    case line, bars
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
 }
@@ -53,8 +53,8 @@ final class Preferences {
     init(store: UserDefaults = .standard) {
         self.store = store
         palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .makers
-        layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .meters
-        chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .bars
+        layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .rings
+        chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .line
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         shownGauges = Set(store.stringArray(forKey: "shownGauges") ?? [])
