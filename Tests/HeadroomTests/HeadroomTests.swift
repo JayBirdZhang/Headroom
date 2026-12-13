@@ -945,7 +945,8 @@ private struct StubUsageProvider: UsageProvider {
 }
 
 @MainActor @Test func theGlanceGrowsForItsFirstWarningAndNeverShrinksWhileOpen() async throws {
-    guard let notch = (NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first)?.notchSize.height else { return }
+    guard let screen = NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first else { return }
+    let notch = GlanceView.bar(screen.notchSize.height)
     let calm = Snapshot.sampleGauges(Date())
     var pressing = calm
     pressing[0].week.used = 1
@@ -1012,7 +1013,8 @@ private struct StubUsageProvider: UsageProvider {
 }
 
 @MainActor @Test func theFirstWarningFitsEvenWhenOpeningChangesTheReadings() async throws {
-    guard let notch = (NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first)?.notchSize.height else { return }
+    guard let screen = NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first else { return }
+    let notch = GlanceView.bar(screen.notchSize.height)
     @Sendable nonisolated func reading(_ used: Double, resets: TimeInterval) -> ProviderSnapshot {
         ProviderSnapshot(provider: .claude, plan: nil, windows: [
             LimitWindow(id: "weekly", title: "Weekly", usedPercent: used, resetsAt: Date() + resets, durationSeconds: 7 * 86400),
