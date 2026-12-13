@@ -1,23 +1,24 @@
 # Plan
 
 ## What it shows
-**Glance (hover the notch):** up to 3 apps' primary limit drawn as 15 blocks or a ring of 40
-lines (Meters or Rings, chosen in Settings), with the time left until it resets (or how old a stale
+**Glance (hover the notch):** up to 3 apps' primary limit drawn as a ring of 40 lines or 15 blocks
+(Rings by default, or Meters in Settings), with the time left until it resets (or how old a stale
 reading is after 30 minutes) and a small mark where steady use would be. Lit segments are white, and
 for the secondary window in the supplier's color. Pointing at one turns it into its secondary limit
 when it has one (weekly, 30-day, etc.); Antigravity's also lights one segment at the level of Claude's
 separate allowance. With only one app, its two limits stand side by side (or just the one its plan has),
-so both are in view without pointing, and the week says when it will run out under its own gauge. Only
-providers found on this Mac show by default. A sentence appears on top only when a hidden weekly limit
+and pointing at either colors its lit segments by model with an estimate from this Mac's history. When
+two dials or fewer are shown, the panel narrows around the notch and the Dashboard button becomes an icon.
+Only providers found on this Mac show by default. A sentence appears on top only when a hidden weekly limit
 is used up or will run out early, and red only means that. Click anywhere for the dashboard, the gear
 for Settings, or the power button to quit.
 
-**Dashboard (click the glance):** a time-range control, total cost at API prices, daily blocks
-stacked by model or smooth lines (by maker, or by model when everything in the range comes from one maker) that can
-show cost or tokens, a model list that filters everything, density by weekday and hour, and agent time, tool calls and
-lines changed. Point at a day to see that day; click it to see its hours.
+**Dashboard (click the glance):** a time-range control, total cost at API prices, smooth lines (by maker,
+or by model when everything in the range comes from one maker; Line by default, or stacked Bars in Settings)
+that can show cost or tokens, a model list that filters everything, density by weekday and hour, and agent
+time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
 
-**Settings (the gear):** look (Meters or Rings), palette, chart (Bars or Line), which limits to show,
+**Settings (the gear):** look (Rings or Meters), palette, chart (Line or Bars), which limits to show,
 their order and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out
 from behind the notch, open at login, and reporting a bug (pre-filled GitHub issue or Google Form, shown
 and editable before opening the browser).

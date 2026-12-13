@@ -51,11 +51,14 @@ final class UsageModel {
     /// Off in tests: an import reads this Mac's real logs.
     @ObservationIgnored private var readsHistory = true
     @ObservationIgnored private var importing: Task<Void, Never>?
+    @ObservationIgnored private var partsTask: Task<Void, Never>?
+    @ObservationIgnored private var partsNeedsRerun = false
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let saveLimits: (LimitCache) -> Void
     @ObservationIgnored private let makeProviders: (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)]
     @ObservationIgnored private let runAntigravitySignIn: @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private let loadParts: @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]]
     @ObservationIgnored private let forgetGemini: () -> Void
 
     init(isDemo: Bool) {
@@ -64,6 +67,7 @@ final class UsageModel {
         self.makeProviders = Self.defaultProviders
         self.runAntigravitySignIn = { onURL in await AntigravityProvider.signIn(onURL: onURL) }
         self.openURL = { NSWorkspace.shared.open($0) }
+        self.loadParts = { await DashboardLoader.parts(of: $0, source: $1) }
         self.forgetGemini = GeminiSession.forget
         if isDemo {
             limits = LimitCache()
@@ -87,6 +91,7 @@ final class UsageModel {
         makeProviders = { _, _ in [] }
         runAntigravitySignIn = { _ in false }
         openURL = { _ in }
+        loadParts = { _, _ in [:] }
         forgetGemini = {}
         setGauges(gauges)
     }
@@ -99,6 +104,7 @@ final class UsageModel {
         makeProviders: @escaping (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)],
         runAntigravitySignIn: @escaping @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool = { _ in false },
         openURL: @escaping @MainActor (URL) -> Void = { _ in },
+        loadParts: @escaping @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]] = { _, _ in [:] },
         forgetGemini: @escaping () -> Void = {}
     ) {
         self.isDemo = false
@@ -109,6 +115,7 @@ final class UsageModel {
         self.makeProviders = makeProviders
         self.runAntigravitySignIn = runAntigravitySignIn
         self.openURL = openURL
+        self.loadParts = loadParts
         self.forgetGemini = forgetGemini
         syncSignIns()
         setGauges(currentGauges())
@@ -258,6 +265,9 @@ final class UsageModel {
         }
         detectProviders(using: providers)
         setGauges(currentGauges())
+        if visibleGauges.count == 1, limits.parts == nil, partsTask == nil {
+            Task { await estimateParts() }
+        }
         let visibleIDs = Set(visibleGauges.map(\.id))
         let now = Date()
         for (provider, maxAge) in providers where !fetching.contains(provider.id) && only?.contains(provider.id) != false {
@@ -293,8 +303,39 @@ final class UsageModel {
                 saveLimits(limits)
                 setGauges(currentGauges())
                 onReading(gauges)
+                await estimateParts()
             }
         }
+    }
+
+    /// Estimates per-model shares only when a single provider is visible, off the main thread.
+    func estimateParts() async {
+        guard !isDemo, visibleGauges.count == 1 else { return }
+        if let active = partsTask {
+            partsNeedsRerun = true
+            await active.value
+            return
+        }
+        let task = Task { @MainActor in
+            defer { partsTask = nil }
+            repeat {
+                partsNeedsRerun = false
+                let visible = visibleGauges
+                guard visible.count == 1,
+                      let source = LimitCache.sources.first(where: { $0.id == visible[0].id }),
+                      let snapshot = limits.snapshots[source.provider]
+                else { break }
+                let load = loadParts
+                let parts = await Task.detached(priority: .utility) { await load(snapshot, source) }.value
+                if parts != limits.parts {
+                    limits.parts = parts
+                    saveLimits(limits)
+                    setGauges(currentGauges())
+                }
+            } while partsNeedsRerun
+        }
+        partsTask = task
+        await task.value
     }
 
     /// Runs `agy login` on user request, opens the sign-in link in the default browser while also
@@ -429,6 +470,7 @@ final class UsageModel {
             isReadingHistory = false
             importing = nil
             guard succeeded else { return }
+            await estimateParts()
             if isDashboardOpen { await loadDashboard() }
         }
     }
@@ -452,7 +494,7 @@ final class UsageModel {
 /// Percentages, reset times and the name of the Gemini account: no logins.
 struct LimitCache: Codable {
     /// One graphic the glance can show.
-    struct Source: Identifiable {
+    struct Source: Identifiable, Sendable {
         var id: String
         var provider: ProviderID
         var name: String
@@ -480,6 +522,8 @@ struct LimitCache: Codable {
     /// The browser's login instead of the app's own.
     var geminiUsesBrowser: Bool?
     var geminiEmail: String?
+    /// Optional so that a file from an older version still loads.
+    var parts: [String: [Gauge.Part]]?
 
     init() {}
 
@@ -573,9 +617,10 @@ struct LimitCache: Codable {
             secondary = Limit(id: "\(source.id).weekly", name: source.name, window: .week)
             present = [.fiveHour, .week]
         }
-
         var gauge = Gauge(
             id: source.id, name: source.name, fiveHour: primary, week: secondary,
+            parts: primary.resetsAt != nil ? (parts?[primary.id] ?? []) : [],
+            weekParts: secondary.resetsAt != nil ? (parts?[secondary.id] ?? []) : [],
             problem: problems[source.provider], fetchedAt: snapshot?.fetchedAt, windows: present)
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.

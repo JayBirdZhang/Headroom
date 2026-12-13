@@ -16,10 +16,11 @@ something to match. A better idea beats it: try the idea, look at it, then updat
   of the short side, two points at most.
 - **Crisp corners for what's measured, round ones for what you press.**
 - **The glance is white until you point — unless there's one app.** White is the five hours. The week takes its
-  supplier's color, orange for Claude and blue for Google in the Makers palette. With one app, five hours and the
-  week stand side by side under its single name (and in the launch greeting and Settings preview too), keeping the
-  400 pt width so the Dashboard button always clears the notch. Coral is a limit that runs out early or is used up.
-  Which models used a limit isn't its business.
+  supplier's color, orange for Claude, green for OpenAI and blue for Google in the Makers palette. With one app, five
+  hours and the week stand side by side under its single name (and in the launch greeting and Settings preview too),
+  and pointing at either colors its lit segments by model and names their estimated shares underneath. Whenever two
+  dials or fewer are shown, the panel narrows around the notch and the Dashboard button becomes a filled icon button.
+  Coral is a limit that runs out early or is used up.
 - **In the dashboard color mostly names a model.** A green and red mark lines added and removed. The rest is
   white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
@@ -56,7 +57,8 @@ These came from them directly, about the thing named:
 - A Dashboard button that looks like one.
 - A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker, or one
   line for each model when the whole range comes from one maker.
-- With one provider, show its five hours and its week side by side instead of swapping on hover.
+- With one provider, show its five hours and its week side by side, in a narrower panel for two dials or fewer, and
+  show the estimated per-model split on hover. Rings and Line are the defaults for new installs.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
 - Segmented bars, with segments a little thicker than the first version.
