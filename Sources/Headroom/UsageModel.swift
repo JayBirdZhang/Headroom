@@ -407,7 +407,7 @@ final class UsageModel {
         syncSignIns()
         saveLimits(limits)
         setGauges(currentGauges())
-        if on { refreshLimits() }
+        if on { refreshLimits(only: [.gemini]) }
     }
 
     /// Maps a provider error to a typed, safe-to-report problem and a retry wait.

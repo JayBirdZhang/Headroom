@@ -54,13 +54,18 @@ if [ -n "$PREVIOUS" ] && [ "$BUILD" -le "$(size build "$ALL/$PREVIOUS")" ]; then
   stop "build $BUILD isn't newer than $PREVIOUS's. Raise CFBundleVersion in Info.plist, or nobody gets the update."
 fi
 
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+# The notes may be the ones from last time, in the folder that's about to go.
+cp "$NOTES" "$WORK/notes.md"
+
 step "Testing"
 swift test 2>&1 | tail -1
 
 step "Building $VERSION ($BUILD) for Apple Silicon and Intel"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-cp "$NOTES" "$OUT/notes.md"
+cp "$WORK/notes.md" "$OUT/notes.md"
 RELEASE="$OUT" ./Scripts/build-app.sh | tail -1
 APP="$OUT/Headroom.app"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
@@ -80,8 +85,6 @@ fi
 
 step "Packing"
 pack "$APP" "$OUT/Headroom.zip"
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
 ditto -x -k "$OUT/Headroom.zip" "$WORK"
 codesign --verify --deep --strict "$WORK/Headroom.app"
 ./Scripts/make-dmg.sh "$APP" "$OUT/Headroom.dmg"

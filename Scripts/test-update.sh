@@ -11,7 +11,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-WORK="$ROOT/.build/update-test"
+# Not in the checkout: if that's in Documents, macOS asks whether Sparkle's installer may go there, and it waits.
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
 ID=io.github.jaybirdzhang.Headroom.test
 APP="$WORK/installed/Headroom.app"
 SERVER="" STARTED=""
@@ -33,7 +34,6 @@ clean() {
   rm -rf "$HOME/Library/Caches/$ID" "$HOME/Library/HTTPStorages/$ID" "$HOME/Library/Preferences/$ID.plist" "$WORK"
 }
 trap clean EXIT
-rm -rf "$WORK"
 mkdir -p "$WORK"/{installed,feed,new}
 
 echo "Making a certificate, a key and two versions…"
