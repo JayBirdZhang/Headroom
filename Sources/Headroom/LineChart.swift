@@ -54,6 +54,7 @@ struct LineChart: View {
     @State private var progress = 0.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
 
     static func series(from values: [[ModelFamily: Double]], byModel: Bool = false) -> [LineSeries] {
         let count = values.count
@@ -154,7 +155,7 @@ struct LineChart: View {
         ) { size, scale, _ in
             let heights = Self.normalizedHeights(count: values.count, bySlot: bySlot, top: scale.top)
             let visibility = Steps(bySlot.map { $0 != nil ? 1.0 : 0.0 })
-            let dashes = Self.dashes(for: bySlot, byModel: byModel)
+            let dashes = Self.dashes(for: bySlot, byModel: byModel && withoutColor)
             LinePlot(
                 count: values.count, heights: heights, visibility: visibility, progress: shown,
                 colors: colors, dashes: dashes, order: order, pointed: pointed, plotSize: size)
@@ -184,8 +185,8 @@ struct LineChart: View {
     }
 
     /// Distinct stroke patterns when drawing multiple models, ordered by `ModelFamily` so a model keeps
-    /// the same stroke between the full range and an open day. Helps tell lines apart in every palette,
-    /// including for color-blind eyes.
+    /// the same stroke between the full range and an open day. Only for people who ask macOS to
+    /// differentiate without color: solid lines are calmer, and the list beside them names every model.
     static func dashes(for bySlot: [LineSeries?], byModel: Bool) -> [[CGFloat]] {
         let empty = Array(repeating: [CGFloat](), count: bySlot.count)
         guard byModel else { return empty }
