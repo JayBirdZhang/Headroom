@@ -293,7 +293,7 @@ enum AntigravityCLI {
             }
         }
         // Gemini first, 5-hour before weekly, like the other cards.
-        windows.sort { a, b in
+        windows = windows.inOrder { a, b in
             if a.isModelSpecific != b.isModelSpecific { return !a.isModelSpecific }
             return (a.durationSeconds ?? .max) < (b.durationSeconds ?? .max)
         }
