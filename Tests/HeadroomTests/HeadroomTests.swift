@@ -685,6 +685,14 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     controller.close()
     try await until { !controller.isShowingPanel }
     #expect(!controller.isShowingPanel && !controller.isHostingSwiftUI)
+
+    // 4. A window turns into the greeting: ready before it lands, over the same spot with room to bounce, and gone after.
+    controller.greet(landing: CACurrentMediaTime() + 0.1, duration: .milliseconds(200))
+    let greeting = try #require(NotchController.greetingFrame), panel = try #require(controller.window).frame
+    #expect(controller.isOpen && controller.isShowingAppKitGreeting)
+    #expect(panel.midX == greeting.midX && panel.maxY == greeting.maxY && panel.minY == greeting.minY - GreetingPanelView.room)
+    try await until { !controller.isShowingPanel }
+    #expect(!controller.isShowingPanel && !controller.isOpen)
 }
 
 @MainActor @Test func heatGridMatrixParityAndHourLabelCaching() throws {

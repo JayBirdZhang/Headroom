@@ -89,7 +89,9 @@ final class GreetingPanelView: NSView {
     private static let levelsHeight: CGFloat = 28
     private static let rowGap: CGFloat = 1.5
     private static let closedRadius: CGFloat = 10
-    private static let openRadius: CGFloat = 22
+    static let openRadius: CGFloat = 22
+    /// Space around the panel to bounce in.
+    static let room: CGFloat = 10
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let blackColor = CGColor(colorSpace: sRGB, components: [0, 0, 0, 1])!
     private static let unlitColor = cgColor(hex: 0x262628), litColor = cgColor(hex: 0xE4E4E7)
@@ -139,6 +141,15 @@ final class GreetingPanelView: NSView {
         updateBackingScaleIfNeeded()
     }
 
+    /// At the top and in the middle, however much room there is.
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        maskedContainer.frame.origin = CGPoint(x: (bounds.width - panelSize.width) / 2, y: bounds.height - panelSize.height)
+        CATransaction.commit()
+    }
+
     private func updateBackingScaleIfNeeded() {
         guard let scale = window?.backingScaleFactor, scale >= 1, scale != renderedScale else { return }
         renderedScale = scale
@@ -171,7 +182,7 @@ final class GreetingPanelView: NSView {
         shapeMaskLayer.contentsScale = renderedScale
         shapeMaskLayer.path = notchPath(width: notch.width + 2 * GlanceShell.flare, height: notch.height, radius: Self.closedRadius)
 
-        backgroundLayer.frame = bounds
+        backgroundLayer.frame = bounds.insetBy(dx: -Self.room, dy: -Self.room)
         backgroundLayer.backgroundColor = Self.blackColor
         maskedContainer.addSublayer(backgroundLayer)
 
@@ -202,7 +213,29 @@ final class GreetingPanelView: NSView {
 
     // MARK: Animation
 
-    func setOpen(_ open: Bool, animated: Bool) {
+    /// How far it's squashed, from 1 to -1, a time after something landed in it.
+    static func bounce(_ time: Double) -> CGFloat { CGFloat(sin(2 * .pi * 3.4 * time) * exp(-5.5 * time)) }
+
+    /// Takes over from a window that turns into it at a given time: unseen until then, then squashed by it and back.
+    func land(at time: CFTimeInterval) {
+        setOpen(true, animated: true, at: time)
+        let wait = CABasicAnimation(keyPath: "opacity")
+        (wait.fromValue, wait.toValue) = (0, 0)
+        wait.duration = max(time - CACurrentMediaTime(), 0.001)
+        wait.beginTime = time - wait.duration
+        maskedContainer.add(wait, forKey: "wait")
+
+        let bounce = CAKeyframeAnimation(keyPath: "path"), steps = 48
+        bounce.duration = 0.8
+        bounce.values = (0...steps).map { step in
+            let squash = step == steps ? 0 : Self.bounce(bounce.duration * Double(step) / Double(steps))
+            return notchPath(width: panelSize.width + 12 * squash, height: panelSize.height - 9 * squash, radius: Self.openRadius)
+        }
+        bounce.beginTime = time
+        shapeMaskLayer.add(bounce, forKey: "path")
+    }
+
+    func setOpen(_ open: Bool, animated: Bool, at time: CFTimeInterval? = nil) {
         isOpen = open
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let targetWidth = open ? panelSize.width : notch.width + 2 * GlanceShell.flare
@@ -237,6 +270,7 @@ final class GreetingPanelView: NSView {
             opacityAnim.toValue = Float(open ? 1 : 0)
             opacityAnim.duration = duration
             opacityAnim.timingFunction = timing
+            if let time { (opacityAnim.beginTime, opacityAnim.fillMode) = (time, .backwards) }
             contentLayer.opacity = open ? 1 : 0
             contentLayer.add(opacityAnim, forKey: "opacity")
         } else {
@@ -245,7 +279,7 @@ final class GreetingPanelView: NSView {
         }
 
         if open {
-            let start = CACurrentMediaTime() + 0.25
+            let start = (time ?? CACurrentMediaTime()) + 0.25
             for (index, col) in columns.enumerated() {
                 let column = tileColumns[index]
                 let litColor = col.hex.map { Self.cgColor(hex: $0) } ?? Self.litColor

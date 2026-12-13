@@ -218,7 +218,8 @@ final class NotchController {
     }
 
     /// Drops out of the notch for a moment, so it's clear that the app is running and where it lives.
-    func greet(duration: Duration = .milliseconds(2200)) {
+    /// With a time, a window is on its way to become the greeting, and lands then.
+    func greet(landing: CFTimeInterval? = nil, duration: Duration = .milliseconds(2200)) {
         guard !isShown, let screen = Self.screen else { return }
         let notch = screen.notchSize
         pending?.cancel()
@@ -227,18 +228,25 @@ final class NotchController {
         state.isGreeting = true
         state.notch = notch
         state.content = Greeting.size
-        place(Greeting.size, notch: notch, on: screen)
+        let room = landing == nil ? 0 : GreetingPanelView.room
+        place(CGSize(width: Greeting.size.width + 2 * room, height: Greeting.size.height + room), notch: notch, on: screen)
         let view = GreetingPanelView(gauges: model.visibleGauges, notch: notch, backingScale: screen.backingScaleFactor)
         greetingView = view
         panel.sensor.show(view)
         isShown = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.session == token else { return }
-            self.state.isOpen = true
-            self.greetingView?.setOpen(true, animated: true)
+        if let landing {
+            state.isOpen = true
+            view.land(at: landing)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.session == token else { return }
+                self.state.isOpen = true
+                self.greetingView?.setOpen(true, animated: true)
+            }
         }
+        let wait = landing.map { .seconds(max($0 - CACurrentMediaTime(), 0)) + duration } ?? duration
         pending = Task { [weak self] in
-            try? await Task.sleep(for: duration)
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             self?.close()
         }
@@ -293,6 +301,11 @@ final class NotchController {
         // Without a notch, a thin strip at the very top does the same job and covers nothing.
         let size = screen.hasNotch ? screen.notchSize : CGSize(width: 200, height: 3)
         panel.setFrame(screen.topCentre(size), display: true)
+    }
+
+    /// Where the greeting is once it's open, without the curves at its top corners.
+    static var greetingFrame: CGRect? {
+        screen.map { $0.topCentre(CGSize(width: Greeting.size.width, height: Greeting.size.height + $0.notchSize.height)) }
     }
 
     /// The built-in display if it has a notch, otherwise the one with the menu bar.
