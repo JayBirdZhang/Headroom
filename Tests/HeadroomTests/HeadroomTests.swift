@@ -169,7 +169,7 @@ private func makeGauge(
     func headline(_ gauges: Gauge...) -> Headline { Headline.make(gauges, now: now) }
 
     // Nothing to say while things are loading, unreadable or fine. Each gauge says that much itself.
-    #expect(headline() == Headline(rest: "No limits chosen in Settings"))
+    #expect(headline() == Headline(rest: "Choose what to show in Settings"))
     #expect(headline(makeGauge()).isEmpty)
     #expect(headline(makeGauge(problem: ReadingProblem(.offline))).isEmpty)
     #expect(headline(makeGauge(fiveHour: limit("Claude", .fiveHour, 0.4, resets: 3)), makeGauge(id: "gemini", name: "Gemini", problem: ReadingProblem(.signedOut))).isEmpty)
@@ -597,6 +597,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     // Empty gauges render cleanly without crashing.
     let emptyView = GreetingPanelView(gauges: [], notch: notch, backingScale: scale)
     emptyView.setOpen(true, animated: false)
+    #expect(GreetingPanelView(gauges: [], notch: CGSize(width: 200, height: 3), backingScale: scale).accessibilityLabel() == "Headroom is on, Point here to open")
     #expect(emptyView.renderCGImage(scale: scale) != nil)
     emptyView.setOpen(false, animated: false)
     #expect(!emptyView.isOpen)

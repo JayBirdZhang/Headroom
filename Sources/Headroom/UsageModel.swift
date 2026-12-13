@@ -44,7 +44,7 @@ final class UsageModel {
     /// Called with every fresh set of gauges, for alerts.
     @ObservationIgnored var onReading: ([Gauge]) -> Void = { _ in }
 
-    @ObservationIgnored private let isDemo: Bool
+    @ObservationIgnored let isDemo: Bool
     @ObservationIgnored private var limits: LimitCache
     @ObservationIgnored private var fetching: Set<ProviderID> = []
     @ObservationIgnored private var notBefore: [ProviderID: Date] = [:]
@@ -571,6 +571,8 @@ struct LimitCache: Codable {
     }
 
     private static let url = Paths.appSupport.appendingPathComponent("limits.json")
+
+    static var isSaved: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     static func load() -> LimitCache {
         (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(LimitCache.self, from: $0) } ?? LimitCache()
