@@ -65,7 +65,7 @@ RELEASE="$OUT" ./Scripts/build-app.sh | tail -1
 APP="$OUT/Headroom.app"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 for binary in "$APP/Contents/MacOS/Headroom" "$SPARKLE/Sparkle" "$SPARKLE/Autoupdate" "$SPARKLE/Updater.app/Contents/MacOS/Updater"; do
-  lipo "$binary" -verify_arch arm64 x86_64 || stop "$binary isn't for both kinds of Mac."
+  [ "$(lipo -archs "$binary" | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64" ] || stop "$binary isn't for both kinds of Mac."
 done
 
 # No extended attributes: they'd come out as stray files and break the signature.
