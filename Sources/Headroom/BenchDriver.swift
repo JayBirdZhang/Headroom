@@ -18,7 +18,7 @@ import SwiftUI
 @MainActor
 enum BenchDriver {
     /// Raised when a metric changes meaning, so an old baseline isn't compared with a new number.
-    nonisolated static let version = 1
+    nonisolated static let version = 2
 
     static func runIfRequestedSync() {
         guard let command = BenchOptions.string("bench") else { return }
@@ -133,6 +133,8 @@ enum BenchSandbox {
         preferences.isTemporary = true
         preferences.palette = .catppuccin
         preferences.layout = .meters
+        // Never the app's own default, so a build is only compared on the same chart.
+        preferences.chart = BenchOptions.string("chart").flatMap(ChartStyle.init) ?? .line
         preferences.measure = .cost
         preferences.hiddenGauges = []
         preferences.shownGauges = []
@@ -1664,16 +1666,23 @@ enum BenchDashboard {
     private struct Chart: View {
         var data: DashboardData
         @Bindable var pointer: Pointer
-        var body: some View {
-            let measure = Preferences.shared.measure, last = data.days.count - 1
-            BarChart(
-                values: data.days.map { $0.models.mapValues(measure.of) }, measure: measure,
-                labels: Dictionary(uniqueKeysWithValues: stride(from: last, through: 0, by: -7).map {
-                    ($0, $0 == last ? "Today" : data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()))
-                }),
-                name: { data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()) }, pointed: $pointer.day, open: { _ in })
-                .frame(width: 536, height: 252).padding(20).background(.black)
+        var body: some View { chart(data, pointed: $pointer.day) }
+    }
+
+    private static func chart(_ data: DashboardData, pointed: Binding<Int?>) -> some View {
+        let measure = Preferences.shared.measure, last = data.days.count - 1
+        let values = data.days.map { $0.models.mapValues(measure.of) }
+        let labels = Dictionary(uniqueKeysWithValues: stride(from: last, through: 0, by: -7).map {
+            ($0, $0 == last ? "Today" : data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()))
+        })
+        let name = { (day: Int) in data.days[day].date.formatted(.dateTime.month(.abbreviated).day()) }
+        return Group {
+            switch Preferences.shared.chart {
+            case .bars: BarChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: { _ in })
+            case .line: LineChart(values: values, measure: measure, labels: labels, name: name, pointed: pointed, open: { _ in })
+            }
         }
+        .frame(width: 536, height: 252).padding(20).background(.black)
     }
 
     private struct Heat: View {
@@ -1797,21 +1806,12 @@ enum BenchDashboard {
             renderer.scale = 2
             guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw heat off screen") }
         }
-        var barStep = 0
-        await report.timeEach("offscreen_bar_hover", count: 30) {
-            let d = barStep % data.days.count; barStep += 1
-            let last = data.days.count - 1
-            let v = BarChart(
-                values: data.days.map { $0.models.mapValues(Measure.cost.of) }, measure: .cost,
-                labels: Dictionary(uniqueKeysWithValues: stride(from: last, through: 0, by: -7).map {
-                    ($0, $0 == last ? "Today" : data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()))
-                }),
-                name: { data.days[$0].date.formatted(.dateTime.month(.abbreviated).day()) }, pointed: .constant(d), open: { _ in })
-                .frame(width: 536, height: 252).padding(20).background(.black)
-                .environment(\.isSnapshot, true).environment(\.colorScheme, .dark)
-            let renderer = ImageRenderer(content: v)
+        var chartStep = 0
+        await report.timeEach("offscreen_chart_hover", count: 30) {
+            let day = chartStep % data.days.count; chartStep += 1
+            let renderer = ImageRenderer(content: chart(data, pointed: .constant(day)).environment(\.isSnapshot, true).environment(\.colorScheme, .dark))
             renderer.scale = 2
-            guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw bar off screen") }
+            guard renderer.cgImage != nil else { BenchSandbox.fail("couldn't draw the chart off screen") }
         }
     }
 
@@ -1861,7 +1861,7 @@ enum BenchDashboard {
         chart.orderFrontRegardless()
         await BenchApp.wait(600)
         // About as fast as a pointer crosses the chart in half a second.
-        await step(report, "hover_bars", chart, count: 30, pause: 16) { pointer.day = $0 }
+        await step(report, "hover_chart", chart, count: 30, pause: 16) { pointer.day = $0 }
         pointer.day = 3
         BenchApp.flush(chart)
         await BenchApp.wait(300)

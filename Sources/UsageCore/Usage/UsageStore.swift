@@ -150,7 +150,7 @@ public actor UsageStore {
             knownStamps = known
         }
         guard !changed.isEmpty else { return result }
-        changed.sort { $0.1.mtime < $1.1.mtime }
+        changed = changed.inOrder { $0.1.mtime < $1.1.mtime }
 
         let isLarge = changed.count > 50
         if isLarge { try? db.exec("PRAGMA cache_size=-8000") }
@@ -214,7 +214,7 @@ public actor UsageStore {
                 let sortedCursors = try cursors.map { item -> (directory: Int64, name: String, stamp: FileStamp, offset: Int64, state: [UInt8]) in
                     let p = LogPath(item.path)
                     return (try names.intern(p.directory, .directory), p.name, item.stamp, item.offset, item.state)
-                }.sorted { ($0.directory, $0.name) < ($1.directory, $1.name) }
+                }.inOrder { ($0.directory, $0.name) < ($1.directory, $1.name) }
                 try db.withPrepared("""
                 INSERT OR REPLACE INTO file_cursor (dir, name, inode, size, mtime, offset, state) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """) { stmt in
@@ -285,7 +285,7 @@ public actor UsageStore {
             knownStamps = known
         }
         // Oldest first, so a fork's parent is ingested before the fork when both are new.
-        changed.sort { $0.1.mtime < $1.1.mtime }
+        changed = changed.inOrder { $0.1.mtime < $1.1.mtime }
 
         var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
         guard !changed.isEmpty else { return result }
@@ -722,7 +722,7 @@ public actor UsageStore {
         let cursors = try batch.cursors.map { path, cursor in
             let path = LogPath(path)
             return (directory: try names.intern(path.directory, .directory), name: path.name, cursor: cursor)
-        }.sorted { ($0.directory, $0.name) < ($1.directory, $1.name) }
+        }.inOrder { ($0.directory, $0.name) < ($1.directory, $1.name) }
         for (directory, name, cursor) in cursors {
             let state = try cursor.session?.encodeCompact { try names.intern($0, .model) }
             try db.execute("""
@@ -789,7 +789,7 @@ public actor UsageStore {
         func save(_ values: [StatBatch.Slot: Int64], where isKept: (Int64) -> Bool, update: String) throws {
             let rows = try values.filter { isKept($0.value) }.map { slot, value in
                 (key: try rowKey(day: slot.day, provider: slot.provider, model: slot.model, last: names.intern(slot.key, .statKey)), value: value)
-            }.sorted { $0.key < $1.key }
+            }.inOrder { $0.key < $1.key }
             guard !rows.isEmpty else { return }
             try db.withPrepared("""
             INSERT INTO daily_stat (day, provider, model, key, value) VALUES (?, ?, ?, ?, ?)
@@ -829,7 +829,7 @@ public actor UsageStore {
             INSERT INTO \(table) (\(names.joined(separator: ", "))) VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))
             ON CONFLICT(\(columns.joined(separator: ", "))) DO UPDATE SET \(counts.map { "\($0) = \($0) + excluded.\($0)" }.joined(separator: ", "))
             """) { stmt in
-                for (key, tokens) in kept.sorted(by: { $0.key < $1.key }) {
+                for (key, tokens) in kept.inOrder({ $0.key < $1.key }) {
                     key.bind(to: stmt, hasLast: last != nil)
                     Self.bind(tokens, to: stmt, from: Int32(columns.count) + 1)
                     try db.stepPrepared(stmt)
@@ -838,7 +838,7 @@ public actor UsageStore {
         }
         if !lowered.isEmpty {
             try db.withPrepared("DELETE FROM \(table) WHERE \((columns.map { "\($0) = ?" } + counts.map { "\($0) = 0" }).joined(separator: " AND "))") { stmt in
-                for key in lowered.sorted() {
+                for key in lowered.inOrder(<) {
                     key.bind(to: stmt, hasLast: last != nil)
                     try db.stepPrepared(stmt)
                 }

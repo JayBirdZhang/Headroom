@@ -132,7 +132,7 @@ enum GeminiAppAPI {
                 throw ProviderError.unexpectedFormat("missing pools")
             case let .windows(windows):
                 guard !windows.isEmpty else { throw ProviderError.unexpectedFormat("no known pools") }
-                return windows.sorted { ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0) }
+                return windows.inOrder { ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0) }
             }
         }
     }

@@ -22,3 +22,10 @@ import Testing
 @Test func malformedPriceFeedDoesNotClearCachedData() {
     #expect(throws: (any Error).self) { try PriceTable.parse(Data("{}".utf8), fetchedAt: nil) }
 }
+
+@Test func inOrderSortsAndLeavesEqualOnesAlone() {
+    let pairs = (0..<200).map { (key: $0 * 37 % 10, place: $0) }
+    #expect(pairs.inOrder { $0.key < $1.key }.map(\.place) == pairs.sorted { $0.key < $1.key }.map(\.place))
+    #expect([Int]().inOrder(<).isEmpty)
+    #expect(Set([3, 1, 2]).inOrder(>) == [3, 2, 1])
+}

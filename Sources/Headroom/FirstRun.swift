@@ -33,7 +33,7 @@ struct FirstRunView: View {
 
     var body: some View {
         let gauges = examples, days = Self.days
-        VStack(alignment: .leading, spacing: 20) {
+        WindowPage {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Headroom").font(.figure(22)).accessibilityAddTraits(.isHeader)
                 Text(Self.place(hasNotch: hasNotch))
@@ -41,13 +41,15 @@ struct FirstRunView: View {
             VStack(alignment: .leading, spacing: 8) {
                 heading("Limits", detail: "Example numbers")
                 HStack(spacing: 8) {
-                    card(GlanceLayout.rings.name, isChosen: preferences.layout == .rings, AnyView(glance(.rings, gauges))) { preferences.layout = .rings }
-                    card(GlanceLayout.meters.name, isChosen: preferences.layout == .meters, AnyView(glance(.meters, gauges))) { preferences.layout = .meters }
+                    ForEach(GlanceLayout.allCases) { layout in
+                        card(layout.name, isChosen: preferences.layout == layout, AnyView(glance(layout, gauges))) { preferences.layout = layout }
+                    }
                 }
                 heading("Dashboard").padding(.top, 8)
                 HStack(spacing: 8) {
-                    card(ChartStyle.line.name, isChosen: preferences.chart == .line, AnyView(chart(.line, days))) { preferences.chart = .line }
-                    card(ChartStyle.bars.name, isChosen: preferences.chart == .bars, AnyView(chart(.bars, days))) { preferences.chart = .bars }
+                    ForEach(ChartStyle.allCases) { style in
+                        card(style.name, isChosen: preferences.chart == style, AnyView(chart(style, days))) { preferences.chart = style }
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -70,13 +72,6 @@ struct FirstRunView: View {
                 RowActionButton(title: "Done", isEnabled: true, action: done).keyboardShortcut(.defaultAction)
             }
         }
-        .font(.system(size: 13))
-        .foregroundStyle(Surface.primary)
-        .padding(EdgeInsets(top: 12, leading: 32, bottom: 24, trailing: 32))
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
-        .background { Color.black.ignoresSafeArea() }
-        .movesWindow()
         .onExitCommand(perform: done)
         .onChange(of: opensAtLogin) { _, on in
             guard !model.isDemo else { return }

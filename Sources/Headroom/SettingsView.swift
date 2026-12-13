@@ -18,8 +18,6 @@ struct SettingsView: View {
     @State private var copyResetTask: Task<Void, Never>?
     @State private var showingBugReport = false
 
-    private static let width: CGFloat = 560
-
     var body: some View {
         if let room { ScrollView { page }.frame(height: room).background(.black) } else { page }
     }
@@ -30,7 +28,7 @@ struct SettingsView: View {
     }
 
     private var page: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        WindowPage {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Settings").font(.figure(22))
@@ -69,13 +67,6 @@ struct SettingsView: View {
             .frame(height: 36)
             if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
-        .font(.system(size: 13))
-        .foregroundStyle(Surface.primary)
-        .padding(EdgeInsets(top: 12, leading: 32, bottom: 24, trailing: 32))
-        .frame(width: Self.width)
-        .fixedSize(horizontal: false, vertical: true)
-        .background { Color.black.ignoresSafeArea() }
-        .movesWindow()
         .onChange(of: preferences.sendsAlerts) { _, on in
             guard on else { alerts?.turnOff(); return }
             Task {
@@ -236,20 +227,88 @@ struct SettingsView: View {
             case .browser: detail = "Uses your browser's Google login"
             }
         }
-        return providerRow(
-            source.name, isBeta: source.isBeta, detail: detail,
-            actionTitle: actionTitle, actionEnabled: actionEnabled,
-            secondaryActionTitle: secondaryTitle, secondaryAction: secondaryAction,
-            order: order, isOn: on, action: action)
+        return SwitchRow(
+            title: source.name, isBeta: source.isBeta, detail: detail,
+            actionTitle: actionTitle, actionEnabled: actionEnabled, action: action,
+            secondaryTitle: secondaryTitle, secondaryAction: secondaryAction,
+            order: order, isOn: on)
     }
 
-    private func providerRow(
-        _ title: String, isBeta: Bool = false, detail: String? = nil, actionTitle: String? = nil, actionEnabled: Bool = true,
-        secondaryActionTitle: String? = nil, secondaryAction: (() -> Void)? = nil,
-        order: OrderButtons? = nil, isOn: Binding<Bool>, action: (() -> Void)? = nil
-    ) -> some View {
+    private func updateRow(_ updates: Updates) -> some View {
+        var detail = "Version \(updates.version)", action = "Check now", next: String?
+        switch updates.state {
+        case .idle: break
+        case .checking: detail = "Checking…"
+        case .current: detail = "Version \(updates.version) is the latest"
+        case let .failed(why): detail = why
+        case let .available(version): (detail, action, next) = ("Version \(version) is out", "Update", version)
+        case let .downloading(version): detail = "Downloading version \(version)…"
+        case let .ready(version): detail = "Version \(version) installs when you close this"
+        }
+        return SwitchRow(
+            title: "Update automatically", detail: detail, actionTitle: action, actionEnabled: !updates.isBusy,
+            action: { if let next { updates.install(next) } else { updates.checkNow() } },
+            isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
+    }
+
+    private func copyAntigravityLink() {
+        guard let url = model.antigravitySignInURL else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(url.absoluteString, forType: .string)
+        // Mark transient so clipboard history managers don't archive the one-time sign-in URL.
+        pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        copiedAntigravityLink = true
+        copyResetTask?.cancel()
+        copyResetTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copiedAntigravityLink = false
+        }
+    }
+}
+
+/// The page that fills a window of its own. It hides what's in it from the type
+/// system: a whole page's type is hundreds of bytes long, and the app would hold it once for every modifier.
+struct WindowPage: View {
+    private let width: CGFloat
+    private let bottom: CGFloat
+    private let content: AnyView
+
+    init(width: CGFloat = 560, spacing: CGFloat = 20, bottom: CGFloat = 24, @ViewBuilder content: () -> some View) {
+        self.width = width
+        self.bottom = bottom
+        self.content = AnyView(VStack(alignment: .leading, spacing: spacing, content: content))
+    }
+
+    var body: some View {
+        content
+            .font(.system(size: 13))
+            .foregroundStyle(Surface.primary)
+            .padding(EdgeInsets(top: 12, leading: 32, bottom: bottom, trailing: 32))
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            .background { Color.black.ignoresSafeArea() }
+            .movesWindow()
+    }
+}
+
+/// A switch with room for what it's about, a button or two, and its place among the others.
+private struct SwitchRow: View {
+    var title: String
+    var isBeta = false
+    var detail: String?
+    var actionTitle: String?
+    var actionEnabled = true
+    var action: (() -> Void)?
+    var secondaryTitle: String?
+    var secondaryAction: (() -> Void)?
+    var order: OrderButtons?
+    @Binding var isOn: Bool
+
+    var body: some View {
         HStack(spacing: 10) {
-            Button { isOn.wrappedValue.toggle() } label: {
+            Button { isOn.toggle() } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(title)
@@ -269,55 +328,18 @@ struct SettingsView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if secondaryActionTitle != nil || actionTitle != nil {
+            if secondaryTitle != nil || actionTitle != nil {
                 HStack(spacing: 6) {
-                    if let secondaryActionTitle, let secondaryAction {
-                        RowActionButton(title: secondaryActionTitle, isEnabled: true, action: secondaryAction)
-                    }
-                    if let actionTitle, let action {
-                        RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
-                    }
+                    if let secondaryTitle, let secondaryAction { RowActionButton(title: secondaryTitle, isEnabled: true, action: secondaryAction) }
+                    if let actionTitle, let action { RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action) }
                 }
             }
-            if let order { order }
-            Toggle(isOn: isOn) { EmptyView() }
+            order
+            Toggle(isOn: $isOn) { EmptyView() }
                 .toggleStyle(Switch())
                 .accessibilityLabel(title)
         }
         .frame(height: detail == nil ? 36 : 48)
-    }
-
-    private func updateRow(_ updates: Updates) -> some View {
-        var detail = "Version \(updates.version)", action = "Check now", next: String?
-        switch updates.state {
-        case .idle: break
-        case .checking: detail = "Checking…"
-        case .current: detail = "Version \(updates.version) is the latest"
-        case let .failed(why): detail = why
-        case let .available(version): (detail, action, next) = ("Version \(version) is out", "Update", version)
-        case let .downloading(version): detail = "Downloading version \(version)…"
-        case let .ready(version): detail = "Version \(version) installs when you close this"
-        }
-        return providerRow(
-            "Update automatically", detail: detail, actionTitle: action, actionEnabled: !updates.isBusy,
-            isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 }
-        ) { if let next { updates.install(next) } else { updates.checkNow() } }
-    }
-
-    private func copyAntigravityLink() {
-        guard let url = model.antigravitySignInURL else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(url.absoluteString, forType: .string)
-        // Mark transient so clipboard history managers don't archive the one-time sign-in URL.
-        pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-        copiedAntigravityLink = true
-        copyResetTask?.cancel()
-        copyResetTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            copiedAntigravityLink = false
-        }
     }
 }
 
