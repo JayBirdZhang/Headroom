@@ -81,7 +81,7 @@ enum Snapshot {
         }
         preferences.chart = .bars
         preferences.layout = .rings
-        writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com"))), to: folder, "settings")
+        writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com")), updates: Updates(showing: "1.0")), to: folder, "settings")
         for layout in GlanceLayout.allCases {
             preferences.layout = layout
             for gauge in sampleGauges(now) {

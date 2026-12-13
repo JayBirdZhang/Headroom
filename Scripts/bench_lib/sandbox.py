@@ -77,6 +77,8 @@ class Variant:
         info = copy / "Contents/Info.plist"
         contents = plistlib.loads(info.read_bytes())
         contents["CFBundleIdentifier"] = f"io.github.jaybirdzhang.Headroom.bench.live.{part}"
+        # As in a release, so that waiting for the next update check is measured too. There's no network to check with.
+        contents.update(SUFeedURL="https://127.0.0.1/appcast.xml", SUPublicEDKey="11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=")
         info.write_bytes(plistlib.dumps(contents))
         subprocess.run(["codesign", "--force", "--sign", "-", copy], check=True, capture_output=True)
 
