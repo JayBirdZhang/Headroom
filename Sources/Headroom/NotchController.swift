@@ -40,7 +40,10 @@ final class NotchController {
         panel.sensor.onMove = { [weak self] point in
             guard let self, isShown, !state.isGreeting else { return }
             let hover = target(at: point)
-            if state.hover != hover { state.hover = hover }
+            if state.hover != hover {
+                state.hover = hover
+                panel.sensor.toolTip = tooltip(for: hover)
+            }
             let pointed = GlanceShell.pointed(atPanel: point, gauges: model.visibleGauges, width: state.content.width)
             if state.pointed != pointed { state.pointed = pointed }
         }
@@ -64,11 +67,21 @@ final class NotchController {
 
     /// The views never get the mouse, so this decides what a point in the panel means.
     private func target(at point: CGPoint) -> GlanceHover {
+        let gauges = model.visibleGauges
         // Signing in or setting up happens in Settings, so that's where a gauge asking for it leads.
-        if GlanceShell.gauge(atPanel: point, gauges: model.visibleGauges, width: state.content.width)?.opensSettings == true { return .settings }
+        if GlanceShell.gauge(atPanel: point, gauges: gauges, width: state.content.width)?.opensSettings == true { return .settings }
         return GlanceView.target(
             at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: panel.frame.height - point.y),
-            width: state.content.width, notchHeight: state.notch.height)
+            width: state.content.width, notchHeight: state.notch.height, isNarrow: GlanceView.isNarrow(gauges))
+    }
+
+    private func tooltip(for hover: GlanceHover) -> String? {
+        switch hover {
+        case .dashboard: GlanceView.isNarrow(model.visibleGauges) ? "Dashboard" : nil
+        case .settings: "Settings"
+        case .quit: "Quit Headroom"
+        case .none: nil
+        }
     }
 
     private func pointerEntered() {
@@ -108,7 +121,7 @@ final class NotchController {
         // First, because it also brings the saved readings up to date, and they decide the size.
         model.refreshLimits()
         model.collectHistoryIfStale()
-        let size = GlanceView.size(for: model.visibleGauges, notchHeight: notch.height)
+        let size = GlanceView.size(for: model.visibleGauges, notch: notch)
         let handoffFromOpenGreeting = greetingView != nil && state.isOpen
         if handoffFromOpenGreeting {
             // Keep the greeting frame for one run-loop turn so SwiftUI morphs out of it with no jump.
@@ -146,7 +159,7 @@ final class NotchController {
     /// it, but never shrinks under the pointer.
     private func makeRoomForSentence(_ token: Int) {
         guard session == token, state.isOpen, let screen = Self.screen else { return }
-        let size = withObservationTracking { GlanceView.size(for: model.visibleGauges, notchHeight: state.notch.height) } onChange: { [weak self] in
+        let size = withObservationTracking { GlanceView.size(for: model.visibleGauges, notch: state.notch) } onChange: { [weak self] in
             Task { @MainActor in self?.makeRoomForSentence(token) }
         }
         guard size.height > state.content.height else { return }
@@ -220,6 +233,7 @@ final class NotchController {
         state.isOpen = false
         state.hover = .none
         state.pointed = nil
+        panel.sensor.toolTip = nil
         greetingView?.setOpen(false, animated: true)
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.closing)
@@ -255,7 +269,7 @@ final class GlanceState {
     /// Saying hello after launch instead of showing the glance.
     var isGreeting = false
     var hover = GlanceHover.none
-    var pointed: Gauge.ID?
+    var pointed: Dial.ID?
 }
 
 /// The black shape that grows out of the notch, with the glance inside.
@@ -268,11 +282,11 @@ struct GlanceShell: View {
         GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), count: count, width: width)
     }
 
-    static func gauge(atPanel point: CGPoint, gauges: [Gauge], width: CGFloat = GlanceView.width) -> Gauge? {
+    static func gauge(atPanel point: CGPoint, gauges: [Gauge], width: CGFloat? = nil) -> Gauge? {
         GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), gauges: gauges, width: width)
     }
 
-    static func pointed(atPanel point: CGPoint, gauges: [Gauge], width: CGFloat = GlanceView.width) -> Gauge.ID? {
+    static func pointed(atPanel point: CGPoint, gauges: [Gauge], width: CGFloat? = nil) -> Dial.ID? {
         GlanceView.pointed(at: CGPoint(x: point.x - flare, y: point.y), gauges: gauges, width: width)
     }
 
@@ -283,7 +297,8 @@ struct GlanceShell: View {
     var body: some View {
         let open = CGSize(width: state.content.width, height: state.content.height + state.notch.height)
         let size = state.isOpen ? open : state.notch
-        let shape = NotchShape(flare: Self.flare, radius: !state.isOpen ? 10 : state.isGreeting ? 22 : 26)
+        let corner: CGFloat = !state.isOpen ? 10 : state.isGreeting ? 22 : state.content.width < GlanceView.width ? 24 : 26
+        let shape = NotchShape(flare: Self.flare, radius: corner)
         Group {
             if state.isGreeting {
                 Greeting(gauges: model.visibleGauges, notchHeight: state.notch.height, isOpen: state.isOpen)
@@ -292,7 +307,7 @@ struct GlanceShell: View {
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, height: state.content.height)
+                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, width: state.content.width, height: state.content.height)
             }
         }
             .opacity(state.isOpen ? 1 : 0)

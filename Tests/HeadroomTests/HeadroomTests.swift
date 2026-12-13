@@ -1031,9 +1031,9 @@ private struct StubUsageProvider: UsageProvider {
     try await Task.sleep(for: .milliseconds(250))
     let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
     controller.open()
-    #expect(controller.heights.panel == GlanceView.plainHeight + notch)
+    #expect(controller.heights.panel == GlanceView.plainHeight(for: model.visibleGauges) + notch)
     try await Task.sleep(for: .milliseconds(400))
-    #expect(controller.heights.panel == GlanceView.sentenceHeight + notch && controller.heights.content == controller.heights.panel)
+    #expect(controller.heights.panel == GlanceView.sentenceHeight(for: model.visibleGauges) + notch && controller.heights.content == controller.heights.panel)
     controller.close()
 }
 
@@ -1487,7 +1487,9 @@ private struct StubUsageProvider: UsageProvider {
     #expect(pair.map(\.window) == [.fiveHour, .week])
     #expect(pair.allSatisfy { $0.inView })
     #expect(GlanceView.headline([claude], now: now).isEmpty)
-    #expect(GlanceView.size(for: [claude], notchHeight: 32).height == GlanceView.plainHeight)
+    #expect(GlanceView.size(for: [claude], notchHeight: 32) == CGSize(width: 340, height: GlanceView.narrowPlainHeight))
+    #expect(GlanceView.width(for: [claude], notch: CGSize(width: 200, height: 32)) == 352)
+    #expect(GlanceView.width(for: [claude], notch: CGSize(width: 185, height: 6)) == 300)
     #expect(pair[1].status(pointed: nil, now: now) == "Runs out in 2 days")
     #expect(pair[1].warns(pointed: nil))
 
@@ -1496,6 +1498,7 @@ private struct StubUsageProvider: UsageProvider {
     fiveHourOnly.windows = [.fiveHour]
     let only5 = Dial.make([fiveHourOnly])
     #expect(only5.count == 1 && !Dial.arePair(only5) && only5[0].window == .fiveHour)
+    #expect(GlanceView.width(for: [fiveHourOnly], notch: CGSize(width: 185, height: 6)) == 228)
 
     var weekOnly = claude
     weekOnly.windows = [.week]
@@ -1503,11 +1506,13 @@ private struct StubUsageProvider: UsageProvider {
     #expect(onlyWeek.count == 1 && !Dial.arePair(onlyWeek) && onlyWeek[0].window == .week)
     #expect(onlyWeek[0].status(pointed: nil, now: now) == "Runs out in 2 days" && onlyWeek[0].warns(pointed: nil))
 
-    // Two or more providers stay one gauge per provider and keep the top sentence for a pressing week.
+    // Two providers use the narrow panel; three stay at 400 pt.
     let multi = Dial.make([claude, samples[1]])
     #expect(multi.count == 2 && !Dial.arePair(multi))
     #expect(multi.allSatisfy { $0.window == nil && !$0.inView })
     #expect(!GlanceView.headline([claude, samples[1]], now: now).isEmpty)
+    #expect(GlanceView.width(for: [claude, samples[1]]) == 340)
+    #expect(GlanceView.width(for: samples) == GlanceView.width)
 
     // VoiceOver speaks each dial's own window, includes Claude-in-Antigravity only on its week, and names problems cleanly.
     let antigravityPair = Dial.make([samples[2]])
@@ -1530,35 +1535,95 @@ private struct StubUsageProvider: UsageProvider {
     let now = Date()
     let samples = Snapshot.sampleGauges(now)
     let claude = samples[0]
+    let narrow = GlanceView.width(for: [claude])
     let middle: CGFloat = 100
-    let pairLeft = (GlanceView.width - 2 * GaugeRow.pairPitch) / 2
+    let pairLeft = (narrow - 2 * GaugeRow.pairPitch) / 2
     let pairRight = pairLeft + 2 * GaugeRow.pairPitch
 
     // Pair hit-testing covers both dials and excludes the side margins and bar.
-    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft - 1, y: middle), gauges: [claude]) == nil)
-    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft + 1, y: middle), gauges: [claude])?.id == "claude")
-    #expect(GlanceView.gauge(at: CGPoint(x: GlanceView.width / 2, y: middle), gauges: [claude])?.id == "claude")
-    #expect(GlanceView.gauge(at: CGPoint(x: pairRight - 1, y: middle), gauges: [claude])?.id == "claude")
-    #expect(GlanceView.gauge(at: CGPoint(x: pairRight + 1, y: middle), gauges: [claude]) == nil)
-    #expect(GlanceView.gauge(at: CGPoint(x: GlanceView.width / 2, y: GlanceView.plainHeight + 1), gauges: [claude]) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft - 1, y: middle), gauges: [claude], width: narrow) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: pairLeft + 1, y: middle), gauges: [claude], width: narrow)?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: narrow / 2, y: middle), gauges: [claude], width: narrow)?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: pairRight - 1, y: middle), gauges: [claude], width: narrow)?.id == "claude")
+    #expect(GlanceView.gauge(at: CGPoint(x: pairRight + 1, y: middle), gauges: [claude], width: narrow) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: narrow / 2, y: GlanceView.narrowPlainHeight + 1), gauges: [claude], width: narrow) == nil)
 
-    // Pointing never swaps a one-provider pair or a single-window dial.
-    #expect(GlanceView.pointed(at: CGPoint(x: GlanceView.width / 2, y: middle), gauges: [claude]) == nil)
-    #expect(GlanceShell.pointed(atPanel: CGPoint(x: GlanceView.width / 2 + GlanceShell.flare, y: middle), gauges: [claude]) == nil)
+    // Pointing at a one-provider dial reveals its models only when that window has history.
+    #expect(GlanceView.pointed(at: CGPoint(x: pairLeft + 40, y: middle), gauges: [claude], width: narrow) == "claude.fiveHour")
+    #expect(GlanceView.pointed(at: CGPoint(x: pairRight - 40, y: middle), gauges: [claude], width: narrow) == "claude.week")
+    #expect(GlanceShell.pointed(atPanel: CGPoint(x: pairRight - 40 + GlanceShell.flare, y: middle), gauges: [claude], width: narrow) == "claude.week")
+
+    var noHistory = claude
+    noHistory.parts = []
+    noHistory.weekParts = []
+    #expect(GlanceView.pointed(at: CGPoint(x: pairLeft + 40, y: middle), gauges: [noHistory], width: narrow) == nil)
+    #expect(GlanceView.pointed(at: CGPoint(x: pairRight - 40, y: middle), gauges: [noHistory], width: narrow) == nil)
 
     var singleWindow = samples[1]
     singleWindow.windows = [.fiveHour]
     let mixed = [claude, singleWindow]
-    #expect(GlanceView.pointed(at: CGPoint(x: 100, y: middle), gauges: mixed) == "claude")
-    #expect(GlanceView.pointed(at: CGPoint(x: 300, y: middle), gauges: mixed) == nil)
-    #expect(GlanceView.gauge(at: CGPoint(x: 300, y: middle), gauges: mixed)?.id == "gemini")
+    let mixedWidth = GlanceView.width(for: mixed)
+    #expect(GlanceView.pointed(at: CGPoint(x: 80, y: middle), gauges: mixed, width: mixedWidth) == "claude")
+    #expect(GlanceView.pointed(at: CGPoint(x: mixedWidth - 80, y: middle), gauges: mixed, width: mixedWidth) == nil)
+    #expect(GlanceView.gauge(at: CGPoint(x: mixedWidth - 80, y: middle), gauges: mixed, width: mixedWidth)?.id == "gemini")
 
-    // Top bar targets stay aligned at any width.
-    let narrow: CGFloat = 340
-    let dashMid = (GlanceView.dashboardRange(width: narrow).lowerBound + GlanceView.dashboardRange(width: narrow).upperBound) / 2
-    #expect(GlanceView.target(at: CGPoint(x: dashMid, y: 16), width: narrow, notchHeight: 32) == .dashboard)
-    #expect(GlanceView.target(at: CGPoint(x: 25, y: 16), width: narrow, notchHeight: 32) == .quit)
-    #expect(GlanceView.target(at: CGPoint(x: 53, y: 16), width: narrow, notchHeight: 32) == .settings)
+    // Top bar targets match the icon Dashboard button in narrow mode and the text button in wide mode.
+    let iconRange = GlanceView.dashboardRange(width: narrow, isNarrow: true)
+    #expect(GlanceView.target(at: CGPoint(x: (iconRange.lowerBound + iconRange.upperBound) / 2, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .dashboard)
+    #expect(GlanceView.target(at: CGPoint(x: narrow - 70, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .none)
+    #expect(GlanceView.target(at: CGPoint(x: 25, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .quit)
+    #expect(GlanceView.target(at: CGPoint(x: 53, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .settings)
+}
+
+@MainActor @Test func oneProviderPartsFormatAndEstimateOnlyForSingleProvider() async {
+    #expect(Gauge.Part.summary([.init(family: .opus, share: 1)]) == "All Opus")
+    #expect(Gauge.Part.summary([.init(family: .sonnet, share: 0.28), .init(family: .opus, share: 0.62), .init(family: .fable, share: 0.10)]) == "Opus 62% · Sonnet 28% · Fable 10%")
+    #expect(Gauge.Part.summary([.init(family: .opus, share: 0.99), .init(family: .fable, share: 0.01)]) == "All Opus")
+    #expect(Gauge.Part.summary([]) == "")
+
+    // Cost-weighted parts estimation from hourly stats.
+    let cal = gmt()
+    let now = parseISODate("2026-12-11T12:00:00Z")!
+    let session = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: now + 3600, durationSeconds: 5 * 3600)
+    let rows = [
+        usage("2026-12-11", "claude-opus-5-5", input: 1_000_000),   // $5
+        usage("2026-12-11", "claude-sonnet-5-5", input: 1_000_000), // $3
+    ]
+    let stats = [
+        stat("2026-12-11", "\(StatKey.hourTokensPrefix)10", 1_000_000, model: "claude-opus-5-5"),
+        stat("2026-12-11", "\(StatKey.hourTokensPrefix)11", 1_000_000, model: "claude-sonnet-5-5"),
+    ]
+    let parts = DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: now, calendar: cal)
+    #expect(parts.count == 2)
+    #expect(parts[0].family == .opus && abs(parts[0].share - 5.0 / 8.0) < 0.01)
+    #expect(parts[1].family == .sonnet && abs(parts[1].share - 3.0 / 8.0) < 0.01)
+
+    // UsageModel.estimateParts skips work when two or more providers are visible, and runs when only one is.
+    let liveSession = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: Date() + 3600, durationSeconds: 5 * 3600)
+    actor Counter { var calls = 0; func bump() { calls += 1 } }
+    let counter = Counter()
+
+    var twoCache = LimitCache()
+    twoCache.detected = [.claude, .antigravity]
+    twoCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+    twoCache.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [liveSession], fetchedAt: Date())
+    let twoModel = UsageModel(
+        limits: twoCache,
+        makeProviders: { _, _ in [] },
+        loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
+    await twoModel.estimateParts()
+    #expect(await counter.calls == 0)
+
+    var oneCache = LimitCache()
+    oneCache.detected = [.claude]
+    oneCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+    let oneModel = UsageModel(
+        limits: oneCache,
+        makeProviders: { _, _ in [] },
+        loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
+    await oneModel.estimateParts()
+    #expect(await counter.calls == 1)
+    #expect(oneModel.visibleGauges.first?.parts == parts)
 }
 
 @MainActor @Test func greetingFollowsOneProviderRuleAndMatchesAppKitPixels() throws {

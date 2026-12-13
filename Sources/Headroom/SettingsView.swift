@@ -13,9 +13,10 @@ struct SettingsView: View {
     @Bindable private var preferences = Preferences.shared
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
-    @State private var pointed: Gauge.ID?
+    @State private var pointed: Dial.ID?
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
+    @State private var showingBugReport = false
 
     private static let width: CGFloat = 560
 
@@ -60,6 +61,12 @@ struct SettingsView: View {
                     updateRow(updates)
                 }
             }
+            HStack {
+                Text("Report a bug")
+                Spacer()
+                RowActionButton(title: "Report…", isEnabled: true) { showingBugReport = true }
+            }
+            .frame(height: 36)
             if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
         .font(.system(size: 13))
@@ -93,6 +100,9 @@ struct SettingsView: View {
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
+        }
+        .sheet(isPresented: $showingBugReport) {
+            BugReportSheet(report: BugReport.make(model: model, preferences: preferences))
         }
     }
 
@@ -146,7 +156,7 @@ struct SettingsView: View {
                 Text("Nothing chosen to show").foregroundStyle(.white.opacity(0.65))
             } else {
                 GaugeRow(gauges: model.visibleGauges, layout: preferences.layout, isFilled: true, pointed: pointed) { pointed = $0 }
-                    .frame(width: GlanceView.width - 2 * GlanceView.padding)
+                    .frame(width: GlanceView.width(for: model.visibleGauges) - 2 * GlanceView.padding)
             }
         }
         .frame(maxWidth: .infinity)
@@ -176,50 +186,66 @@ struct SettingsView: View {
         .frame(height: detail == nil ? 36 : 48)
     }
 
-    @ViewBuilder
     private func sourceRow(_ source: LimitCache.Source, canMoveUp: Bool, canMoveDown: Bool, showOrder: Bool) -> some View {
         let on = shows(source)
         let order = showOrder ? OrderButtons(canMoveUp: canMoveUp, canMoveDown: canMoveDown) { delta in
             model.moveProvider(source.id, by: delta)
         } : nil
+        var detail: String?
+        var actionTitle: String?
+        var actionEnabled = true
+        var action: (() -> Void)?
+        var secondaryTitle: String?
+        var secondaryAction: (() -> Void)?
+
         if source.provider == .antigravity, model.isSigningInAntigravity {
-            providerRow(
-                source.name, isBeta: source.isBeta, detail: "Finish in your browser",
-                actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
-                actionEnabled: model.antigravitySignInURL != nil,
-                order: order, isOn: on, action: copyAntigravityLink)
+            detail = "Finish in your browser"
+            actionTitle = copiedAntigravityLink ? "Copied" : "Copy link"
+            actionEnabled = model.antigravitySignInURL != nil
+            action = copyAntigravityLink
         } else if source.provider == .gemini, model.gemini == .off {
-            providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
+            detail = "Asks you to sign in to Google"
         } else if let problem = model.problems[source.provider] {
             let usesBrowser = source.provider == .gemini && model.gemini == .browser
-            let detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
+            detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
             if source.provider == .antigravity, problem.reason == .signedOut {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on) {
-                    model.signInAntigravity()
-                }
+                actionTitle = "Sign in"
+                action = { model.signInAntigravity() }
             } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+                actionTitle = "Sign in"
+                action = model.signInGemini
+            } else if problem.reason == .badFormat {
+                actionTitle = "Report"
+                action = { showingBugReport = true }
             } else if problem.canRetry() {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Retry", actionEnabled: true, order: order, isOn: on) {
-                    model.refreshLimits(only: [source.provider], force: true)
+                actionTitle = "Retry"
+                action = { model.refreshLimits(only: [source.provider], force: true) }
+                if problem.canReport {
+                    secondaryTitle = "Report"
+                    secondaryAction = { showingBugReport = true }
                 }
-            } else {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, order: order, isOn: on)
             }
         } else if source.provider == .gemini {
             switch model.gemini {
-            case .off: providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
-            case .signedOut: providerRow(source.name, isBeta: source.isBeta, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
-            case let .signedIn(email): providerRow(source.name, isBeta: source.isBeta, detail: email, order: order, isOn: on)
-            case .browser: providerRow(source.name, isBeta: source.isBeta, detail: "Uses your browser's Google login", order: order, isOn: on)
+            case .off: detail = "Asks you to sign in to Google"
+            case .signedOut:
+                detail = "Signed out"
+                actionTitle = "Sign in"
+                action = model.signInGemini
+            case let .signedIn(email): detail = email
+            case .browser: detail = "Uses your browser's Google login"
             }
-        } else {
-            providerRow(source.name, isBeta: source.isBeta, order: order, isOn: on)
         }
+        return providerRow(
+            source.name, isBeta: source.isBeta, detail: detail,
+            actionTitle: actionTitle, actionEnabled: actionEnabled,
+            secondaryActionTitle: secondaryTitle, secondaryAction: secondaryAction,
+            order: order, isOn: on, action: action)
     }
 
     private func providerRow(
         _ title: String, isBeta: Bool = false, detail: String? = nil, actionTitle: String? = nil, actionEnabled: Bool = true,
+        secondaryActionTitle: String? = nil, secondaryAction: (() -> Void)? = nil,
         order: OrderButtons? = nil, isOn: Binding<Bool>, action: (() -> Void)? = nil
     ) -> some View {
         HStack(spacing: 10) {
@@ -243,8 +269,15 @@ struct SettingsView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if let actionTitle, let action {
-                RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+            if secondaryActionTitle != nil || actionTitle != nil {
+                HStack(spacing: 6) {
+                    if let secondaryActionTitle, let secondaryAction {
+                        RowActionButton(title: secondaryActionTitle, isEnabled: true, action: secondaryAction)
+                    }
+                    if let actionTitle, let action {
+                        RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+                    }
+                }
             }
             if let order { order }
             Toggle(isOn: isOn) { EmptyView() }
@@ -316,7 +349,7 @@ private struct OrderButtons: View {
 }
 
 /// A small quiet button that sits inside a settings row alongside its switch.
-private struct RowActionButton: View {
+struct RowActionButton: View {
     var title: String
     var isEnabled: Bool
     var action: () -> Void
