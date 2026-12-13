@@ -14,7 +14,7 @@ Providers that are not installed or configured on a Mac should not occupy room i
 
 ## Codex limits (Beta) and flexible windows
 
-Codex limits are read from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) and sent read-only to `https://chatgpt.com/backend-api/wham/usage` with an honest `Headroom` User-Agent. We omit browser cookies, multi-account switching, reset credits, and the `codex app-server` fallback: `app-server` exists mainly to refresh expired logins (violating ADR 0001), spawns a CLI process, and adds code that cannot be exercised without a local Codex install.
+Codex limits are read from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) and sent read-only to `https://chatgpt.com/backend-api/wham/usage` with an honest `Headroom` User-Agent. We omit browser cookies, multi-account switching, reset credits, and the `codex app-server` fallback: `app-server` exists mainly to refresh expired logins (violating ADR 0001), spawns a CLI process, and adds code that cannot be exercised without a local Codex install. Headroom only reads file-stored OAuth logins in `auth.json` — it does not read Codex's Keychain credential store (`cli_auth_credentials_store`), and treats API-key-only `auth.json` files as not configured unless explicitly turned on in Settings.
 
 Because some Codex plans expose only one window (weekly-only, 30-day-only, or five-hour-only), gauges no longer assume both a 5-hour and a 7-day window exist. `LimitCache` maps whatever non-model-specific windows a provider returns in order of duration, labels them truthfully from their duration (`"5 hours"`, `"Week"`, `"30 days"`), and omits hover-to-secondary switching when only one window is present.
 

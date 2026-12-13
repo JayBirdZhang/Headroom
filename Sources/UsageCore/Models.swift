@@ -149,6 +149,8 @@ public struct ProviderSnapshot: Codable, Sendable, Hashable {
 public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
     case notInstalled
     case notConfigured
+    /// An API-key-only login has no subscription usage limits to show.
+    case apiKeyOnly
     /// The login expired or was revoked. Headroom never refreshes it (ADR 0001).
     case loginExpired
     /// The server rejected the login with HTTP 401 or 403.
@@ -176,6 +178,7 @@ public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .notInstalled: "Not installed"
         case .notConfigured: "Not signed in"
+        case .apiKeyOnly: "API key has no limits to show"
         case .loginExpired: "Login expired"
         case let .unauthorized(status): "Login rejected (HTTP \(status))"
         case .rateLimited: "Rate limited by provider"

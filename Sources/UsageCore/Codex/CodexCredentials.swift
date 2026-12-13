@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import os
 
 /// OAuth tokens the Codex CLI stores in `auth.json`. Read-only: Headroom never refreshes or
 /// rewrites them (ADR 0001).
@@ -6,6 +8,14 @@ public struct CodexCredentials: Sendable, Equatable {
     public var accessToken: String
     public var accountId: String?
     public var expiresAt: Date?
+
+    private struct CachedCheck: Sendable {
+        var mtimeSec: Int
+        var mtimeNsec: Int
+        var size: Int64
+        var hasTokens: Bool
+    }
+    private static let checkCache = OSAllocatedUnfairLock(initialState: [String: CachedCheck]())
 
     public var isExpired: Bool {
         guard let expiresAt else { return false }
@@ -24,6 +34,36 @@ public struct CodexCredentials: Sendable, Equatable {
         FileManager.default.fileExists(atPath: Paths.codexHome(home: home, env: env).path)
     }
 
+    /// Cheap detection of a ChatGPT OAuth login in `auth.json`. Checks `stat` first and only
+    /// parses the file when its modification time or size changes; returns `false` for missing
+    /// files or API-key-only setups so they aren't auto-shown with a permanent "Sign in" error.
+    public static func hasOAuthLogin(at url: URL = authFileURL()) -> Bool {
+        let path = url.path
+        var st = stat()
+        guard stat(path, &st) == 0 else {
+            checkCache.withLock { _ = $0.removeValue(forKey: path) }
+            return false
+        }
+        let mtimeSec = st.st_mtimespec.tv_sec
+        let mtimeNsec = st.st_mtimespec.tv_nsec
+        let size = Int64(st.st_size)
+        if let hit = checkCache.withLock({ $0[path] }),
+           hit.mtimeSec == mtimeSec && hit.mtimeNsec == mtimeNsec && hit.size == size
+        {
+            return hit.hasTokens
+        }
+        let hasTokens: Bool
+        if let data = try? Data(contentsOf: url), (try? parse(data)) != nil {
+            hasTokens = true
+        } else {
+            hasTokens = false
+        }
+        checkCache.withLock {
+            $0[path] = CachedCheck(mtimeSec: mtimeSec, mtimeNsec: mtimeNsec, size: size, hasTokens: hasTokens)
+        }
+        return hasTokens
+    }
+
     public static func load(from url: URL = authFileURL()) throws -> CodexCredentials {
         guard let data = try? Data(contentsOf: url) else { throw ProviderError.notConfigured }
         return try parse(data)
@@ -33,11 +73,19 @@ public struct CodexCredentials: Sendable, Equatable {
         var accessToken: String?
         var accountId: String?
         var idToken: String?
+        var apiKey: String?
+        var authMode: String?
 
         let parsedOK: Bool = data.withUnsafeBytes { buf in
             guard var scanner = JSONScanner(buf) else { return false }
             scanner.skipUTF8BOM()
             let ok = scanner.scanObject(depth: 0) { key, s in
+                if s.equals(key, ascii: "OPENAI_API_KEY") {
+                    return readOptionalString(&s, into: &apiKey, depth: 1)
+                }
+                if s.equals(key, ascii: "auth_mode") {
+                    return readOptionalString(&s, into: &authMode, depth: 1)
+                }
                 guard s.equals(key, ascii: "tokens") else { return s.skipValue(depth: 1) }
                 guard s.peek() == 0x7B else { return s.skipValue(depth: 1) }
                 return s.scanObject(depth: 1) { tk, ts in
@@ -61,6 +109,10 @@ public struct CodexCredentials: Sendable, Equatable {
 
         // An API-key-only auth.json has no ChatGPT subscription limits to show.
         guard let rawAccess = trimmedNonEmpty(accessToken) else {
+            let mode = trimmedNonEmpty(authMode)?.lowercased()
+            if trimmedNonEmpty(apiKey) != nil || mode == "apikey" || mode == "api_key" {
+                throw ProviderError.apiKeyOnly
+            }
             throw ProviderError.notConfigured
         }
         guard HTTP.isHeaderSafe(rawAccess) else {

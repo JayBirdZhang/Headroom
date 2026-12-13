@@ -35,6 +35,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case offline
         case rateLimited
         case badFormat
+        case apiKeyOnly
         case unavailable
     }
 
@@ -87,6 +88,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case .rateLimited:
             if let retryAt, retryAt > now { "Try in \(When.left(until: retryAt, now: now))" } else { "Try later" }
         case .badFormat: "Format changed"
+        case .apiKeyOnly: "API key"
         case .unavailable: "Unavailable"
         }
     }
@@ -99,6 +101,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case .offline: "Offline"
         case .rateLimited: "Try later"
         case .badFormat: "Changed"
+        case .apiKeyOnly: "API key"
         case .unavailable: "Error"
         }
     }
@@ -111,6 +114,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
                 return usesBrowser ? "Signed out. Sign in at gemini.google.com." : "Signed out"
             }
             if provider == .antigravity { return "Signed out" }
+            if provider == .codex { return "Signed out. Sign in with codex (file login in auth.json)." }
             if let cli = provider.cliCommand { return "Signed out. Run \(cli) to sign in." }
             return "Signed out"
         case .notInstalled:
@@ -127,6 +131,8 @@ struct ReadingProblem: Codable, Equatable, Sendable {
             return provider == .antigravity
                 ? "Response format changed. Update agy or Headroom."
                 : "Response format changed. Check for a Headroom update."
+        case .apiKeyOnly:
+            return "An API key has no limits to show."
         case .unavailable:
             if let detail, detail.hasPrefix("HTTP ") {
                 return "Service error (\(detail)). Try again later."
@@ -140,7 +146,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         switch reason {
         case .offline, .unavailable, .badFormat, .signedOut: true
         case .rateLimited: retryAt.map { $0 <= now } ?? true
-        case .notInstalled: false
+        case .notInstalled, .apiKeyOnly: false
         }
     }
 
@@ -166,7 +172,9 @@ struct Gauge: Identifiable, Equatable {
 
     var limits: [Limit] { (hasSecondary ? [fiveHour, week] : [fiveHour]) + others }
     var needsSignIn: Bool { problem?.reason == .signedOut }
-    var opensSettings: Bool { problem?.reason == .signedOut || problem?.reason == .notInstalled }
+    var opensSettings: Bool {
+        problem?.reason == .signedOut || problem?.reason == .notInstalled || problem?.reason == .apiKeyOnly
+    }
 }
 
 /// The glance's one sentence, for a week that's used up or will be too soon. The five hours are always in
