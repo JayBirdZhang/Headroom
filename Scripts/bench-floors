@@ -75,7 +75,7 @@ def bundle(name, config, binary, strip):
     with open(app / "Contents" / "Info.plist", "wb") as file:
         plistlib.dump({
             "CFBundleExecutable": executable,
-            "CFBundleIdentifier": f"local.headroom.floor.{name}",
+            "CFBundleIdentifier": f"io.github.jaybirdzhang.Headroom.floor.{name}",
             "CFBundleName": executable,
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "0.1.0",

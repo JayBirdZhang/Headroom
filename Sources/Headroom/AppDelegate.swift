@@ -9,12 +9,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var notch: NotchController?
     private var dashboard: NSWindow?
     private var settings: NSWindow?
+    private let hasOldSettings: Bool
+
+    init(hasOldSettings: Bool = false) { self.hasOldSettings = hasOldSettings }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
         // Dark, like the notch it belongs to.
         NSApp.appearance = NSAppearance(named: .darkAqua)
         _ = alerts
+        if hasOldSettings, Preferences.shared.sendsAlerts {
+            // Permission to notify belonged to the old app ID.
+            Task { if await !alerts.turnOn() { Preferences.shared.sendsAlerts = false } }
+        }
         notch = NotchController(
             model: model,
             openDashboard: { [weak self] in self?.openDashboard() },
