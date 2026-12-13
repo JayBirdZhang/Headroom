@@ -153,6 +153,9 @@ Its login has probably expired. Open Claude Code or sign in to Antigravity again
 About 14 MB of memory while waiting, on an M4. There's no polling: limits refresh when you open the
 glance, and Claude's about every 20 minutes if alerts are on. See the [measurements](docs/EFFICIENCY.md).
 
+**Found a bug?**
+Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform).
+
 ## Development
 
 ```bash
