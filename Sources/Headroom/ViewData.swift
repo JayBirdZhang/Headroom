@@ -10,6 +10,9 @@ struct Limit: Equatable, Identifiable {
     /// How a sentence names it: "Claude", "Claude in Antigravity".
     var name: String
     var window: Window
+    /// Truthful short window label shown in the gauge ("5 hours", "Week", "30 days").
+    /// Nil falls back to `window`'s default label.
+    var label: String?
     /// 0...1, nil while nothing has been read yet.
     var used: Double?
     /// Where an even pace would be by now, 0...1.
@@ -18,6 +21,7 @@ struct Limit: Equatable, Identifiable {
     /// Set only when it runs out before it resets.
     var runsOutAt: Date?
 
+    var windowLabel: String { label ?? (window == .week ? "Week" : "5 hours") }
     var isUsedUp: Bool { (used ?? 0) >= 0.995 }
     var needsAttention: Bool { runsOutAt != nil || isUsedUp }
 }
@@ -146,19 +150,21 @@ struct ReadingProblem: Codable, Equatable, Sendable {
     }
 }
 
-/// One graphic in the glance: the five-hour limit, or the weekly one while it's pointed at.
+/// One graphic in the glance: the primary limit, or the secondary one while it's pointed at.
 struct Gauge: Identifiable, Equatable {
     var id: String
     var name: String
     var fiveHour: Limit
     var week: Limit
+    /// False when the provider only reports one window, so pointing doesn't flip to a blank gauge.
+    var hasSecondary = true
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
     var problem: ReadingProblem?
     /// When the numbers shown were last read, for saying how old a stale reading is.
     var fetchedAt: Date?
 
-    var limits: [Limit] { [fiveHour, week] + others }
+    var limits: [Limit] { (hasSecondary ? [fiveHour, week] : [fiveHour]) + others }
     var needsSignIn: Bool { problem?.reason == .signedOut }
     var opensSettings: Bool { problem?.reason == .signedOut || problem?.reason == .notInstalled }
 }
@@ -175,15 +181,22 @@ struct Headline: Equatable {
 
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
-        // Only each app's own live limits: Claude inside Antigravity has its place in Antigravity's graphic.
-        let weeks = gauges.filter { $0.problem == nil }.map(\.week)
+        // Only each app's own live long limits: Claude inside Antigravity has its place in Antigravity's graphic.
+        let weeks: [Limit] = gauges.filter { $0.problem == nil }.compactMap { gauge in
+            if gauge.hasSecondary { return gauge.week }
+            return gauge.fiveHour.window == .week ? gauge.fiveHour : nil
+        }
+        func subject(for limit: Limit) -> String {
+            let period = limit.windowLabel == "Week" ? "week" : limit.windowLabel.lowercased()
+            return "\(limit.name)'s \(period)"
+        }
         if let week = weeks.first(where: \.isUsedUp) {
-            return Headline(subject: "\(week.name)'s week", warning: "is used up" + (week.resetsAt.map { ", back in \(When.left(until: $0, now: now))" } ?? ""))
+            return Headline(subject: subject(for: week), warning: "is used up" + (week.resetsAt.map { ", back in \(When.left(until: $0, now: now))" } ?? ""))
         }
         // Whatever stops you first.
         if let week = weeks.filter({ ($0.runsOutAt ?? now) > now }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = week.runsOutAt {
             let early = week.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) early" } ?? ""
-            return Headline(subject: "\(week.name)'s week", warning: "runs out in \(When.length(out.timeIntervalSince(now)))\(early)")
+            return Headline(subject: subject(for: week), warning: "runs out in \(When.length(out.timeIntervalSince(now)))\(early)")
         }
         return Headline()
     }
@@ -244,6 +257,33 @@ enum When {
         if hours < 24 { return "\(hours)h ago" }
         let days = Int((Double(hours) / 24).rounded())
         return "\(days)d ago"
+    }
+
+    /// Truthful short label for any limit window duration: "5 hours", "Week", "30 days", "1 day".
+    static func windowLabel(durationSeconds: Int?) -> String {
+        guard let s = durationSeconds, s > 0 else { return "Limit" }
+        switch s {
+        case 5 * 3600: return "5 hours"
+        case 7 * 86400: return "Week"
+        default:
+            if s % 86400 == 0 {
+                let d = s / 86400
+                return d == 1 ? "1 day" : "\(d) days"
+            }
+            if s % 3600 == 0 {
+                let h = s / 3600
+                return h == 1 ? "1 hour" : "\(h) hours"
+            }
+            if s >= 86400 {
+                let d = Int((Double(s) / 86400).rounded())
+                return d == 1 ? "1 day" : "\(d) days"
+            }
+            if s >= 3600 {
+                let h = Int((Double(s) / 3600).rounded())
+                return h == 1 ? "1 hour" : "\(h) hours"
+            }
+            return "\(max(s / 60, 1)) min"
+        }
     }
 
     private struct CacheKey: Equatable, Sendable {

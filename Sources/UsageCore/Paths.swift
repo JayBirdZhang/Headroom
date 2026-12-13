@@ -67,6 +67,16 @@ public enum Paths {
         }
     }
 
+    /// Codex CLI config folder: `CODEX_HOME` or `~/.codex`.
+    public static func codexHome(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let custom = env["CODEX_HOME"]?.trimmingCharacters(in: .whitespaces), !custom.isEmpty {
+            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return home.appendingPathComponent(".codex", isDirectory: true)
+    }
+
     /// Where Claude Code logs transcripts.
     public static func claudeLogRoots(
         home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment) -> [URL]

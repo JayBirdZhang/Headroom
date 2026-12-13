@@ -799,7 +799,8 @@ public actor UsageStore {
             let place: UInt64 = switch provider {
             case .antigravity: 0
             case .claude: 1
-            case .gemini: 2
+            case .codex: 2
+            case .gemini: 3
             }
             self.day = day
             places = place << 62 | UInt64(model) << 31
@@ -820,6 +821,7 @@ public actor UsageStore {
             switch places >> 62 {
             case 0: .antigravity
             case 1: .claude
+            case 2: .codex
             default: .gemini
             }
         }

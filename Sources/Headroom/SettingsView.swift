@@ -113,7 +113,7 @@ struct SettingsView: View {
                     Spacer(minLength: 4)
                     HStack(spacing: 6) {
                         ForEach(others) { source in
-                            RowActionButton(title: "+ \(source.name)", isEnabled: true) {
+                            RowActionButton(title: source.isBeta ? "+ \(source.name) · Beta" : "+ \(source.name)", isEnabled: true) {
                                 model.setProviderEnabled(source, true)
                             }
                         }
@@ -168,48 +168,59 @@ struct SettingsView: View {
         } : nil
         if source.provider == .antigravity, model.isSigningInAntigravity {
             providerRow(
-                source.name, detail: "Finish in your browser",
+                source.name, isBeta: source.isBeta, detail: "Finish in your browser",
                 actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
                 actionEnabled: model.antigravitySignInURL != nil,
                 order: order, isOn: on, action: copyAntigravityLink)
         } else if source.provider == .gemini, model.gemini == .off {
-            providerRow(source.name, detail: "Asks you to sign in to Google", order: order, isOn: on)
+            providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
         } else if let problem = model.problems[source.provider] {
             let usesBrowser = source.provider == .gemini && model.gemini == .browser
             let detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
             if source.provider == .antigravity, problem.reason == .signedOut {
-                providerRow(source.name, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on) {
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on) {
                     model.signInAntigravity()
                 }
             } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
-                providerRow(source.name, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
             } else if problem.canRetry() {
-                providerRow(source.name, detail: detail, actionTitle: "Retry", actionEnabled: true, order: order, isOn: on) {
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Retry", actionEnabled: true, order: order, isOn: on) {
                     model.refreshLimits(only: [source.provider], force: true)
                 }
             } else {
-                providerRow(source.name, detail: detail, order: order, isOn: on)
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, order: order, isOn: on)
             }
         } else if source.provider == .gemini {
             switch model.gemini {
-            case .off: providerRow(source.name, detail: "Asks you to sign in to Google", order: order, isOn: on)
-            case .signedOut: providerRow(source.name, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
-            case let .signedIn(email): providerRow(source.name, detail: email, order: order, isOn: on)
-            case .browser: providerRow(source.name, detail: "Uses your browser's Google login", order: order, isOn: on)
+            case .off: providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
+            case .signedOut: providerRow(source.name, isBeta: source.isBeta, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+            case let .signedIn(email): providerRow(source.name, isBeta: source.isBeta, detail: email, order: order, isOn: on)
+            case .browser: providerRow(source.name, isBeta: source.isBeta, detail: "Uses your browser's Google login", order: order, isOn: on)
             }
         } else {
-            providerRow(source.name, order: order, isOn: on)
+            providerRow(source.name, isBeta: source.isBeta, order: order, isOn: on)
         }
     }
 
     private func providerRow(
-        _ title: String, detail: String? = nil, actionTitle: String? = nil, actionEnabled: Bool = true,
+        _ title: String, isBeta: Bool = false, detail: String? = nil, actionTitle: String? = nil, actionEnabled: Bool = true,
         order: OrderButtons? = nil, isOn: Binding<Bool>, action: (() -> Void)? = nil
     ) -> some View {
         HStack(spacing: 10) {
             Button { isOn.wrappedValue.toggle() } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
+                    HStack(spacing: 6) {
+                        Text(title)
+                        if isBeta {
+                            Text("Beta")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Surface.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Surface.raised, in: .rect(cornerRadius: 4))
+                                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Surface.hairline) }
+                        }
+                    }
                     if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Surface.secondary) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

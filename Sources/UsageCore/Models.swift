@@ -2,12 +2,14 @@ import Foundation
 
 public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     case claude
+    case codex
     case gemini
     case antigravity
 
     public var displayName: String {
         switch self {
         case .claude: "Claude"
+        case .codex: "Codex"
         case .gemini: "Gemini"
         case .antigravity: "Antigravity"
         }
@@ -17,6 +19,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     public var cliCommand: String? {
         switch self {
         case .claude: "claude"
+        case .codex: "codex"
         case .gemini: nil
         case .antigravity: "agy"
         }
@@ -25,7 +28,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     /// What the user does to renew an expired login. Headroom never does it for them (ADR 0001).
     public var loginHint: String {
         switch self {
-        case .claude, .antigravity: "run `\(cliCommand!)` once to refresh"
+        case .claude, .codex, .antigravity: "run `\(cliCommand!)` once to refresh"
         case .gemini: "sign in at gemini.google.com"
         }
     }
