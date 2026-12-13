@@ -19,6 +19,7 @@ enum ClaudeUsageAPI {
         var sevenDaySonnet: Window?
         var extraUsage: ExtraUsage?
         var limits: [LimitEntry]?
+        var hasKnownField = false
 
         enum CodingKeys: String, CodingKey {
             case fiveHour = "five_hour"
@@ -53,6 +54,8 @@ enum ClaudeUsageAPI {
             sevenDaySonnet = try? c.decodeIfPresent(Window.self, forKey: .sevenDaySonnet)
             extraUsage = try? c.decodeIfPresent(ExtraUsage.self, forKey: .extraUsage)
             limits = (try? c.decodeIfPresent([Lossy<LimitEntry>].self, forKey: .limits))?.compactMap(\.value)
+            hasKnownField = c.contains(.fiveHour) || c.contains(.sevenDay) || c.contains(.sevenDayOpus)
+                || c.contains(.sevenDaySonnet) || c.contains(.extraUsage) || c.contains(.limits)
         }
     }
 
@@ -292,36 +295,45 @@ enum ClaudeUsageAPI {
 
     static func decodeUsage(_ data: Data) throws -> UsageResponse {
         var response = UsageResponse()
-        let parsedOK: Bool = data.withUnsafeBytes { buf in
-            guard var scanner = JSONScanner(buf) else { return false }
+        enum Outcome { case ok, html, invalid }
+        let outcome: Outcome = data.withUnsafeBytes { buf in
+            guard var scanner = JSONScanner(buf) else { return .invalid }
             scanner.skipUTF8BOM()
+            scanner.skipWhitespace()
+            if scanner.peek() == 0x3C { return .html } // '<'
             let ok = scanner.scanObject(depth: 0) { key, s in
                 if s.equals(key, ascii: "five_hour") {
+                    response.hasKnownField = true
                     let (wOk, w) = scanWindow(&s, depth: 1)
                     response.fiveHour = w
                     return wOk
                 }
                 if s.equals(key, ascii: "seven_day") {
+                    response.hasKnownField = true
                     let (wOk, w) = scanWindow(&s, depth: 1)
                     response.sevenDay = w
                     return wOk
                 }
                 if s.equals(key, ascii: "seven_day_opus") {
+                    response.hasKnownField = true
                     let (wOk, w) = scanWindow(&s, depth: 1)
                     response.sevenDayOpus = w
                     return wOk
                 }
                 if s.equals(key, ascii: "seven_day_sonnet") {
+                    response.hasKnownField = true
                     let (wOk, w) = scanWindow(&s, depth: 1)
                     response.sevenDaySonnet = w
                     return wOk
                 }
                 if s.equals(key, ascii: "extra_usage") {
+                    response.hasKnownField = true
                     let (eOk, e) = scanExtraUsage(&s, depth: 1)
                     response.extraUsage = e
                     return eOk
                 }
                 if s.equals(key, ascii: "limits") {
+                    response.hasKnownField = true
                     if s.peek() == 0x6E { response.limits = nil; return s.scanNull() }
                     guard s.peek() == 0x5B else {
                         response.limits = nil
@@ -339,12 +351,13 @@ enum ClaudeUsageAPI {
                 }
                 return s.skipValue(depth: 1)
             }
-            return ok && scanner.isAtEndAfterWhitespace()
+            return ok && scanner.isAtEndAfterWhitespace() ? .ok : .invalid
         }
-        guard parsedOK else {
-            throw ProviderError.unexpected("Unexpected Claude usage response")
+        switch outcome {
+        case .ok: return response
+        case .html: throw ProviderError.unexpectedFormat("HTML instead of JSON")
+        case .invalid: throw ProviderError.unexpectedFormat("invalid JSON")
         }
-        return response
     }
 
     // MARK: Requests

@@ -46,7 +46,7 @@ private final class RedirectFixture: URLProtocol, @unchecked Sendable {
                 _ = try await HTTP.send(request, session: session, providerName: "Fixture")
                 Issue.record("Credential-bearing \(header) request followed \(path) redirect")
             } catch let error as ProviderError {
-                #expect(error == .unexpected("Fixture API returned HTTP 302"))
+                #expect(error == .httpStatus(302))
             }
         }
     }
@@ -139,6 +139,57 @@ private final class RedirectFixture: URLProtocol, @unchecked Sendable {
     #expect(HTTP.retryAfter("Mon, 19 Oct 2026 11:00:00 GMT", now: now) == 0)
     #expect(HTTP.retryAfter("invalid", now: now) == nil)
     #expect(HTTP.retryAfter("nan", now: now) == nil)
+}
+
+@Test func httpStatusAndNetworkTagsAreTypedAndSafe() async throws {
+    final class StatusFixture: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            let url = request.url!
+            if url.path == "/offline" {
+                client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet, userInfo: [
+                    NSURLErrorFailingURLStringErrorKey: "https://secret.example/token=abc",
+                ]))
+                return
+            }
+            let code = Int(url.path.dropFirst()) ?? 500
+            let headers = code == 429 ? ["Retry-After": "120"] : nil
+            let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data())
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StatusFixture.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+
+    await #expect(throws: ProviderError.unauthorized(status: 401)) {
+        _ = try await HTTP.send(URLRequest(url: URL(string: "https://fixture.invalid/401")!), session: session, providerName: "Fixture")
+    }
+    await #expect(throws: ProviderError.unauthorized(status: 403)) {
+        _ = try await HTTP.send(URLRequest(url: URL(string: "https://fixture.invalid/403")!), session: session, providerName: "Fixture")
+    }
+    await #expect(throws: ProviderError.rateLimited(retryAfter: 120)) {
+        _ = try await HTTP.send(URLRequest(url: URL(string: "https://fixture.invalid/429")!), session: session, providerName: "Fixture")
+    }
+    await #expect(throws: ProviderError.httpStatus(503)) {
+        _ = try await HTTP.send(URLRequest(url: URL(string: "https://fixture.invalid/503")!), session: session, providerName: "Fixture")
+    }
+    do {
+        _ = try await HTTP.send(URLRequest(url: URL(string: "https://fixture.invalid/offline")!), session: session, providerName: "Fixture")
+        Issue.record("Expected network error")
+    } catch let error as ProviderError {
+        #expect(error == .network("notConnectedToInternet"))
+    }
+
+    // Claude HTML responses report format change rather than generic unexpected error.
+    #expect(throws: ProviderError.unexpectedFormat("HTML instead of JSON")) {
+        _ = try ClaudeUsageAPI.decodeUsage(Data("  <html>Cloudflare</html>".utf8))
+    }
 }
 
 @Test func deniedBrowserKeyIsNotRequestedAgain() {

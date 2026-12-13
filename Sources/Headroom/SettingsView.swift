@@ -36,12 +36,7 @@ struct SettingsView: View {
                     ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
                 }
             }
-            section("In the notch") {
-                ForEach(LimitCache.sources) { source in
-                    sourceRow(source)
-                    if source.id != LimitCache.sources.last?.id { line }
-                }
-            }
+            providersSection
             section("Behavior") {
                 row("Warn me when a weekly limit will run out early", detail: "At most once a week for each limit", isOn: $preferences.sendsAlerts)
                 line
@@ -86,11 +81,46 @@ struct SettingsView: View {
     }
 
     private func shows(_ source: LimitCache.Source) -> Binding<Bool> {
-        if source.provider == .gemini {
-            return Binding { model.gemini != .off } set: { on in if on { model.signInGemini() } else { model.turnOffGemini() } }
-        }
-        return Binding { !preferences.hiddenGauges.contains(source.id) } set: { on in
-            if on { preferences.hiddenGauges.remove(source.id) } else { preferences.hiddenGauges.insert(source.id) }
+        Binding { model.isProviderEnabled(source) } set: { model.setProviderEnabled(source, $0) }
+    }
+
+    private var providersSection: some View {
+        let found = model.foundSources
+        let others = model.otherSources
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("In the notch").font(.system(size: 12, weight: .medium)).foregroundStyle(Surface.secondary)
+                Spacer()
+                if model.enabledSourceCount > LimitCache.maxVisibleGauges {
+                    Text("First \(LimitCache.maxVisibleGauges) show in the notch")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Surface.secondary)
+                }
+            }
+            .padding(.bottom, 4)
+
+            ForEach(Array(found.enumerated()), id: \.element.id) { index, source in
+                sourceRow(source, canMoveUp: index > 0, canMoveDown: index < found.count - 1, showOrder: found.count > 1)
+                if index < found.count - 1 { line }
+            }
+
+            if !others.isEmpty {
+                if !found.isEmpty { line.padding(.vertical, 4) }
+                HStack(spacing: 8) {
+                    Text("Not found")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Surface.secondary)
+                    Spacer(minLength: 4)
+                    HStack(spacing: 6) {
+                        ForEach(others) { source in
+                            RowActionButton(title: source.isBeta ? "+ \(source.name) · Beta" : "+ \(source.name)", isEnabled: true) {
+                                model.setProviderEnabled(source, true)
+                            }
+                        }
+                    }
+                }
+                .frame(height: 36)
+            }
         }
     }
 
@@ -131,54 +161,81 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func sourceRow(_ source: LimitCache.Source) -> some View {
-        if source.provider == .antigravity {
-            if model.isSigningInAntigravity {
-                actionRow(
-                    source.name, detail: "Finish in your browser",
-                    actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
-                    actionEnabled: model.antigravitySignInURL != nil,
-                    isOn: shows(source), action: copyAntigravityLink)
-            } else if model.antigravityNeedsSignIn {
-                actionRow(
-                    source.name, detail: "Signed out",
-                    actionTitle: "Sign in", actionEnabled: true,
-                    isOn: shows(source)) { model.signInAntigravity() }
+    private func sourceRow(_ source: LimitCache.Source, canMoveUp: Bool, canMoveDown: Bool, showOrder: Bool) -> some View {
+        let on = shows(source)
+        let order = showOrder ? OrderButtons(canMoveUp: canMoveUp, canMoveDown: canMoveDown) { delta in
+            model.moveProvider(source.id, by: delta)
+        } : nil
+        if source.provider == .antigravity, model.isSigningInAntigravity {
+            providerRow(
+                source.name, isBeta: source.isBeta, detail: "Finish in your browser",
+                actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
+                actionEnabled: model.antigravitySignInURL != nil,
+                order: order, isOn: on, action: copyAntigravityLink)
+        } else if source.provider == .gemini, model.gemini == .off {
+            providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
+        } else if let problem = model.problems[source.provider] {
+            let usesBrowser = source.provider == .gemini && model.gemini == .browser
+            let detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
+            if source.provider == .antigravity, problem.reason == .signedOut {
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on) {
+                    model.signInAntigravity()
+                }
+            } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+            } else if problem.canRetry() {
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Retry", actionEnabled: true, order: order, isOn: on) {
+                    model.refreshLimits(only: [source.provider], force: true)
+                }
             } else {
-                row(source.name, isOn: shows(source))
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, order: order, isOn: on)
             }
         } else if source.provider == .gemini {
             switch model.gemini {
-            case .off: row(source.name, detail: "Asks you to sign in to Google", isOn: shows(source))
-            case .signedOut: actionRow(source.name, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, isOn: shows(source), action: model.signInGemini)
-            case let .signedIn(email): row(source.name, detail: email, isOn: shows(source))
-            case .browser: row(source.name, detail: "Uses your browser's Google login", isOn: shows(source))
+            case .off: providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
+            case .signedOut: providerRow(source.name, isBeta: source.isBeta, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+            case let .signedIn(email): providerRow(source.name, isBeta: source.isBeta, detail: email, order: order, isOn: on)
+            case .browser: providerRow(source.name, isBeta: source.isBeta, detail: "Uses your browser's Google login", order: order, isOn: on)
             }
         } else {
-            row(source.name, isOn: shows(source))
+            providerRow(source.name, isBeta: source.isBeta, order: order, isOn: on)
         }
     }
 
-    private func actionRow(
-        _ title: String, detail: String, actionTitle: String, actionEnabled: Bool,
-        isOn: Binding<Bool>, action: @escaping () -> Void
+    private func providerRow(
+        _ title: String, isBeta: Bool = false, detail: String? = nil, actionTitle: String? = nil, actionEnabled: Bool = true,
+        order: OrderButtons? = nil, isOn: Binding<Bool>, action: (() -> Void)? = nil
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button { isOn.wrappedValue.toggle() } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    Text(detail).font(.system(size: 11)).foregroundStyle(Surface.secondary)
+                    HStack(spacing: 6) {
+                        Text(title)
+                        if isBeta {
+                            Text("Beta")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Surface.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Surface.raised, in: .rect(cornerRadius: 4))
+                                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Surface.hairline) }
+                        }
+                    }
+                    if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Surface.secondary) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+            if let actionTitle, let action {
+                RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+            }
+            if let order { order }
             Toggle(isOn: isOn) { EmptyView() }
                 .toggleStyle(Switch())
                 .accessibilityLabel(title)
         }
-        .frame(height: 48)
+        .frame(height: detail == nil ? 36 : 48)
     }
 
     private func copyAntigravityLink() {
@@ -195,6 +252,33 @@ struct SettingsView: View {
             guard !Task.isCancelled else { return }
             copiedAntigravityLink = false
         }
+    }
+}
+
+/// Quiet up/down buttons to put providers in order without drag-and-drop chrome.
+private struct OrderButtons: View {
+    var canMoveUp: Bool
+    var canMoveDown: Bool
+    var move: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            arrow("chevron.up", enabled: canMoveUp, label: "Move up") { move(-1) }
+            arrow("chevron.down", enabled: canMoveDown, label: "Move down") { move(1) }
+        }
+    }
+
+    private func arrow(_ symbol: String, enabled: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(enabled ? Surface.secondary : Surface.secondary.opacity(0.25))
+                .frame(width: 20, height: 22)
+                .contentShape(.rect)
+        }
+        .buttonStyle(HoverButton())
+        .disabled(!enabled)
+        .accessibilityLabel(label)
     }
 }
 

@@ -45,7 +45,7 @@ public struct GeminiSession: Codable, Sendable, Equatable {
         do {
             return try GeminiAppAPI.windows(from: try await HTTP.send(
                 GeminiAppAPI.request(cookieHeader: header, account: 0), session: urls, providerName: "Gemini", passing: [302]))
-        } catch ProviderError.loginExpired {
+        } catch let error as ProviderError where error.isAuthFailure {
             return nil
         } catch is HTTP.Status {
             // On its way to the sign-in page.
@@ -64,7 +64,7 @@ public struct GeminiSession: Codable, Sendable, Equatable {
         let response: HTTPURLResponse
         do {
             (_, response) = try await HTTP.exchange(request, session: urls, providerName: "Gemini", passing: [302, 400])
-        } catch ProviderError.loginExpired {
+        } catch let error as ProviderError where error.isAuthFailure {
             return nil
         } catch is HTTP.Status {
             return nil
@@ -130,7 +130,9 @@ public struct GeminiSessionProvider: UsageProvider {
         self.file = file
     }
 
-    public func isConfigured() -> Bool { true }
+    public func isConfigured() -> Bool {
+        FileManager.default.fileExists(atPath: file.path)
+    }
 
     public func fetch() async throws -> ProviderSnapshot {
         guard let session = GeminiSession.load(from: file) else { throw ProviderError.loginExpired }
