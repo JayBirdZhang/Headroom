@@ -18,8 +18,8 @@ or by model when everything in the range comes from one maker; Line by default, 
 that can show cost or tokens, a model list that filters everything, density by weekday and hour, and agent
 time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
 
-**Settings (the gear):** look (Rings or Meters), palette, chart (Line or Bars), which limits to show,
-their order and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out
+**Settings (the gear):** look (Rings or Meters) and chart (Line or Bars), each drawn in a card, palette, which limits to
+show, their order (drag a row, or hold ⌘ and drag a gauge in the glance) and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out
 from behind the notch, open at login, updates, and reporting a bug (pre-filled GitHub issue or Google Form, shown
 and editable before opening the browser).
 

@@ -618,7 +618,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 }
 
 /// Waits for something to be so, as long as a slow Mac needs. Whether it is, the caller still checks.
-@MainActor private func until(_ isSo: () -> Bool) async throws {
+@MainActor func until(_ isSo: () -> Bool) async throws {
     for _ in 0..<500 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
 }
 
@@ -1165,7 +1165,20 @@ private struct StubUsageProvider: UsageProvider {
     #expect(When.shortAgo(now - 72 * 3600, now: now) == "3d ago")
 }
 
+/// For tests that count on the shared settings while they wait for something.
+@MainActor private var settingsAreTaken = false
+@MainActor func withSettings(_ body: () async throws -> Void) async throws {
+    while settingsAreTaken { try await Task.sleep(for: .milliseconds(5)) }
+    settingsAreTaken = true
+    defer { settingsAreTaken = false }
+    try await body()
+}
+
 @MainActor @Test func providerDetectionVisibilityOrderingAndCap() async throws {
+    try await withSettings(checkProviders)
+}
+
+@MainActor private func checkProviders() async throws {
     let prefs = Preferences.shared
     prefs.isTemporary = true
     let savedHidden = prefs.hiddenGauges
@@ -1250,7 +1263,7 @@ private struct StubUsageProvider: UsageProvider {
     // 4. Reordering swaps within foundSources and updates visibleGauges order.
     model.setProviderEnabled(claudeSource, true)
     #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
-    model.moveProvider("claude", by: 1)
+    model.moveProvider("claude", to: "antigravity")
     #expect(model.foundSources.map(\.id) == ["antigravity", "claude"])
     #expect(model.visibleGauges.map(\.id) == ["antigravity", "claude"])
 

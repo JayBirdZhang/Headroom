@@ -98,6 +98,9 @@ Against `night-base` (e9cbf94), the app before Codex, bug reports, the first-run
 - **The glance.** 3 to 5% more work to draw, or up to 0.2 ms a draw. No one thing causes it: how the models animate, what VoiceOver says and the line that names them each take a little.
 - **`limits.json`.** 5 µs more, probably because it now remembers which providers were found on this Mac.
 
+**After that, dragging providers into order and the looks drawn in Settings** added 18 KB to the app and 10 KB zipped. Opening and drawing the glance
+take as long as before: it only looks at a drag while ⌘ is held, with no monitor and nothing running otherwise.
+
 **What made it smaller:** windows share one page that hides its type, because SwiftUI writes a page's whole type down again for each modifier. Short lists share one sort, because Swift compiles another 3 KB for every type it sorts. Long lists keep their own: sharing made loading the dashboard 7% slower.
 
 **Decided against:** drawing tiles of one color as one shape saved 3% on the rings and nothing elsewhere, and changed every picture a little. Turning off Swift's exclusivity checks saves 6.5 KB and gives up a safety check.

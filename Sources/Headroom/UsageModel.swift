@@ -215,13 +215,11 @@ final class UsageModel {
         if on { refreshLimits(only: [source.provider], force: true) }
     }
 
-    /// Moves a provider up (-1) or down (+1) within the primary Settings list.
-    func moveProvider(_ id: String, by delta: Int) {
+    /// Gives a provider the place of another in the primary Settings list. Those in between close up.
+    func moveProvider(_ id: String, to other: String) {
         var found = foundSources.map(\.id)
-        guard let from = found.firstIndex(of: id) else { return }
-        let to = from + delta
-        guard found.indices.contains(to) else { return }
-        found.swapAt(from, to)
+        guard let from = found.firstIndex(of: id), let to = found.firstIndex(of: other), from != to else { return }
+        found.insert(found.remove(at: from), at: to)
         Preferences.shared.gaugeOrder = found + otherSources.map(\.id)
         guard !isDemo else { return }
         setGauges(currentGauges())

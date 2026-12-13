@@ -142,6 +142,9 @@ enum Snapshot {
             pairStale[0].problem = ReadingProblem(.offline)
             pairStale[0].fetchedAt = now - 2 * 3600
             write(glance(pairStale, layout: layout), to: folder, "two-stale-\(layout)")
+            var drag = Reorder(samples.map(\.id), lengths: [124, 124, 124], from: 0)
+            drag.move(by: 90)
+            write(glance(samples, layout: layout, drag: drag), to: folder, "reordering-\(layout)")
         }
         preferences.layout = .rings
         // Unnotched display (narrower) and wider 200 pt Air notch.
@@ -179,7 +182,7 @@ enum Snapshot {
     }
 
     private static func glance(
-        _ gauges: [Gauge], layout: GlanceLayout, pointed: Dial.ID? = nil,
+        _ gauges: [Gauge], layout: GlanceLayout, pointed: Dial.ID? = nil, drag: Reorder? = nil,
         isGreeting: Bool = false, notch: CGSize = CGSize(width: 185, height: 32)
     ) -> some View {
         let state = GlanceState()
@@ -188,6 +191,7 @@ enum Snapshot {
         state.isGreeting = isGreeting
         state.isOpen = true
         state.pointed = pointed
+        state.drag = drag
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
             .frame(width: 540, height: 330)
             .background(CommandLine.arguments.contains("--clear") ? .clear : Color(hex: 0x8FA3AD))

@@ -37,7 +37,7 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current
   levels.
-- **A choice of looks is shown, not named.** The first-run window draws each look in a card of its own, so it's clear there
+- **A choice of looks is shown, not named.** The first-run window and Settings draw each look in a card of its own, so it's clear there
   are others. The chosen one has a brighter outline and a check.
 - **The icon is a gauge.** It swings out of the corner in the five Makers colors, a little brighter than in the app. The blocks before the
   needle are lit and the ones after it are dim, so it shows what's used and what's left.
@@ -61,6 +61,9 @@ These came from them directly, about the thing named:
   line for each model when the whole range comes from one maker.
 - With one provider, show its five hours and its week side by side, in a narrower panel for two dials or fewer, and
   show the estimated per-model split on hover. Rings and Line are the defaults for new installs.
+- Providers in an order of their own, by dragging: a row in Settings, or a gauge in the glance with ⌘ held. The others
+  make room as it passes them halfway. Arrow buttons were dropped.
+- Both looks side by side in Settings, like in the first-run window, instead of a switch between two words.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
 - Segmented bars, with segments a little thicker than the first version.
