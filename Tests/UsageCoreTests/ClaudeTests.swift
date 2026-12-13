@@ -256,7 +256,8 @@ private func tempRoot() throws -> (URL, URL) {
         "claude-opus-4-6": ModelPrice(input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75),
     ]], fetchedAt: nil)
     let opusCost = try #require(prices.cost(rows["claude-opus-4-6"]!))
-    let expectedOpus = (500 * 15 + 200 * 75 + 100 * 18.75 + 300 * 30 + 1000 * 1.5) / 1_000_000.0
+    let opusCosts: [Double] = [500 * 15, 200 * 75, 100 * 18.75, 300 * 30, 1000 * 1.5]
+    let expectedOpus = opusCosts.reduce(0, +) / 1_000_000
     #expect(abs(opusCost - expectedOpus) < 1e-12)
 
     // Advisor calls must not add prompts, tool calls, responses or agent time.
