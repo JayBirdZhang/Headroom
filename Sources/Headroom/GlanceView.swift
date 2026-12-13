@@ -29,11 +29,15 @@ struct GlanceView: View {
 
     /// The two buttons, measured from the panel's right edge. They sit in the bar.
     static let power: ClosedRange<CGFloat> = 12...38, gear: ClosedRange<CGFloat> = 40...66
+    /// The dashboard's button, from the right edge as well.
+    static let dashboard: ClosedRange<CGFloat> = width - 92...width - 12
 
-    /// What a click does at a point measured from the top right corner. Everything but the two buttons opens the dashboard.
-    /// They reach up to the edge of the screen, where the pointer stops by itself.
+    /// The button at a point measured from the top right corner. They reach up to the edge of the screen, where the
+    /// pointer stops by itself. A click anywhere else opens the dashboard too.
     static func target(at point: CGPoint, notchHeight: CGFloat) -> GlanceHover {
-        guard point.y <= bar(notchHeight), point.x >= power.lowerBound - 4, point.x <= gear.upperBound + 4 else { return .dashboard }
+        guard point.y <= bar(notchHeight) else { return .none }
+        if dashboard.contains(point.x) { return .dashboard }
+        guard point.x >= power.lowerBound - 4, point.x <= gear.upperBound + 4 else { return .none }
         return point.x <= power.upperBound ? .quit : .settings
     }
 
@@ -71,9 +75,11 @@ struct GlanceView: View {
     private var buttons: some View {
         HStack(spacing: Self.gear.lowerBound - Self.power.upperBound) {
             Text("Dashboard")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(hover == .dashboard ? 1 : 0.65))
-                .padding(.leading, 6)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: Self.dashboard.upperBound - Self.dashboard.lowerBound, height: 22)
+                .background(hover == .dashboard ? Surface.pressed : Surface.button, in: .rect(cornerRadius: 7))
+                .padding(.leading, Self.width - Self.dashboard.upperBound - Self.padding)
             Spacer(minLength: 0)
             button("gearshape", .settings)
             button("power", .quit)
@@ -182,12 +188,12 @@ struct GaugeColumn: View {
         return Peak(segment: claude.lit(of: count) - 1, color: claude.needsAttention ? Surface.warning : Surface.aside)
     }
 
-    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11)).foregroundStyle(Surface.secondary).switchesAtOnce() }
+    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Surface.week : Surface.secondary).switchesAtOnce() }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, peak: peak(of: RingTicks.count))
+        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
             .overlay { VStack(spacing: 1) { percent(16); window } }
@@ -202,7 +208,7 @@ struct GaugeColumn: View {
                 .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, peak: peak(of: MeterBlocks.count))
+            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, peak: peak(of: MeterBlocks.count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
@@ -234,14 +240,16 @@ private struct RingTicks: View, Animatable {
 
     var level: Double
     var pace: Double?
+    /// 0 for the five hours, 1 for the week, and in between while one turns into the other.
+    var week: Double
     var peak: Peak?
-    nonisolated var animatableData: AnimatablePair<Double, Double> {
-        get { .init(level, pace ?? 0) }
-        set { level = newValue.first; if pace != nil { pace = newValue.second } }
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
+        get { .init(.init(level, pace ?? 0), week) }
+        set { level = newValue.first.first; if pace != nil { pace = newValue.first.second }; week = newValue.second }
     }
 
     var body: some View {
-        let lit = Surface.lit, unlit = Surface.unlit
+        let lit = Surface.lit(week: week), unlit = Surface.unlit
         Canvas { context, size in
             let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 7
             func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
@@ -281,14 +289,16 @@ private struct MeterBlocks: View, Animatable {
 
     var level: Double
     var pace: Double?
+    /// 0 for the five hours, 1 for the week, and in between while one turns into the other.
+    var week: Double
     var peak: Peak?
-    nonisolated var animatableData: AnimatablePair<Double, Double> {
-        get { .init(level, pace ?? 0) }
-        set { level = newValue.first; if pace != nil { pace = newValue.second } }
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
+        get { .init(.init(level, pace ?? 0), week) }
+        set { level = newValue.first.first; if pace != nil { pace = newValue.first.second }; week = newValue.second }
     }
 
     var body: some View {
-        let lit = Surface.lit, unlit = Surface.unlit
+        let lit = Surface.lit(week: week), unlit = Surface.unlit
         Canvas { context, size in
             let left = Self.margin, wide = size.width - left
             for i in 0..<Self.count {
