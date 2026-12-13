@@ -1,7 +1,7 @@
 # Headroom: rules for anyone working in this repo
 
-A tiny macOS app. Hover the notch to see how much of your Claude, Gemini and Antigravity
-limits you've used, and whether you're on pace. Click for a small dashboard.
+A tiny macOS app. Hover the notch to see how much of your Claude, Gemini, Antigravity and Codex limits
+you've used, and whether you're on pace. Click for a small dashboard.
 Read `docs/PLAN.md` before you start.
 
 ## Boundaries
