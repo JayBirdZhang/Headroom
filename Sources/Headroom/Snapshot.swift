@@ -46,6 +46,7 @@ enum Snapshot {
         }
         preferences.palette = .makers
         write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
+        write(glance([sampleGauges(now)[0]], layout: .meters, isGreeting: true), to: folder, "one-greeting")
         for range in DashboardRange.allCases {
             let data = live ? liveData[range] : sampleDashboard(now, range: range)
             for palette in Palette.allCases {
@@ -79,6 +80,38 @@ enum Snapshot {
                 write(DashboardView(data: data, range: .constant(range), only: .opus), to: folder, "line-only-\(range.rawValue)")
             }
         }
+        // One-provider dashboard: lines by model across palettes, ranges, hours, filtering and sparse/empty states.
+        if !live {
+            for range in DashboardRange.allCases {
+                let claude = sampleDashboard(now, range: range, models: [.opus, .sonnet, .fable])
+                for palette in Palette.allCases where palette == .makers || range == .month {
+                    preferences.palette = palette
+                    write(DashboardView(data: claude, range: .constant(range)), to: folder, "one-line-\(range.rawValue)-\(palette)")
+                }
+                if range == .month {
+                    preferences.palette = .makers
+                    let day = claude.days.lastIndex { $0.total().cost > 0 }
+                    write(DashboardView(data: claude, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "one-line-day-30")
+                    write(DashboardView(data: claude, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "one-line-hours-30")
+                    write(DashboardView(data: claude, range: .constant(range), only: .sonnet), to: folder, "one-line-only-30")
+
+                    let google = sampleDashboard(now, range: range, models: [.neon, .carbon])
+                    write(DashboardView(data: google, range: .constant(range)), to: folder, "one-google-line-30-makers")
+
+                    let oneModel = sampleDashboard(now, range: range, models: [.opus])
+                    write(DashboardView(data: oneModel, range: .constant(range)), to: folder, "one-model-line-30")
+                    preferences.chart = .bars
+                    write(DashboardView(data: oneModel, range: .constant(range)), to: folder, "one-model-bars-30")
+
+                    preferences.chart = .line
+                    let brandNew = sampleDashboard(now, range: range, models: [.opus], activeDays: 1)
+                    write(DashboardView(data: brandNew, range: .constant(range)), to: folder, "one-new-30")
+                    let empty = sampleDashboard(now, range: range, models: [])
+                    write(DashboardView(data: empty, range: .constant(range)), to: folder, "dashboard-empty-30")
+                }
+            }
+        }
+        preferences.palette = .makers
         preferences.chart = .bars
         preferences.layout = .rings
         writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com"))), to: folder, "settings")
@@ -87,7 +120,12 @@ enum Snapshot {
             for gauge in sampleGauges(now) {
                 write(glance(sampleGauges(now), layout: layout, pointed: gauge.id), to: folder, "week-\(gauge.id)-\(layout)")
             }
+            for (name, gauge) in oneProviderGauges(now) {
+                write(glance([gauge], layout: layout), to: folder, "one-\(name)-\(layout)")
+            }
         }
+        preferences.layout = .meters
+        writeWindow(SettingsView(model: UsageModel(showing: [sampleGauges(now)[0]])), to: folder, "one-settings")
     }
 
     private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, isGreeting: Bool = false) -> some View {
@@ -162,15 +200,61 @@ enum Snapshot {
         return gauges
     }
 
-    static func sampleDashboard(_ now: Date, range: DashboardRange) -> DashboardData {
+    private static func oneProviderGauges(_ now: Date) -> [(String, Gauge)] {
+        let samples = sampleGauges(now)
+        var usedUp = samples[0]
+        usedUp.fiveHour.used = 1
+        usedUp.week.used = 1
+
+        var early = samples[0]
+        early.fiveHour.used = 0.88
+        early.fiveHour.runsOutAt = now + 1800
+        early.week.used = 0.78
+        early.week.runsOutAt = now + 2 * 86400
+
+        let signedOut = emptyGauges[0]
+        var reading = emptyGauges[0]
+        reading.problem = nil
+
+        var fiveHourOnly = samples[0]
+        fiveHourOnly.windows = [.fiveHour]
+
+        var weekOnly = samples[0]
+        weekOnly.windows = [.week]
+        weekOnly.week.used = 0.78
+        weekOnly.week.runsOutAt = now + 2 * 86400
+
+        return [
+            ("claude", samples[0]),
+            ("gemini", samples[1]),
+            ("antigravity", samples[2]),
+            ("used-up", usedUp),
+            ("early", early),
+            ("signed-out", signedOut),
+            ("reading", reading),
+            ("fivehour-only", fiveHourOnly),
+            ("week-only", weekOnly),
+        ]
+    }
+
+    static func sampleDashboard(
+        _ now: Date, range: DashboardRange,
+        models: Set<ModelFamily>? = nil,
+        activeDays: Int? = nil
+    ) -> DashboardData {
         var random = SystemRandomNumberGenerator.Seeded(seed: 7)
         let start = Calendar.current.startOfDay(for: now)
         let days = (0..<range.rawValue).map { i -> DashboardData.Day in
             let date = Calendar.current.date(byAdding: .day, value: i - range.rawValue + 1, to: start)!
             var day = DashboardData.Day(date: date, weekday: (Calendar.current.component(.weekday, from: date) + 5) % 7)
             let scale = [3, 4, 9, 10, 11, 15, 16, 22, 26, 27].contains(i % 30) ? Double.random(in: 25...95, using: &random) : Double.random(in: 0...9, using: &random)
-            guard i % 7 != 6 else { return day }
-            for (family, share) in [(ModelFamily.opus, 0.62), (.sonnet, 0.14), (.fable, 0.12), (.neon, i > 12 ? 0.2 : 0), (.carbon, i > 12 ? 0.06 : 0)] where share > 0 {
+            if let activeDays, i < range.rawValue - activeDays { return day }
+            guard activeDays != nil || i % 7 != 6 else { return day }
+            let defaultShares: [(ModelFamily, Double)] = [(.opus, 0.62), (.sonnet, 0.14), (.fable, 0.12), (.neon, i > 12 ? 0.2 : 0), (.carbon, i > 12 ? 0.06 : 0)]
+            let shares: [(ModelFamily, Double)] = models.map { chosen in
+                [(ModelFamily.opus, 0.56), (.sonnet, 0.26), (.fable, 0.18), (.neon, 0.68), (.carbon, 0.32)].filter { chosen.contains($0.0) }
+            } ?? defaultShares
+            for (family, share) in shares where share > 0 {
                 let cost = scale * share * Double.random(in: 0.6...1.4, using: &random)
                 var activity = Activity(
                     cost: cost, tokens: cost * 1.4e6, agentSeconds: cost * 60, toolCalls: Int(cost * 5), linesAdded: Int(cost * 11), linesRemoved: Int(cost * 4))

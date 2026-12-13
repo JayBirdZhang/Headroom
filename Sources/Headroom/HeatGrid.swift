@@ -19,6 +19,8 @@ struct HeatGrid: View, Equatable {
         var cells: [Entry]
         var weekdayCounts: [Int]
         var peak: Double
+        /// Set when every non-zero cell in the grid comes from one model.
+        var singleFamily: ModelFamily?
 
         init(days: [DashboardData.Day], only: ModelFamily?) {
             let families = ModelFamily.allCases
@@ -65,6 +67,7 @@ struct HeatGrid: View, Equatable {
             var cells = [Entry]()
             cells.reserveCapacity(7 * 24)
             var peak = 1.0
+            var familyMask: UInt8 = 0
             for index in 0..<(7 * 24) {
                 let base = index * familyCount
                 var sum = 0.0
@@ -73,6 +76,7 @@ struct HeatGrid: View, Equatable {
                 for f in 0..<familyCount {
                     let value = byFamily[base + f]
                     if value > 0 {
+                        familyMask |= 1 << f
                         sum += value
                         if value > bestValue {
                             bestValue = value
@@ -87,6 +91,7 @@ struct HeatGrid: View, Equatable {
             self.cells = cells
             self.weekdayCounts = counts
             self.peak = peak
+            self.singleFamily = familyMask.nonzeroBitCount == 1 ? ModelFamily(rawValue: familyMask.trailingZeroBitCount) : nil
         }
 
         subscript(day: Int, hour: Int) -> Entry { cells[day * 24 + hour] }
@@ -154,7 +159,7 @@ private struct HeatGridContent: View {
         let primary = Surface.primary
         let secondary = Surface.secondary
         let familyColors = ModelFamily.allCases.map(palette.color)
-        let keyColor = only.map(palette.color) ?? .white.opacity(0.85)
+        let keyColor = (only ?? matrix.singleFamily).map(palette.color) ?? .white.opacity(0.85)
         let scale = max(displayScale, 1)
 
         VStack(alignment: .leading, spacing: 8) {
@@ -240,14 +245,15 @@ private struct HeatGridContent: View {
 
     /// The whole story of one cell, which the colour alone can't tell.
     private var caption: String {
-        guard let pointed else { return only == nil ? "Tokens by hour, in the color of the model used most" : "Tokens by hour" }
+        let single = only ?? matrix.singleFamily
+        guard let pointed else { return single == nil ? "Tokens by hour, in the color of the model used most" : "Tokens by hour" }
         let name = Self.weekdayNames[(pointed.day + 1) % 7]
         let when = "\(name)s, \(hourLabel(pointed.hour)) to \(hourLabel(pointed.hour + 1))"
         let entry = matrix[pointed.day, pointed.hour]
         guard entry.total > 0 else { return "\(when): nothing" }
         let sameCount = matrix.weekdayCounts[pointed.day]
         var text = "\(when): \(tokens(entry.total)), on \(entry.activeDays) of \(sameCount) \(name)s"
-        if only == nil, let top = entry.leader { text += ", mostly \(top.name)" }
+        if single == nil, let top = entry.leader { text += ", mostly \(top.name)" }
         return text
     }
 }
