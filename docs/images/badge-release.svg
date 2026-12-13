@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="123" height="28" viewBox="0 0 123 28">
-  <title>Release: 1.0.0</title>
-  <clipPath id="r"><rect width="123" height="28" rx="4"/></clipPath>
+<svg xmlns="http://www.w3.org/2000/svg" width="121" height="28" viewBox="0 0 121 28">
+  <title>Release: 1.0.1</title>
+  <clipPath id="r"><rect width="121" height="28" rx="4"/></clipPath>
   <g clip-path="url(#r)">
     <rect width="71" height="28" fill="#1C1C1E"/>
-    <rect x="71" width="52" height="28" fill="#D9899B"/>
+    <rect x="71" width="50" height="28" fill="#D9899B"/>
   </g>
   <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13">
     <text x="11" y="18.5" font-weight="500" fill="#fff" fill-opacity="0.82" textLength="49" lengthAdjust="spacingAndGlyphs">Release</text>
-    <text x="82" y="18.5" font-weight="600" fill="#141416" textLength="30" lengthAdjust="spacingAndGlyphs">1.0.0</text>
+    <text x="82" y="18.5" font-weight="600" fill="#141416" textLength="28" lengthAdjust="spacingAndGlyphs">1.0.1</text>
   </g>
 </svg>
