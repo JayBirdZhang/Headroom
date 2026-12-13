@@ -10,9 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.0.0"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
   <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
-  <img src="docs/images/badge-size.svg" height="28" alt="App size: 1.7 MB">
+  <img src="docs/images/badge-size.svg" height="28" alt="Download: 1.7 MB">
   <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
 </p>
 
@@ -32,7 +33,7 @@ pointer is where steady use would be by now: below it, you have room to spare. M
 - **What got done.** Agent time, tool calls and lines changed.
 - **Optional alerts.** One notification when a weekly limit is going to run out early, at most once a week for each.
 - **Yours to look at.** Meters or rings, bars or lines, and six palettes.
-- **Tiny.** 1.7 MB, no dependencies, and no CPU use while it waits.
+- **Tiny.** 1.7 MB to download, and no CPU use while it waits.
 
 <table>
   <tr>
@@ -87,16 +88,15 @@ Lagoon and Orchid keep every pair of models apart for color-blind eyes.
 
 ## Install
 
-There's no download yet, so you build it yourself. You need macOS 14 (Sonoma) or later and Swift 6, which
-comes with Xcode 16 and its command line tools.
+You need macOS 14 (Sonoma) or later, on Apple Silicon or Intel.
 
-```bash
-git clone https://github.com/JayBirdZhang/Headroom.git
-cd Headroom
-./Scripts/build-app.sh
-cp -R build/Headroom.app /Applications/
-open /Applications/Headroom.app
-```
+1. Download [Headroom.dmg](https://github.com/JayBirdZhang/Headroom/releases/latest/download/Headroom.dmg), open it and
+   drag Headroom into Applications.
+2. Open Headroom. macOS stops it, because it isn't signed with a paid Apple developer account.
+3. In System Settings, Privacy & Security, scroll down and click **Open Anyway**. You only do this once.
+
+After that it keeps itself up to date: it checks once a day, and installs a new version while nothing of its own is
+open. You can turn that off in Settings, or check whenever you like.
 
 Headroom has no Dock or menu bar icon. It says hello from the notch when it starts, then waits there. On a Mac
 without a notch, rest the pointer at the middle of the screen's top edge.
@@ -107,6 +107,22 @@ without a notch, rest the pointer at the middle of the screen's top edge.
 | See a weekly limit | Point at its gauge |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
+
+<details>
+<summary><b>Build it yourself</b></summary>
+<br>
+
+This takes Swift 6, which comes with Xcode 16. A build of your own doesn't update itself.
+
+```bash
+git clone https://github.com/JayBirdZhang/Headroom.git
+cd Headroom
+./Scripts/build-app.sh
+cp -R build/Headroom.app /Applications/
+open /Applications/Headroom.app
+```
+
+</details>
 
 ## What it reads
 
@@ -121,8 +137,8 @@ Settings.
 
 ## Privacy
 
-- **No account, no server, no tracking.** Headroom talks only to Anthropic, Google and
-  [models.dev](https://models.dev), which lists API prices.
+- **No account, no server, no tracking.** Headroom talks only to Anthropic, Google,
+  [models.dev](https://models.dev), which lists API prices, and GitHub, for updates.
 - **Your history stays on your Mac.** It's read here, and Headroom keeps token counts and totals, never your prompts or
   the replies.
 - **Your logins are only read.** Headroom never renews, changes or prints Claude Code's or Antigravity's login.
