@@ -83,7 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func finishFirstRun() {
         guard let window = firstRun else { return }
         guard let screen = NotchController.screen, let flight = NotchFlight(of: window, to: screen.topCentre(screen.notchSize)) else { return window.close() }
-        // Closing it any other way says hello at once.
         firstRun = nil
         flight.start(closing: window) { [weak self] in self?.notch?.greet() }
     }
@@ -106,6 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show(_ window: NSWindow?) {
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The red button and Command-W go the same way as Done.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === firstRun else { return true }
+        finishFirstRun()
+        return false
     }
 
     /// A window is thrown away when closed, so its memory is too.

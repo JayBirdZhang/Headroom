@@ -145,7 +145,7 @@ data. If you use it, [say how it goes](#faq).
 
 - **No account, no server, no tracking.** Headroom talks only to the providers you use,
   [models.dev](https://models.dev) for API prices, and GitHub for updates.
-- **Nothing leaves your mac** Headroom keeps token counts and totals, never your prompts or the replies.
+- **Nothing leaves your Mac.** Headroom keeps token counts and totals, never your prompts or the replies.
 - **Your logins are only read,** never renewed, changed or shown. For Gemini, Headroom keeps a Google
   session of its own, in an unencrypted file only your user account can read. Turning Gemini off deletes it.
 
