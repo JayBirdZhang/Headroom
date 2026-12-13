@@ -15,7 +15,7 @@ weekday and hour, and agent time, tool calls and lines changed. Point at a day t
 click it to see its hours.
 
 **Settings (the gear):** look (Meters or Rings), palette, chart (Bars or Line), which limits to show and their sign-ins, alerts, moving the
-pointer out from behind the notch, and open at login.
+pointer out from behind the notch, open at login, and updates.
 
 ## Where numbers come from
 | | Limits | Tokens and cost |

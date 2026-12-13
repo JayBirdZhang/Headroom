@@ -15,7 +15,7 @@ Read `docs/PLAN.md` before you start.
 - `.local/` holds personal drafts. Don't read it or commit it.
 
 ## Engineering
-- Swift 6, macOS 14+, SwiftPM, no dependencies.
+- Swift 6, macOS 14+, SwiftPM. Sparkle is the one dependency, and it only loads when there's an update.
 - `Sources/UsageCore` has no UI. `Sources/Headroom` is the app.
 - Read-only logins: never refresh, write or print a token or cookie. The one exception is the app's own
   Google session for Gemini (`docs/adr/0005`), which it saves and renews itself. Never print that either.
