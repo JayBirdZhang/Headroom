@@ -130,7 +130,9 @@ public struct GeminiSessionProvider: UsageProvider {
         self.file = file
     }
 
-    public func isConfigured() -> Bool { true }
+    public func isConfigured() -> Bool {
+        FileManager.default.fileExists(atPath: file.path)
+    }
 
     public func fetch() async throws -> ProviderSnapshot {
         guard let session = GeminiSession.load(from: file) else { throw ProviderError.loginExpired }

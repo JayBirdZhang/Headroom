@@ -432,16 +432,15 @@ private func cache(
     #expect(agy.others.map(\.window) == [.week, .fiveHour])
     #expect(agy.others[0].used == 0.45 && agy.others[1].isUsedUp)
 
-    // Gemini stays hidden until enabled; gauge ids match LimitCache.sources; recent reading hides problem.
+    // Gemini stays hidden until enabled; only found/known providers appear; recent reading hides problem.
     var geminiCache = cache(.gemini, weekUsed: 10, sessionUsed: 15, at: now)
     geminiCache.problems[.gemini] = ReadingProblem(.offline, detail: "notConnectedToInternet")
     let withoutGemini = geminiCache.gauges(now: now)
-    #expect(!withoutGemini.contains { $0.id == "gemini" })
-    #expect(withoutGemini.map(\.id) == LimitCache.sources.filter { $0.id != "gemini" }.map(\.id))
+    #expect(withoutGemini.isEmpty)
 
     geminiCache.usesGemini = true
     let withGemini = geminiCache.gauges(now: now)
-    #expect(withGemini.map(\.id) == LimitCache.sources.map(\.id))
+    #expect(withGemini.map(\.id) == ["gemini"])
     let gemini = try #require(withGemini.first { $0.id == "gemini" })
     #expect(gemini.fiveHour.used == 0.15 && gemini.week.used == 0.1 && gemini.problem == nil)
     let staleGemini = try #require(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" })
@@ -818,8 +817,9 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 
 private struct StubUsageProvider: UsageProvider {
     let id: ProviderID
+    var configured: Bool = true
     let onFetch: @Sendable () async throws -> ProviderSnapshot
-    func isConfigured() -> Bool { true }
+    func isConfigured() -> Bool { configured }
     func fetch() async throws -> ProviderSnapshot { try await onFetch() }
 }
 
@@ -1150,4 +1150,114 @@ private struct StubUsageProvider: UsageProvider {
     #expect(When.shortAgo(now - 23 * 3600, now: now) == "23h ago")
     #expect(When.shortAgo(now - 24 * 3600, now: now) == "1d ago")
     #expect(When.shortAgo(now - 72 * 3600, now: now) == "3d ago")
+}
+
+@MainActor @Test func providerDetectionVisibilityOrderingAndCap() async throws {
+    let prefs = Preferences.shared
+    prefs.isTemporary = true
+    let savedHidden = prefs.hiddenGauges
+    let savedShown = prefs.shownGauges
+    let savedOrder = prefs.gaugeOrder
+    prefs.hiddenGauges = []
+    prefs.shownGauges = []
+    prefs.gaugeOrder = []
+    defer {
+        prefs.hiddenGauges = savedHidden
+        prefs.shownGauges = savedShown
+        prefs.gaugeOrder = savedOrder
+    }
+
+    // 1. Someone who has never had any provider sees no gauges and triggers no fetches.
+    final class Calls: @unchecked Sendable {
+        let lock = NSLock()
+        var ids: [ProviderID] = []
+        func record(_ id: ProviderID) { lock.withLock { ids.append(id) } }
+        func all() -> [ProviderID] { lock.withLock { ids } }
+    }
+    let calls = Calls()
+    let emptyModel = UsageModel(limits: LimitCache(), makeProviders: { _, _ in
+        [
+            (StubUsageProvider(id: .claude, configured: false) { calls.record(.claude); throw ProviderError.notInstalled }, 60),
+            (StubUsageProvider(id: .antigravity, configured: false) { calls.record(.antigravity); throw ProviderError.notInstalled }, 300),
+        ]
+    })
+    emptyModel.refreshLimits()
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(emptyModel.visibleGauges.isEmpty)
+    #expect(emptyModel.foundSources.isEmpty)
+    #expect(emptyModel.otherSources.count == LimitCache.sources.count)
+    #expect(calls.all().isEmpty)
+
+    // 2. Detected provider appears; once everFound, signing out / losing config keeps it visible with "Sign in".
+    let now = Date()
+    var configuredClaude = true
+    let claudeSnap = ProviderSnapshot(
+        provider: .claude, plan: "Pro",
+        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 20, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
+        fetchedAt: now)
+    let model = UsageModel(limits: LimitCache(), makeProviders: { _, _ in
+        let isConfigured = configuredClaude
+        return [
+            (StubUsageProvider(id: .claude, configured: isConfigured) {
+                calls.record(.claude)
+                if isConfigured { return claudeSnap }
+                throw ProviderError.loginExpired
+            }, 60),
+            (StubUsageProvider(id: .antigravity, configured: false) {
+                calls.record(.antigravity)
+                throw ProviderError.notInstalled
+            }, 300),
+        ]
+    })
+    model.detectProviders()
+    #expect(model.foundSources.map(\.id) == ["claude"])
+    #expect(model.otherSources.map(\.id) == ["gemini", "antigravity"])
+    #expect(model.visibleGauges.map(\.id) == ["claude"])
+
+    // Simulate user getting signed out later: no longer detected, but still in everFound.
+    configuredClaude = false
+    model.detectProviders()
+    #expect(model.foundSources.map(\.id) == ["claude"])
+    #expect(model.visibleGauges.map(\.id) == ["claude"])
+
+    // 3. Settings choices always win over detection (turning OFF a found provider, turning ON an unfound one).
+    let claudeSource = try #require(LimitCache.sources.first { $0.provider == .claude })
+    let agySource = try #require(LimitCache.sources.first { $0.provider == .antigravity })
+    model.setProviderEnabled(claudeSource, false)
+    #expect(!model.isProviderEnabled(claudeSource))
+    #expect(model.visibleGauges.isEmpty)
+    // Stays in foundSources so the user can turn it back on.
+    #expect(model.foundSources.map(\.id) == ["claude"])
+
+    model.setProviderEnabled(agySource, true)
+    #expect(model.isProviderEnabled(agySource))
+    #expect(model.visibleGauges.map(\.id) == ["antigravity"])
+    #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
+
+    // 4. Reordering swaps within foundSources and updates visibleGauges order.
+    model.setProviderEnabled(claudeSource, true)
+    #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
+    model.moveProvider("claude", by: 1)
+    #expect(model.foundSources.map(\.id) == ["antigravity", "claude"])
+    #expect(model.visibleGauges.map(\.id) == ["antigravity", "claude"])
+
+    // 5. Existing users' hiddenGauges & usesGemini carry over unchanged from an old limits.json.
+    var legacy = LimitCache()
+    legacy.snapshots[.claude] = claudeSnap
+    legacy.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [], source: .cliProcess, fetchedAt: now)
+    legacy.usesGemini = true
+    let carried = legacy.gauges(now: now, hidden: ["antigravity"], shown: [], order: [])
+    #expect(carried.map(\.id) == ["claude", "gemini"])
+
+    // 6. Glance caps visible gauges at LimitCache.maxVisibleGauges (3).
+    let four = [
+        makeGauge(id: "a", name: "A"),
+        makeGauge(id: "b", name: "B"),
+        makeGauge(id: "c", name: "C"),
+        makeGauge(id: "d", name: "D"),
+    ]
+    prefs.hiddenGauges = []
+    prefs.gaugeOrder = ["d", "b", "c", "a"]
+    let demoModel = UsageModel(showing: four)
+    #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c"])
 }

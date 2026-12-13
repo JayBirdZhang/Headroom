@@ -8,12 +8,23 @@ import UsageCore
 @MainActor @Observable
 final class UsageModel {
     private(set) var gauges: [Gauge] = []
-    var visibleGauges: [Gauge] { gauges.filter { !Preferences.shared.hiddenGauges.contains($0.id) } }
+    var visibleGauges: [Gauge] {
+        let prefs = Preferences.shared
+        let order = prefs.gaugeOrder
+        let filtered = gauges.filter { !prefs.hiddenGauges.contains($0.id) }
+        let ordered = order.isEmpty ? filtered : filtered.sorted { a, b in
+            let ia = order.firstIndex(of: a.id) ?? Int.max
+            let ib = order.firstIndex(of: b.id) ?? Int.max
+            return ia < ib
+        }
+        return Array(ordered.prefix(LimitCache.maxVisibleGauges))
+    }
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
     private(set) var gemini = GeminiState.off
     private(set) var problems: [ProviderID: ReadingProblem] = [:]
+    private(set) var knownProviders: Set<ProviderID> = []
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
     @ObservationIgnored private var isSigningInGemini = false
@@ -60,7 +71,7 @@ final class UsageModel {
         } else {
             limits = LimitCache.load()
             syncSignIns()
-            setGauges(limits.gauges())
+            setGauges(currentGauges())
         }
     }
 
@@ -99,7 +110,7 @@ final class UsageModel {
         self.openURL = openURL
         self.forgetGemini = forgetGemini
         syncSignIns()
-        setGauges(limits.gauges())
+        setGauges(currentGauges())
     }
 
     private static func defaultProviders(
@@ -116,6 +127,8 @@ final class UsageModel {
 
     private func syncSignIns() {
         if problems != limits.problems { problems = limits.problems }
+        let known = limits.knownProviders
+        if knownProviders != known { knownProviders = known }
         antigravityNeedsSignIn = limits.problems[.antigravity]?.reason == .signedOut
         gemini = !limits.usesGemini ? .off
             : limits.geminiUsesBrowser == true ? .browser
@@ -123,8 +136,113 @@ final class UsageModel {
             : .signedIn(limits.geminiEmail)
     }
 
+    private func currentGauges(now: Date = Date()) -> [Gauge] {
+        let prefs = Preferences.shared
+        return limits.gauges(now: now, hidden: prefs.hiddenGauges, shown: prefs.shownGauges, order: prefs.gaugeOrder)
+    }
+
     func setGauges(_ next: [Gauge]) {
         if gauges != next { gauges = next }
+    }
+
+    // MARK: Providers & Settings
+
+    var orderedSources: [LimitCache.Source] {
+        LimitCache.orderedSources(order: Preferences.shared.gaugeOrder)
+    }
+
+    /// Providers found on this Mac (now or previously) or explicitly enabled.
+    var foundSources: [LimitCache.Source] {
+        orderedSources.filter(isSourceInPrimaryList)
+    }
+
+    /// Providers never found on this Mac and not enabled, shown compactly in Settings.
+    var otherSources: [LimitCache.Source] {
+        orderedSources.filter { !isSourceInPrimaryList($0) }
+    }
+
+    var enabledSourceCount: Int {
+        orderedSources.count(where: isProviderEnabled)
+    }
+
+    func isSourceInPrimaryList(_ source: LimitCache.Source) -> Bool {
+        if isDemo {
+            return gauges.contains { $0.id == source.id } || (source.provider == .gemini && gemini != .off)
+        }
+        if source.provider == .gemini { return gemini != .off }
+        return knownProviders.contains(source.provider) || Preferences.shared.shownGauges.contains(source.id)
+    }
+
+    func isProviderEnabled(_ source: LimitCache.Source) -> Bool {
+        let prefs = Preferences.shared
+        if isDemo {
+            return source.provider == .gemini ? gemini != .off : !prefs.hiddenGauges.contains(source.id)
+        }
+        if source.provider == .gemini { return gemini != .off && !prefs.hiddenGauges.contains(source.id) }
+        if prefs.hiddenGauges.contains(source.id) { return false }
+        if prefs.shownGauges.contains(source.id) { return true }
+        return knownProviders.contains(source.provider)
+    }
+
+    func setProviderEnabled(_ source: LimitCache.Source, _ on: Bool) {
+        let prefs = Preferences.shared
+        if source.provider == .gemini {
+            if on {
+                prefs.hiddenGauges.remove(source.id)
+                signInGemini()
+            } else {
+                turnOffGemini()
+            }
+            return
+        }
+        if on {
+            prefs.hiddenGauges.remove(source.id)
+            prefs.shownGauges.insert(source.id)
+        } else {
+            prefs.shownGauges.remove(source.id)
+            prefs.hiddenGauges.insert(source.id)
+        }
+        guard !isDemo else { return }
+        setGauges(currentGauges())
+        if on { refreshLimits(only: [source.provider], force: true) }
+    }
+
+    /// Moves a provider up (-1) or down (+1) within the primary Settings list.
+    func moveProvider(_ id: String, by delta: Int) {
+        var found = foundSources.map(\.id)
+        guard let from = found.firstIndex(of: id) else { return }
+        let to = from + delta
+        guard found.indices.contains(to) else { return }
+        found.swapAt(from, to)
+        Preferences.shared.gaugeOrder = found + otherSources.map(\.id)
+        guard !isDemo else { return }
+        setGauges(currentGauges())
+        refreshLimits()
+    }
+
+    /// Cheap, stat-only provider detection. Never prompts or launches a CLI.
+    func detectProviders() {
+        guard !isDemo else { return }
+        let providers = makeProviders(limits) { _ in }
+        detectProviders(using: providers)
+    }
+
+    private func detectProviders(using providers: [(any UsageProvider, TimeInterval)]) {
+        let oldDetected = limits.detected
+        let oldEverFound = limits.everFound
+        for (provider, _) in providers where provider.id != .gemini {
+            if provider.isConfigured() {
+                limits.detected.insert(provider.id)
+                limits.everFound.insert(provider.id)
+            } else {
+                limits.detected.remove(provider.id)
+            }
+        }
+        if limits.detected != oldDetected || limits.everFound != oldEverFound {
+            syncSignIns()
+            saveLimits(limits)
+            setGauges(currentGauges())
+        }
     }
 
     // MARK: Limits
@@ -133,15 +251,18 @@ final class UsageModel {
     /// Google's CLI, so it waits longest.
     func refreshLimits(only: Set<ProviderID>? = nil, force: Bool = false) {
         guard !isDemo else { return }
-        setGauges(limits.gauges())
         let rounds = rounds
         let providers = makeProviders(limits) { account in
             Task { @MainActor in if self.rounds[.gemini] == rounds[.gemini] { self.limits.geminiAccount = account } }
         }
+        detectProviders(using: providers)
+        setGauges(currentGauges())
+        let visibleIDs = Set(visibleGauges.map(\.id))
         let now = Date()
         for (provider, maxAge) in providers where !fetching.contains(provider.id) && only?.contains(provider.id) != false {
             let id = provider.id
             if !force {
+                guard visibleIDs.contains(id.rawValue) else { continue }
                 if let last = limits.snapshots[id]?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
                 if let wait = notBefore[id], now < wait { continue }
             }
@@ -156,6 +277,7 @@ final class UsageModel {
                 switch result {
                 case let .success(snapshot):
                     limits.snapshots[id] = snapshot
+                    limits.everFound.insert(id)
                     limits.problems[id] = nil
                     notBefore[id] = nil
                 case .failure(ProviderError.notConfigured) where id == .gemini:
@@ -168,7 +290,7 @@ final class UsageModel {
                 }
                 syncSignIns()
                 saveLimits(limits)
-                setGauges(limits.gauges())
+                setGauges(currentGauges())
                 onReading(gauges)
             }
         }
@@ -200,7 +322,7 @@ final class UsageModel {
             self.notBefore[.antigravity] = nil
             self.syncSignIns()
             self.saveLimits(self.limits)
-            self.setGauges(self.limits.gauges())
+            self.setGauges(self.currentGauges())
             self.refreshLimits(only: [.antigravity], force: true)
         }
     }
@@ -242,7 +364,7 @@ final class UsageModel {
         notBefore[.gemini] = nil
         syncSignIns()
         saveLimits(limits)
-        setGauges(limits.gauges())
+        setGauges(currentGauges())
         if on { refreshLimits() }
     }
 
@@ -327,6 +449,9 @@ struct LimitCache: Codable {
         var name: String
     }
 
+    /// The 400pt glance fits 3 full 110pt gauges cleanly without shrinking rings or clipping reset times.
+    static let maxVisibleGauges = 3
+
     static let sources = [
         Source(id: "claude", provider: .claude, name: "Claude"),
         Source(id: "gemini", provider: .gemini, name: "Gemini"),
@@ -335,11 +460,60 @@ struct LimitCache: Codable {
 
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
     var problems: [ProviderID: ReadingProblem] = [:]
+    /// Providers found by the latest cheap filesystem check.
+    var detected: Set<ProviderID> = []
+    /// Providers ever found on this Mac, so signing out keeps their gauge visible with "Sign in".
+    var everFound: Set<ProviderID> = []
     var usesGemini = false
     var geminiAccount: GeminiAppProvider.Account?
     /// The browser's login instead of the app's own.
     var geminiUsesBrowser: Bool?
     var geminiEmail: String?
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case snapshots, problems, detected, everFound, usesGemini, geminiAccount, geminiUsesBrowser, geminiEmail
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshots = try c.decodeIfPresent([ProviderID: ProviderSnapshot].self, forKey: .snapshots) ?? [:]
+        problems = try c.decodeIfPresent([ProviderID: ReadingProblem].self, forKey: .problems) ?? [:]
+        detected = try c.decodeIfPresent(Set<ProviderID>.self, forKey: .detected) ?? []
+        everFound = try c.decodeIfPresent(Set<ProviderID>.self, forKey: .everFound) ?? []
+        usesGemini = try c.decodeIfPresent(Bool.self, forKey: .usesGemini) ?? false
+        geminiAccount = try c.decodeIfPresent(GeminiAppProvider.Account.self, forKey: .geminiAccount)
+        geminiUsesBrowser = try c.decodeIfPresent(Bool.self, forKey: .geminiUsesBrowser)
+        geminiEmail = try c.decodeIfPresent(String.self, forKey: .geminiEmail)
+    }
+
+    var knownProviders: Set<ProviderID> {
+        var known = detected.union(everFound).union(snapshots.keys)
+        if usesGemini { known.insert(.gemini) } else { known.remove(.gemini) }
+        return known
+    }
+
+    static func orderedSources(order: [String]) -> [Source] {
+        var result: [Source] = []
+        var seen: Set<String> = []
+        for id in order {
+            if let source = sources.first(where: { $0.id == id }), seen.insert(id).inserted {
+                result.append(source)
+            }
+        }
+        for source in sources where seen.insert(source.id).inserted {
+            result.append(source)
+        }
+        return result
+    }
+
+    func isEnabled(_ source: Source, hidden: Set<String> = [], shown: Set<String> = []) -> Bool {
+        if source.provider == .gemini { return usesGemini && !hidden.contains(source.id) }
+        if hidden.contains(source.id) { return false }
+        if shown.contains(source.id) { return true }
+        return knownProviders.contains(source.provider)
+    }
 
     private static let url = Paths.appSupport.appendingPathComponent("limits.json")
 
@@ -352,9 +526,11 @@ struct LimitCache: Codable {
         try? JSONEncoder().encode(self).write(to: Self.url, options: .atomic)
     }
 
-    func gauges(now: Date = Date()) -> [Gauge] {
-        // A limit nobody connected isn't something to look at.
-        Self.sources.filter { $0.provider != .gemini || usesGemini }.map { gauge($0, now: now) }
+    func gauges(now: Date = Date(), hidden: Set<String> = [], shown: Set<String> = [], order: [String] = []) -> [Gauge] {
+        // Only providers found on this Mac (now or before) or explicitly chosen in Settings.
+        Self.orderedSources(order: order)
+            .filter { isEnabled($0, hidden: hidden, shown: shown) }
+            .map { gauge($0, now: now) }
     }
 
     private func gauge(_ source: Source, now: Date) -> Gauge {
