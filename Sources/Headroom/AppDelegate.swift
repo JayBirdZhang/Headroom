@@ -82,9 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func finishFirstRun() {
         guard let window = firstRun else { return }
-        guard let screen = NotchController.screen, let flight = NotchFlight(of: window, to: screen.topCentre(screen.notchSize)) else { return window.close() }
+        guard let greeting = NotchController.greetingFrame, let flight = NotchFlight(of: window, to: greeting) else { return window.close() }
         firstRun = nil
-        flight.start(closing: window) { [weak self] in self?.notch?.greet() }
+        flight.start(closing: window) { [weak self] in self?.notch?.greet(landing: $0) }
     }
 
     private func makeWindow(_ view: some View, title: String) -> NSWindow {

@@ -134,18 +134,30 @@ import Testing
     }
 }
 
-/// The top leads, the strips never come apart, and all of it ends in the notch.
-@MainActor @Test func aWindowPoursIntoTheNotchFromItsTop() throws {
-    let window = CGRect(x: 100, y: 50, width: 560, height: 660), notch = CGRect(x: 280, y: 900, width: 185, height: 32)
-    func frames(_ time: Double) -> [CGRect] { NotchFlight.frames(220, from: window, to: notch, at: time, scale: 2) }
+/// The top leads, the strips never come apart, and all of it ends in the greeting's outline.
+@MainActor @Test func aWindowPoursIntoTheGreetingFromItsTop() throws {
+    let window = CGRect(x: 100, y: 50, width: 560, height: 660), greeting = CGRect(x: 248, y: 854, width: 264, height: 78)
+    func frames(_ time: Double) -> [CGRect] { NotchFlight.frames(220, from: window, to: greeting, at: time, scale: 2) }
     #expect(frames(0).reduce(CGRect.null) { $0.union($1) } == window)
-    let ended = frames(1).reduce(CGRect.null) { $0.union($1) }
-    #expect(abs(ended.minX - notch.minX) < 0.01 && abs(ended.height - notch.height) < 0.01 && abs(ended.maxY - notch.maxY) < 0.01)
+    let ended = frames(1)
+    #expect(ended[0].maxY == greeting.maxY && ended[219].minY == greeting.minY)
+    // As wide as the greeting between its corners, and curved at them.
+    #expect(abs(ended[110].minX - greeting.minX) < 0.01 && abs(ended[110].width - greeting.width) < 0.01)
+    #expect(ended[0].width > greeting.width + 8 && ended[219].width < greeting.width - 24)
     let middle = frames(0.5)
-    #expect(middle[0].width < middle[219].width - 40)
-    for (above, below) in zip(middle, middle.dropFirst()) {
-        #expect(abs(above.minY - below.maxY) < 0.01 && below.height >= 0 && above.width <= below.width)
+    #expect(middle[0].width < middle[150].width - 20)
+    for time in [0.3, 0.5, 0.8, 1] {
+        for (above, below) in zip(frames(time), frames(time).dropFirst()) {
+            #expect(abs(above.minY - below.maxY) < 0.01 && below.height >= 0 && below.width > 0)
+        }
     }
+}
+
+/// It starts from the size the window landed in, and has room for the rest.
+@MainActor @Test func theGreetingBouncesWithinItsRoom() {
+    let squash = (0...800).map { GreetingPanelView.bounce(Double($0) / 1000) }
+    #expect(squash[0] == 0 && abs(squash[800]) < 0.02)
+    #expect(squash.max()! * 12 / 2 < GreetingPanelView.room && -squash.min()! * 9 < GreetingPanelView.room)
 }
 
 /// Red above blue stays that way.
