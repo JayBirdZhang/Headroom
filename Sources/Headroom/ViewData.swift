@@ -204,7 +204,7 @@ struct Headline: Equatable {
     var isEmpty: Bool { self == Headline() }
 
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
-        if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
+        if gauges.isEmpty { return Headline(rest: "Choose what to show in Settings") }
         // Only each app's own live long limits: Claude inside Antigravity has its place in Antigravity's graphic.
         let weeks = gauges.filter { $0.problem == nil && $0.windows.contains(.week) }.map(\.week)
         func subject(for limit: Limit) -> String {

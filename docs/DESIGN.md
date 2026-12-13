@@ -37,6 +37,8 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current
   levels.
+- **A choice of looks is shown, not named.** The first-run window draws each look in a card of its own, so it's clear there
+  are others. The chosen one has a brighter outline and a check.
 - **The icon is a gauge.** It swings out of the corner in the five Makers colors, a little brighter than in the app. The blocks before the
   needle are lit and the ones after it are dim, so it shows what's used and what's left.
 - **Detail on pointing.** A gauge turns from five hours to the week. A chart bar shows its unlit segments
