@@ -7,6 +7,7 @@ import SwiftUI
 struct SettingsView: View {
     var model: UsageModel
     var alerts: Alerts?
+    var updates: Updates?
     @Bindable private var preferences = Preferences.shared
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
@@ -48,6 +49,10 @@ struct SettingsView: View {
                 row("Move the pointer out from behind the notch", isOn: $preferences.movesPointer)
                 line
                 row("Open at login", isOn: $opensAtLogin)
+                if let updates {
+                    line
+                    updateRow(updates)
+                }
             }
             if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
@@ -179,6 +184,23 @@ struct SettingsView: View {
                 .accessibilityLabel(title)
         }
         .frame(height: 48)
+    }
+
+    private func updateRow(_ updates: Updates) -> some View {
+        var detail = "Version \(updates.version)", action = "Check now", next: String?
+        switch updates.state {
+        case .idle: break
+        case .checking: detail = "Checking…"
+        case .current: detail = "Version \(updates.version) is the latest"
+        case let .failed(why): detail = why
+        case let .available(version): (detail, action, next) = ("Version \(version) is out", "Update", version)
+        case let .downloading(version): detail = "Downloading version \(version)…"
+        case let .ready(version): detail = "Version \(version) installs when you close this"
+        }
+        return actionRow(
+            "Update automatically", detail: detail, actionTitle: action, actionEnabled: !updates.isBusy,
+            isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 }
+        ) { if let next { updates.install(next) } else { updates.checkNow() } }
     }
 
     private func copyAntigravityLink() {
