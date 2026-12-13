@@ -16,7 +16,8 @@ WORK="$ROOT/.build/update-test"
 ID=io.github.jaybirdzhang.Headroom.test
 APP="$WORK/installed/Headroom.app"
 SERVER="" STARTED=""
-stop() { printf 'error: %s\n' "$1" >&2; exit 1; }
+LOGS="$ROOT/.build/update-test-logs"
+stop() { mkdir -p "$LOGS"; cp "$WORK"/*.log "$LOGS" 2>/dev/null || true; printf 'error: %s\n(logs are in %s)\n' "$1" "$LOGS" >&2; exit 1; }
 # Only what runs from this test's own folder, and one at a time.
 running() { ps -axwwo pid=,comm= | awk -v path="$APP/Contents/MacOS/Headroom-app" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == path) print pid }'; }
 quit() { local pid; for pid in $(running) $STARTED; do kill "$pid" 2>/dev/null || true; done; STARTED=""; }
@@ -104,7 +105,7 @@ installed() { plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist" 2>/
 
 echo "Offering an update signed with the wrong key…"
 offer "$WORK/wrong-key"
-"$APP/Contents/MacOS/Headroom" --check-updates 2> "$WORK/first.log" &
+env -i PATH=/usr/bin:/bin "$APP/Contents/MacOS/Headroom" --check-updates 2> "$WORK/first.log" &
 STARTED=$!
 sleep 15
 grep -q "GET /Headroom.zip" "$WORK/server.log" || stop "it never downloaded the update: $(tail -3 "$WORK/first.log")"
@@ -117,7 +118,7 @@ echo "  Refused, and still running."
 echo "Offering the real one…"
 offer "$WORK/key"
 OLD_CERTIFICATE=$(codesign -dr- "$APP" 2>/dev/null)
-"$APP/Contents/MacOS/Headroom" --check-updates 2> "$WORK/second.log" &
+env -i PATH=/usr/bin:/bin "$APP/Contents/MacOS/Headroom" --check-updates 2> "$WORK/second.log" &
 STARTED=$!
 for _ in $(seq 60); do
   sleep 1
