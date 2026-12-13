@@ -1,5 +1,6 @@
 import Foundation
 import os
+import UsageCore
 
 /// One reading of one limit.
 struct Limit: Equatable, Identifiable {
@@ -21,6 +22,130 @@ struct Limit: Equatable, Identifiable {
     var needsAttention: Bool { runsOutAt != nil || isUsedUp }
 }
 
+/// Why a provider's limits couldn't be read, plus a short technical detail safe to put in a bug report.
+/// Never holds tokens, emails, file paths, account IDs or response bodies.
+struct ReadingProblem: Codable, Equatable, Sendable {
+    enum Reason: String, Codable, Equatable, Sendable {
+        case signedOut
+        case notInstalled
+        case offline
+        case rateLimited
+        case badFormat
+        case unavailable
+    }
+
+    var reason: Reason
+    /// When `.rateLimited` may be retried, if the provider sent `Retry-After`.
+    var retryAt: Date?
+    /// Short technical detail safe to publish in a bug report (e.g. "HTTP 503", "missing pools").
+    var detail: String?
+
+    init(_ reason: Reason, retryAt: Date? = nil, detail: String? = nil) {
+        self.reason = reason
+        self.retryAt = retryAt
+        self.detail = detail
+    }
+
+    private enum CodingKeys: String, CodingKey { case reason, retryAt, detail }
+
+    /// Loads both typed problems and the plain strings earlier versions saved in `limits.json`.
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), let legacy = try? single.decode(String.self) {
+            switch legacy {
+            case "Sign in": self.init(.signedOut)
+            case "Offline": self.init(.offline)
+            case "Try later": self.init(.rateLimited)
+            default: self.init(.unavailable)
+            }
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let raw = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        self.init(
+            Reason(rawValue: raw) ?? .unavailable,
+            retryAt: try c.decodeIfPresent(Date.self, forKey: .retryAt),
+            detail: try c.decodeIfPresent(String.self, forKey: .detail))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(reason, forKey: .reason)
+        try c.encodeIfPresent(retryAt, forKey: .retryAt)
+        try c.encodeIfPresent(detail, forKey: .detail)
+    }
+
+    /// Short words for the glance when there is no usable reading to show.
+    func glanceLabel(now: Date = Date()) -> String {
+        switch reason {
+        case .signedOut: "Sign in"
+        case .notInstalled: "Not installed"
+        case .offline: "Offline"
+        case .rateLimited:
+            if let retryAt, retryAt > now { "Try in \(When.left(until: retryAt, now: now))" } else { "Try later" }
+        case .badFormat: "Format changed"
+        case .unavailable: "Unavailable"
+        }
+    }
+
+    /// Shorter label paired with a stale reading's age ("Offline · 2h ago").
+    var staleLabel: String {
+        switch reason {
+        case .signedOut: "Sign in"
+        case .notInstalled: "No CLI"
+        case .offline: "Offline"
+        case .rateLimited: "Try later"
+        case .badFormat: "Changed"
+        case .unavailable: "Error"
+        }
+    }
+
+    /// Plain-language reason and one clear next step, for that provider's row in Settings.
+    func settingsDetail(for provider: ProviderID, usesBrowser: Bool = false, now: Date = Date()) -> String {
+        switch reason {
+        case .signedOut:
+            if provider == .gemini {
+                return usesBrowser ? "Signed out. Sign in at gemini.google.com." : "Signed out"
+            }
+            if provider == .antigravity { return "Signed out" }
+            if let cli = provider.cliCommand { return "Signed out. Run \(cli) to sign in." }
+            return "Signed out"
+        case .notInstalled:
+            if let cli = provider.cliCommand { return "Not installed. Install \(cli) to see limits." }
+            return "Not installed."
+        case .offline:
+            return "Offline. Check your connection."
+        case .rateLimited:
+            if let retryAt, retryAt > now {
+                return "Rate limited. Try again in \(When.left(until: retryAt, now: now))."
+            }
+            return "Rate limited. Wait a few minutes, then try again."
+        case .badFormat:
+            return provider == .antigravity
+                ? "Response format changed. Update agy or Headroom."
+                : "Response format changed. Check for a Headroom update."
+        case .unavailable:
+            if let detail, detail.hasPrefix("HTTP ") {
+                return "Service error (\(detail)). Try again later."
+            }
+            return "Couldn't read limits. Try again later."
+        }
+    }
+
+    /// Whether Settings should offer a manual Retry button right now.
+    func canRetry(now: Date = Date()) -> Bool {
+        switch reason {
+        case .offline, .unavailable, .badFormat, .signedOut: true
+        case .rateLimited: retryAt.map { $0 <= now } ?? true
+        case .notInstalled: false
+        }
+    }
+
+    /// Safe one-line diagnostic summary for future bug reports.
+    var bugReportSummary: String {
+        detail.map { "\(reason.rawValue) (\($0))" } ?? reason.rawValue
+    }
+}
+
 /// One graphic in the glance: the five-hour limit, or the weekly one while it's pointed at.
 struct Gauge: Identifiable, Equatable {
     var id: String
@@ -29,11 +154,13 @@ struct Gauge: Identifiable, Equatable {
     var week: Limit
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
-    var problem: String?
+    var problem: ReadingProblem?
+    /// When the numbers shown were last read, for saying how old a stale reading is.
+    var fetchedAt: Date?
 
     var limits: [Limit] { [fiveHour, week] + others }
-    var needsSignIn: Bool { problem == Self.signIn }
-    static let signIn = "Sign in"
+    var needsSignIn: Bool { problem?.reason == .signedOut }
+    var opensSettings: Bool { problem?.reason == .signedOut || problem?.reason == .notInstalled }
 }
 
 /// The glance's one sentence, for a week that's used up or will be too soon. The five hours are always in
@@ -48,8 +175,8 @@ struct Headline: Equatable {
 
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
-        // Only each app's own limits: Claude inside Antigravity has its place in Antigravity's graphic.
-        let weeks = gauges.map(\.week)
+        // Only each app's own live limits: Claude inside Antigravity has its place in Antigravity's graphic.
+        let weeks = gauges.filter { $0.problem == nil }.map(\.week)
         if let week = weeks.first(where: \.isUsedUp) {
             return Headline(subject: "\(week.name)'s week", warning: "is used up" + (week.resetsAt.map { ", back in \(When.left(until: $0, now: now))" } ?? ""))
         }
@@ -107,6 +234,16 @@ enum When {
         case 3300...: return "\(Int((seconds / 3600).rounded())) hr"
         default: return "\(max(Int((seconds / 600).rounded()) * 10, 10)) min"
         }
+    }
+
+    /// How old a stale reading is, short enough to sit beside a reason under a gauge: "30m ago", "2h ago", "1d ago".
+    static func shortAgo(_ date: Date, now: Date = Date()) -> String {
+        let minutes = max(Int((now.timeIntervalSince(date) / 60).rounded()), 1)
+        if minutes < 60 { return "\(minutes)m ago" }
+        let hours = Int((Double(minutes) / 60).rounded())
+        if hours < 24 { return "\(hours)h ago" }
+        let days = Int((Double(hours) / 24).rounded())
+        return "\(days)d ago"
     }
 
     private struct CacheKey: Equatable, Sendable {

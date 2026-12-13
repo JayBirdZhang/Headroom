@@ -123,15 +123,15 @@ enum GeminiAppAPI {
         case .signedOut:
             return nil
         case .malformed:
-            throw changed
+            throw ProviderError.unexpectedFormat("invalid JSON")
         case let .outcome(outcome):
             switch outcome {
             case .none:
                 return nil
             case .invalidPools:
-                throw changed
+                throw ProviderError.unexpectedFormat("missing pools")
             case let .windows(windows):
-                guard !windows.isEmpty else { throw changed }
+                guard !windows.isEmpty else { throw ProviderError.unexpectedFormat("no known pools") }
                 return windows.sorted { ($0.durationSeconds ?? 0) < ($1.durationSeconds ?? 0) }
             }
         }
@@ -218,7 +218,6 @@ enum GeminiAppAPI {
         return (true, win)
     }
 
-    private static let changed = ProviderError.unexpected("Gemini's usage page changed")
 }
 
 private extension UInt8 {

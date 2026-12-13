@@ -13,6 +13,7 @@ final class UsageModel {
     /// 0...1 while the first import reads all the history there is.
     private(set) var importProgress: Double?
     private(set) var gemini = GeminiState.off
+    private(set) var problems: [ProviderID: ReadingProblem] = [:]
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
     @ObservationIgnored private var isSigningInGemini = false
@@ -64,9 +65,11 @@ final class UsageModel {
     }
 
     /// For snapshots.
-    init(showing gauges: [Gauge], gemini: GeminiState = .off) {
+    init(showing gauges: [Gauge], gemini: GeminiState = .off, problems: [ProviderID: ReadingProblem] = [:]) {
         isDemo = true
         self.gemini = gemini
+        self.problems = problems
+        self.antigravityNeedsSignIn = problems[.antigravity]?.reason == .signedOut
         limits = LimitCache()
         saveLimits = { _ in }
         makeProviders = { _, _ in [] }
@@ -112,10 +115,11 @@ final class UsageModel {
     }
 
     private func syncSignIns() {
-        antigravityNeedsSignIn = limits.problems[.antigravity] == Gauge.signIn
+        if problems != limits.problems { problems = limits.problems }
+        antigravityNeedsSignIn = limits.problems[.antigravity]?.reason == .signedOut
         gemini = !limits.usesGemini ? .off
             : limits.geminiUsesBrowser == true ? .browser
-            : limits.problems[.gemini] == Gauge.signIn ? .signedOut
+            : limits.problems[.gemini]?.reason == .signedOut ? .signedOut
             : .signedIn(limits.geminiEmail)
     }
 
@@ -158,8 +162,8 @@ final class UsageModel {
                     // No browser login, or the user said no to macOS's question. Don't ask again by ourselves.
                     limits.usesGemini = false
                 case let .failure(error):
-                    let (words, wait) = Self.explain(error)
-                    limits.problems[id] = words
+                    let (problem, wait) = Self.explain(error)
+                    limits.problems[id] = problem
                     notBefore[id] = Date().addingTimeInterval(wait)
                 }
                 syncSignIns()
@@ -242,13 +246,31 @@ final class UsageModel {
         if on { refreshLimits() }
     }
 
-    /// A few words for the glance, and how long to wait before trying again.
-    private static func explain(_ error: any Error) -> (String, TimeInterval) {
+    /// Maps a provider error to a typed, safe-to-report problem and a retry wait.
+    static func explain(_ error: any Error, now: Date = Date()) -> (ReadingProblem, TimeInterval) {
         switch error as? ProviderError {
-        case .loginExpired, .notConfigured: (Gauge.signIn, 60)
-        case let .rateLimited(after): ("Try later", max(after ?? 0, 300))
-        case .network: ("Offline", 15)
-        case .unexpected, nil: ("No reading", 120)
+        case .notInstalled:
+            return (ReadingProblem(.notInstalled, detail: "CLI not found"), 300)
+        case .notConfigured:
+            return (ReadingProblem(.signedOut, detail: "no login"), 60)
+        case .loginExpired:
+            return (ReadingProblem(.signedOut, detail: "login expired"), 60)
+        case let .unauthorized(status):
+            return (ReadingProblem(.signedOut, detail: "HTTP \(status)"), 60)
+        case let .rateLimited(after):
+            let wait = max(after ?? 0, 300)
+            let retryAt = after.flatMap { $0 > 0 ? now.addingTimeInterval(max($0, 300)) : nil }
+            return (ReadingProblem(.rateLimited, retryAt: retryAt, detail: "HTTP 429"), wait)
+        case let .network(tag):
+            return (ReadingProblem(.offline, detail: tag), 15)
+        case let .unexpectedFormat(tag):
+            return (ReadingProblem(.badFormat, detail: tag), 120)
+        case let .httpStatus(code):
+            return (ReadingProblem(.unavailable, detail: "HTTP \(code)"), 120)
+        case let .cliFailed(tag):
+            return (ReadingProblem(.unavailable, detail: tag), 120)
+        case .unexpected, nil:
+            return (ReadingProblem(.unavailable, detail: "unexpected error"), 120)
         }
     }
 
@@ -312,7 +334,7 @@ struct LimitCache: Codable {
     ]
 
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
-    var problems: [ProviderID: String] = [:]
+    var problems: [ProviderID: ReadingProblem] = [:]
     var usesGemini = false
     var geminiAccount: GeminiAppProvider.Account?
     /// The browser's login instead of the app's own.
@@ -340,7 +362,8 @@ struct LimitCache: Codable {
             Self.limit(snapshots[source.provider], window: window, kind, name: name ?? source.name, id: "\(source.id).\(window)", now: now)
         }
         var gauge = Gauge(
-            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week), problem: problems[source.provider])
+            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week),
+            problem: problems[source.provider], fetchedAt: snapshots[source.provider]?.fetchedAt)
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             gauge.others = [limit("third-party-weekly", .week, name: "Claude in Antigravity"), limit("third-party-session", .fiveHour, name: "Claude in Antigravity")]

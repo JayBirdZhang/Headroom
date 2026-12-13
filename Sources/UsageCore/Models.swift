@@ -144,19 +144,42 @@ public struct ProviderSnapshot: Codable, Sendable, Hashable {
 }
 
 public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
+    case notInstalled
     case notConfigured
     /// The login expired or was revoked. Headroom never refreshes it (ADR 0001).
     case loginExpired
+    /// The server rejected the login with HTTP 401 or 403.
+    case unauthorized(status: Int)
     case rateLimited(retryAfter: TimeInterval?)
+    /// A network error with a short, safe-to-publish diagnostic tag (never a URL, path or host).
     case network(String)
+    /// Non-2xx HTTP status (other than 401, 403 and 429).
+    case httpStatus(Int)
+    /// The provider returned a shape Headroom doesn't understand. The tag is a short,
+    /// safe-to-publish diagnostic string (never a token, email, path, account ID or body).
+    case unexpectedFormat(String)
+    /// A short-lived CLI process failed, with a short, safe diagnostic tag.
+    case cliFailed(String)
     case unexpected(String)
+
+    public var isAuthFailure: Bool {
+        switch self {
+        case .loginExpired, .unauthorized: true
+        default: false
+        }
+    }
 
     public var errorDescription: String? {
         switch self {
+        case .notInstalled: "Not installed"
         case .notConfigured: "Not signed in"
         case .loginExpired: "Login expired"
+        case let .unauthorized(status): "Login rejected (HTTP \(status))"
         case .rateLimited: "Rate limited by provider"
-        case let .network(message): "Network error: \(message)"
+        case let .network(tag): "Network error (\(tag))"
+        case let .httpStatus(code): "HTTP \(code)"
+        case let .unexpectedFormat(tag): "Unexpected response format (\(tag))"
+        case let .cliFailed(tag): "CLI failed (\(tag))"
         case let .unexpected(message): message
         }
     }

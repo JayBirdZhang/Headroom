@@ -62,8 +62,8 @@ final class NotchController {
 
     /// The views never get the mouse, so this decides what a point in the panel means.
     private func target(at point: CGPoint) -> GlanceHover {
-        // Signing in happens in Settings, so that's where a gauge asking for it leads.
-        if let id = gauge(at: point), model.visibleGauges.first(where: { $0.id == id })?.needsSignIn == true { return .settings }
+        // Signing in or setting up happens in Settings, so that's where a gauge asking for it leads.
+        if let id = gauge(at: point), model.visibleGauges.first(where: { $0.id == id })?.opensSettings == true { return .settings }
         return GlanceView.target(
             at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: panel.frame.height - point.y), notchHeight: state.notch.height)
     }
