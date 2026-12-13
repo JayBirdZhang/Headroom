@@ -69,6 +69,7 @@ struct ChartFrame<Plot: View>: View {
     var open: ((Int) -> Void)?
     /// Bars sit behind the zero line; lines sit above it so zero stretches keep their colour.
     var baselineAbovePlot = true
+    var subject = "model"
     @ViewBuilder var plot: (_ size: CGSize, _ scale: Scale, _ slot: CGFloat) -> Plot
 
     /// Room on the right for the amounts, and below for the names.
@@ -115,7 +116,7 @@ struct ChartFrame<Plot: View>: View {
         .font(.system(size: 11).monospacedDigit())
         .foregroundStyle(Surface.secondary)
         .accessibilityElement()
-        .accessibilityLabel(measure == .cost ? "Cost by model" : "Tokens by model")
+        .accessibilityLabel(measure == .cost ? "Cost by \(subject)" : "Tokens by \(subject)")
         .accessibilityValue("Highest \(measure.text(peak))")
     }
 
