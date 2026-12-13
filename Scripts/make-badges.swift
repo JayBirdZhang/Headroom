@@ -1,6 +1,6 @@
 // Draws the README's badges that change with a release. Run by make-release.sh.
 //
-//   swift Scripts/make-badges.swift <version> <download size>      e.g.  1.0.0 "2.1 MB"
+//   swift Scripts/make-badges.swift <version> <download size>      e.g.  1.0.0 "2.0 MB"
 import AppKit
 
 let fonts = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
