@@ -150,6 +150,12 @@ enum Snapshot {
         var fiveHourOnly = sampleGauges(now)[0]; fiveHourOnly.windows = [.fiveHour]
         write(glance([fiveHourOnly], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-single-no-notch-rings")
         writeWindow(SettingsView(model: UsageModel(showing: [sampleGauges(now)[0]])), to: folder, "one-settings")
+        // Claude, Codex and Antigravity; Claude alone; and nothing, on a Mac without a notch.
+        var codex = sampleGauges(now)[1]
+        (codex.id, codex.name) = ("codex", "Codex")
+        for (name, gauges) in [("three", [sampleGauges(now)[0], codex, sampleGauges(now)[2]]), ("one", [sampleGauges(now)[0]]), ("none", [])] {
+            writeWindow(FirstRunView(model: UsageModel(showing: gauges), hasNotch: !gauges.isEmpty), to: folder, "first-run-\(name)")
+        }
         if !live {
             let problemModel = UsageModel(
                 showing: sampleGauges(now),
