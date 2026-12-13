@@ -450,7 +450,8 @@ struct CodexTests {
         let modelsDev = Data(#"{"openai":{"models":{"gpt-5.3-codex":{"cost":{"input":2.5,"output":10,"cache_read":0.25}}}}}"#.utf8)
         let prices = try PriceTable.parse(modelsDev, fetchedAt: Date())
         let cost = try #require(prices.cost(rows[0]))
-        let expected = (210 * 2.5 + 25 * 10 + 20 * 0.25) / 1_000_000.0
+        let costs: [Double] = [210 * 2.5, 25 * 10, 20 * 0.25]
+        let expected = costs.reduce(0, +) / 1_000_000
         #expect(abs(cost - expected) < 1e-12)
     }
 }
