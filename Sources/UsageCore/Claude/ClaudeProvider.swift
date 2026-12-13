@@ -10,14 +10,23 @@ public struct ClaudeProvider: UsageProvider {
     }
 
     public func isConfigured() -> Bool {
-        ClaudeCredentials.hasStoredLogin()
+        ClaudeCredentials.hasLocalSetup()
     }
 
     public func fetch() async throws -> ProviderSnapshot {
-        let creds = try ClaudeCredentials.load()
+        let creds: ClaudeCredentials
+        do {
+            creds = try ClaudeCredentials.load()
+        } catch ProviderError.notConfigured {
+            if Paths.locateCLI("claude") == nil && !ClaudeCredentials.hasConfigDirectory() {
+                throw ProviderError.notInstalled
+            }
+            throw ProviderError.notConfigured
+        }
         // An expired token would just 401. Claude Code refreshes it on its next run.
         guard !creds.isExpired else { throw ProviderError.loginExpired }
         let usage = try await ClaudeUsageAPI.fetchUsage(accessToken: creds.accessToken, session: session)
+        guard usage.hasKnownField else { throw ProviderError.unexpectedFormat("missing usage fields") }
         return ClaudeUsageAPI.snapshot(from: usage, plan: creds.planName)
     }
 }

@@ -37,7 +37,8 @@ private func makeGauge(
     fiveHour: Limit? = nil,
     week: Limit? = nil,
     others: [Limit] = [],
-    problem: String? = nil
+    problem: ReadingProblem? = nil,
+    fetchedAt: Date? = nil
 ) -> Gauge {
     Gauge(
         id: id,
@@ -45,7 +46,8 @@ private func makeGauge(
         fiveHour: fiveHour ?? Limit(id: "\(id).session", name: name, window: .fiveHour),
         week: week ?? Limit(id: "\(id).weekly", name: name, window: .week),
         others: others,
-        problem: problem)
+        problem: problem,
+        fetchedAt: fetchedAt)
 }
 
 @Test func dashboardTotalsFiltersAndDaysAgree() {
@@ -151,7 +153,12 @@ private func makeGauge(
     #expect(ModelFamily(model: "claude-fable-5-2") == .fable)
     #expect(ModelFamily(model: "gemini-4-neon") == .neon)
     #expect(ModelFamily(model: "gemini-4-carbon") == .carbon)
-    #expect(ModelFamily(model: "gpt-x") == .other)
+    #expect(ModelFamily(model: "gpt-5.3-codex") == .gpt)
+    #expect(ModelFamily(model: "gpt-5.4") == .gpt)
+    #expect(ModelFamily(model: "codex-mini-latest") == .gpt)
+    #expect(ModelFamily(model: "o3") == .gpt)
+    #expect(ModelFamily(model: "o4-mini") == .gpt)
+    #expect(ModelFamily(model: "mystery-model") == .other)
 }
 
 @Test func headlineSpeaksUpOnlyWhenSomethingIsPressing() {
@@ -164,8 +171,8 @@ private func makeGauge(
     // Nothing to say while things are loading, unreadable or fine. Each gauge says that much itself.
     #expect(headline() == Headline(rest: "No limits chosen in Settings"))
     #expect(headline(makeGauge()).isEmpty)
-    #expect(headline(makeGauge(problem: "Offline")).isEmpty)
-    #expect(headline(makeGauge(fiveHour: limit("Claude", .fiveHour, 0.4, resets: 3)), makeGauge(id: "gemini", name: "Gemini", problem: "Sign in")).isEmpty)
+    #expect(headline(makeGauge(problem: ReadingProblem(.offline))).isEmpty)
+    #expect(headline(makeGauge(fiveHour: limit("Claude", .fiveHour, 0.4, resets: 3)), makeGauge(id: "gemini", name: "Gemini", problem: ReadingProblem(.signedOut))).isEmpty)
 
     // Claude inside Antigravity never takes the sentence.
     let claudeInside = makeGauge(id: "antigravity", name: "Antigravity", others: [
@@ -255,7 +262,7 @@ private func makeGauge(
     #expect(Alerts.due([claude], sent: [:]).count == 1)
     #expect(Alerts.due([claude], sent: [:], hidden: ["claude"]).isEmpty)
     var errored = claude
-    errored.problem = "Offline"
+    errored.problem = ReadingProblem(.offline)
     #expect(Alerts.due([errored], sent: [:]).isEmpty)
 
     // Antigravity's separate Claude weekly allowance alerts under its own id, and respects hiding Antigravity.
@@ -430,19 +437,20 @@ private func cache(
     #expect(agy.others.map(\.window) == [.week, .fiveHour])
     #expect(agy.others[0].used == 0.45 && agy.others[1].isUsedUp)
 
-    // Gemini stays hidden until enabled; gauge ids match LimitCache.sources; recent reading hides problem.
+    // Gemini stays hidden until enabled; only found/known providers appear; recent reading hides problem.
     var geminiCache = cache(.gemini, weekUsed: 10, sessionUsed: 15, at: now)
-    geminiCache.problems[.gemini] = "Offline"
+    geminiCache.problems[.gemini] = ReadingProblem(.offline, detail: "notConnectedToInternet")
     let withoutGemini = geminiCache.gauges(now: now)
-    #expect(!withoutGemini.contains { $0.id == "gemini" })
-    #expect(withoutGemini.map(\.id) == LimitCache.sources.filter { $0.id != "gemini" }.map(\.id))
+    #expect(withoutGemini.isEmpty)
 
     geminiCache.usesGemini = true
     let withGemini = geminiCache.gauges(now: now)
-    #expect(withGemini.map(\.id) == LimitCache.sources.map(\.id))
+    #expect(withGemini.map(\.id) == ["gemini"])
     let gemini = try #require(withGemini.first { $0.id == "gemini" })
     #expect(gemini.fiveHour.used == 0.15 && gemini.week.used == 0.1 && gemini.problem == nil)
-    #expect(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" }?.problem == "Offline")
+    let staleGemini = try #require(geminiCache.gauges(now: now + 1800).first { $0.id == "gemini" })
+    #expect(staleGemini.problem == ReadingProblem(.offline, detail: "notConnectedToInternet"))
+    #expect(staleGemini.status(week: false, now: now + 1800) == "Offline · 30m ago")
 }
 
 private func rgbaBytes(of image: CGImage) -> [UInt8] {
@@ -814,8 +822,9 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 
 private struct StubUsageProvider: UsageProvider {
     let id: ProviderID
+    var configured: Bool = true
     let onFetch: @Sendable () async throws -> ProviderSnapshot
-    func isConfigured() -> Bool { true }
+    func isConfigured() -> Bool { configured }
     func fetch() async throws -> ProviderSnapshot { try await onFetch() }
 }
 
@@ -828,7 +837,7 @@ private struct StubUsageProvider: UsageProvider {
         provider: .antigravity, plan: nil,
         windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 10, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
         source: .cliProcess, fetchedAt: now)
-    initial.problems[.antigravity] = "Sign in"
+    initial.problems[.antigravity] = ReadingProblem(.signedOut)
 
     final class FetchCounter: @unchecked Sendable {
         let lock = NSLock()
@@ -923,7 +932,7 @@ private struct StubUsageProvider: UsageProvider {
     cache.usesGemini = true
     cache.geminiEmail = "a@b.c"
     #expect(model(cache).gemini == .signedIn("a@b.c"))
-    cache.problems[.gemini] = Gauge.signIn
+    cache.problems[.gemini] = ReadingProblem(.signedOut)
     #expect(model(cache).gemini == .signedOut)
 
     var forgotten = 0
@@ -1011,6 +1020,7 @@ private struct StubUsageProvider: UsageProvider {
     // Used up when last seen, but that window ends before the glance opens.
     var cache = LimitCache()
     cache.snapshots[.claude] = reading(100, resets: 0.2)
+    cache.everFound = [.claude, .antigravity]
     let model = UsageModel(limits: cache, makeProviders: { _, _ in
         [(StubUsageProvider(id: .claude) {
             try await Task.sleep(for: .milliseconds(150))
@@ -1025,6 +1035,443 @@ private struct StubUsageProvider: UsageProvider {
     try await Task.sleep(for: .milliseconds(400))
     #expect(controller.heights.panel == GlanceView.sentenceHeight(for: model.visibleGauges) + notch && controller.heights.content == controller.heights.panel)
     controller.close()
+}
+
+@MainActor @Test func typedProblemsDecodeLegacyLimitsJSONAndExplainEveryReason() throws {
+    // Legacy limits.json encoded problems as plain strings in an alternating [ProviderID, String] array.
+    let legacyJSON = #"""
+    {
+      "snapshots": [],
+      "problems": ["claude", "Sign in", "gemini", "Offline", "antigravity", "Try later"],
+      "usesGemini": true
+    }
+    """#
+    let decoded = try JSONDecoder().decode(LimitCache.self, from: Data(legacyJSON.utf8))
+    #expect(decoded.problems[.claude] == ReadingProblem(.signedOut))
+    #expect(decoded.problems[.gemini] == ReadingProblem(.offline))
+    #expect(decoded.problems[.antigravity] == ReadingProblem(.rateLimited))
+    #expect(decoded.usesGemini)
+
+    // Unknown future reason falls back gracefully instead of failing limits.json load.
+    let futureJSON = Data(#"{"reason":"brandNewReason","detail":"HTTP 418"}"#.utf8)
+    let future = try JSONDecoder().decode(ReadingProblem.self, from: futureJSON)
+    #expect(future == ReadingProblem(.unavailable, detail: "HTTP 418"))
+
+    // Typed problem round-trips with retryAt and safe technical detail.
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+    var cache = LimitCache()
+    cache.problems[.claude] = ReadingProblem(.rateLimited, retryAt: now + 900, detail: "HTTP 429")
+    cache.problems[.antigravity] = ReadingProblem(.badFormat, detail: "missing usage groups")
+    let roundTripped = try JSONDecoder().decode(LimitCache.self, from: JSONEncoder().encode(cache))
+    #expect(roundTripped.problems == cache.problems)
+
+    // Mapping ProviderError preserves safe technical details and never leaks arbitrary unexpected strings.
+    let cases: [(ProviderError, ReadingProblem.Reason, String?)] = [
+        (.notInstalled, .notInstalled, "CLI not found"),
+        (.notConfigured, .signedOut, "no login"),
+        (.loginExpired, .signedOut, "login expired"),
+        (.unauthorized(status: 401), .signedOut, "HTTP 401"),
+        (.unauthorized(status: 403), .signedOut, "HTTP 403"),
+        (.rateLimited(retryAfter: 900), .rateLimited, "HTTP 429"),
+        (.network("notConnectedToInternet"), .offline, "notConnectedToInternet"),
+        (.unexpectedFormat("HTML instead of JSON"), .badFormat, "HTML instead of JSON"),
+        (.httpStatus(503), .unavailable, "HTTP 503"),
+        (.cliFailed("agy timed out"), .unavailable, "agy timed out"),
+        (.unexpected("/Users/secret/token=abc123"), .unavailable, "unexpected error"),
+    ]
+    for (error, expectedReason, expectedDetail) in cases {
+        let (problem, wait) = UsageModel.explain(error, now: now)
+        #expect(problem.reason == expectedReason)
+        #expect(problem.detail == expectedDetail)
+        #expect(wait > 0)
+        #expect(!(problem.detail ?? "").contains("secret"))
+    }
+    let (rl, rlWait) = UsageModel.explain(ProviderError.rateLimited(retryAfter: 900), now: now)
+    #expect(rl.retryAt == now + 900 && rlWait == 900)
+    let (rlShort, rlShortWait) = UsageModel.explain(ProviderError.rateLimited(retryAfter: 30), now: now)
+    #expect(rlShort.retryAt == now + 300 && rlShortWait == 300)
+    let (rlNone, rlNoneWait) = UsageModel.explain(ProviderError.rateLimited(retryAfter: nil), now: now)
+    #expect(rlNone.retryAt == nil && rlNoneWait == 300)
+}
+
+@Test func staleReadingsShowAgeAndEachReasonHasGlanceAndSettingsWords() {
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+
+    // Without a reading, the glance shows each reason's short label.
+    #expect(makeGauge(problem: ReadingProblem(.signedOut)).status(week: false, now: now) == "Sign in")
+    #expect(makeGauge(problem: ReadingProblem(.notInstalled)).status(week: false, now: now) == "Not installed")
+    #expect(makeGauge(problem: ReadingProblem(.offline)).status(week: false, now: now) == "Offline")
+    #expect(makeGauge(problem: ReadingProblem(.rateLimited, retryAt: now + 900)).status(week: false, now: now) == "Try in 15 min")
+    #expect(makeGauge(problem: ReadingProblem(.rateLimited, retryAt: now - 60)).status(week: false, now: now) == "Try later")
+    #expect(makeGauge(problem: ReadingProblem(.rateLimited)).status(week: false, now: now) == "Try later")
+    #expect(makeGauge(problem: ReadingProblem(.badFormat, detail: "missing pools")).status(week: false, now: now) == "Format changed")
+    #expect(makeGauge(problem: ReadingProblem(.unavailable, detail: "HTTP 503")).status(week: false, now: now) == "Unavailable")
+
+    // With a stale reading (>= 30m), the glance shows the reason and how old the number is.
+    let stale5h = Limit(id: "c5", name: "Claude", window: .fiveHour, used: 0.4, resetsAt: now + 3600)
+    let stale2h = makeGauge(fiveHour: stale5h, problem: ReadingProblem(.offline), fetchedAt: now - 2 * 3600)
+    #expect(stale2h.status(week: false, now: now) == "Offline · 2h ago")
+    let stale30m = makeGauge(fiveHour: stale5h, problem: ReadingProblem(.signedOut), fetchedAt: now - 1800)
+    #expect(stale30m.status(week: false, now: now) == "Sign in · 30m ago")
+    let stale2d = makeGauge(fiveHour: stale5h, problem: ReadingProblem(.badFormat), fetchedAt: now - 2 * 86400)
+    #expect(stale2d.status(week: false, now: now) == "Changed · 2d ago")
+
+    // Failed refresh within 30 minutes hides the problem and keeps showing the reset time.
+    var cache = cache(.claude, weekUsed: 20, sessionUsed: 40, at: now)
+    cache.problems[.claude] = ReadingProblem(.offline)
+    let fresh = cache.gauges(now: now + 1799)[0]
+    #expect(fresh.problem == nil)
+    #expect(fresh.status(week: false, now: now + 1799).hasPrefix("Resets in "))
+    let stale = cache.gauges(now: now + 1800)[0]
+    #expect(stale.problem?.reason == .offline)
+    #expect(stale.status(week: false, now: now + 1800) == "Offline · 30m ago")
+
+    // Stale errored weekly limits do not raise a red headline.
+    var usedUpStale = cache
+    usedUpStale.snapshots[.claude]?.windows[1].usedPercent = 100
+    let staleGauges = usedUpStale.gauges(now: now + 1800)
+    #expect(Headline.make(staleGauges, now: now + 1800).isEmpty)
+
+    // Settings detail and retryability cover every reason.
+    #expect(ReadingProblem(.signedOut).settingsDetail(for: .claude) == "Signed out. Run claude to sign in.")
+    #expect(ReadingProblem(.signedOut).settingsDetail(for: .antigravity) == "Signed out")
+    #expect(ReadingProblem(.signedOut).settingsDetail(for: .gemini, usesBrowser: true) == "Signed out. Sign in at gemini.google.com.")
+    #expect(ReadingProblem(.notInstalled).settingsDetail(for: .antigravity) == "Not installed. Install agy to see limits.")
+    #expect(!ReadingProblem(.notInstalled).canRetry(now: now))
+    #expect(ReadingProblem(.offline).settingsDetail(for: .claude) == "Offline. Check your connection.")
+    #expect(ReadingProblem(.offline).canRetry(now: now))
+    #expect(ReadingProblem(.rateLimited, retryAt: now + 900).settingsDetail(for: .claude, now: now) == "Rate limited. Try again in 15 min.")
+    #expect(!ReadingProblem(.rateLimited, retryAt: now + 900).canRetry(now: now))
+    #expect(ReadingProblem(.rateLimited, retryAt: now - 10).canRetry(now: now))
+    #expect(ReadingProblem(.badFormat, detail: "invalid JSON").settingsDetail(for: .claude) == "Response format changed. Check for a Headroom update.")
+    #expect(ReadingProblem(.badFormat, detail: "invalid JSON").settingsDetail(for: .antigravity) == "Response format changed. Update agy or Headroom.")
+    #expect(ReadingProblem(.unavailable, detail: "HTTP 503").settingsDetail(for: .claude) == "Service error (HTTP 503). Try again later.")
+    #expect(ReadingProblem(.unavailable, detail: "HTTP 503").bugReportSummary == "unavailable (HTTP 503)")
+
+    // When.shortAgo boundaries.
+    #expect(When.shortAgo(now - 60, now: now) == "1m ago")
+    #expect(When.shortAgo(now - 30 * 60, now: now) == "30m ago")
+    #expect(When.shortAgo(now - 59 * 60, now: now) == "59m ago")
+    #expect(When.shortAgo(now - 60 * 60, now: now) == "1h ago")
+    #expect(When.shortAgo(now - 23 * 3600, now: now) == "23h ago")
+    #expect(When.shortAgo(now - 24 * 3600, now: now) == "1d ago")
+    #expect(When.shortAgo(now - 72 * 3600, now: now) == "3d ago")
+}
+
+@MainActor @Test func providerDetectionVisibilityOrderingAndCap() async throws {
+    let prefs = Preferences.shared
+    prefs.isTemporary = true
+    let savedHidden = prefs.hiddenGauges
+    let savedShown = prefs.shownGauges
+    let savedOrder = prefs.gaugeOrder
+    prefs.hiddenGauges = []
+    prefs.shownGauges = []
+    prefs.gaugeOrder = []
+    defer {
+        prefs.hiddenGauges = savedHidden
+        prefs.shownGauges = savedShown
+        prefs.gaugeOrder = savedOrder
+    }
+
+    // 1. Someone who has never had any provider sees no gauges and triggers no fetches.
+    final class Calls: @unchecked Sendable {
+        let lock = NSLock()
+        var ids: [ProviderID] = []
+        func record(_ id: ProviderID) { lock.withLock { ids.append(id) } }
+        func all() -> [ProviderID] { lock.withLock { ids } }
+    }
+    let calls = Calls()
+    let emptyModel = UsageModel(limits: LimitCache(), makeProviders: { _, _ in
+        [
+            (StubUsageProvider(id: .claude, configured: false) { calls.record(.claude); throw ProviderError.notInstalled }, 60),
+            (StubUsageProvider(id: .antigravity, configured: false) { calls.record(.antigravity); throw ProviderError.notInstalled }, 300),
+        ]
+    })
+    emptyModel.refreshLimits()
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(emptyModel.visibleGauges.isEmpty)
+    #expect(emptyModel.foundSources.isEmpty)
+    #expect(emptyModel.otherSources.count == LimitCache.sources.count)
+    #expect(calls.all().isEmpty)
+
+    // 2. Detected provider appears; once everFound, signing out / losing config keeps it visible with "Sign in".
+    let now = Date()
+    var configuredClaude = true
+    let claudeSnap = ProviderSnapshot(
+        provider: .claude, plan: "Pro",
+        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 20, resetsAt: now + 3600, durationSeconds: 5 * 3600)],
+        fetchedAt: now)
+    let model = UsageModel(limits: LimitCache(), makeProviders: { _, _ in
+        let isConfigured = configuredClaude
+        return [
+            (StubUsageProvider(id: .claude, configured: isConfigured) {
+                calls.record(.claude)
+                if isConfigured { return claudeSnap }
+                throw ProviderError.loginExpired
+            }, 60),
+            (StubUsageProvider(id: .antigravity, configured: false) {
+                calls.record(.antigravity)
+                throw ProviderError.notInstalled
+            }, 300),
+        ]
+    })
+    model.detectProviders()
+    #expect(model.foundSources.map(\.id) == ["claude"])
+    #expect(model.otherSources.map(\.id) == ["codex", "gemini", "antigravity"])
+    #expect(model.visibleGauges.map(\.id) == ["claude"])
+
+    // Simulate user getting signed out later: no longer detected, but still in everFound.
+    configuredClaude = false
+    model.detectProviders()
+    #expect(model.foundSources.map(\.id) == ["claude"])
+    #expect(model.visibleGauges.map(\.id) == ["claude"])
+
+    // 3. Settings choices always win over detection (turning OFF a found provider, turning ON an unfound one).
+    let claudeSource = try #require(LimitCache.sources.first { $0.provider == .claude })
+    let agySource = try #require(LimitCache.sources.first { $0.provider == .antigravity })
+    model.setProviderEnabled(claudeSource, false)
+    #expect(!model.isProviderEnabled(claudeSource))
+    #expect(model.visibleGauges.isEmpty)
+    // Stays in foundSources so the user can turn it back on.
+    #expect(model.foundSources.map(\.id) == ["claude"])
+
+    model.setProviderEnabled(agySource, true)
+    #expect(model.isProviderEnabled(agySource))
+    #expect(model.visibleGauges.map(\.id) == ["antigravity"])
+    #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
+
+    // 4. Reordering swaps within foundSources and updates visibleGauges order.
+    model.setProviderEnabled(claudeSource, true)
+    #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
+    model.moveProvider("claude", by: 1)
+    #expect(model.foundSources.map(\.id) == ["antigravity", "claude"])
+    #expect(model.visibleGauges.map(\.id) == ["antigravity", "claude"])
+
+    // 5. Existing users' hiddenGauges & usesGemini carry over unchanged from an old limits.json.
+    var legacy = LimitCache()
+    legacy.snapshots[.claude] = claudeSnap
+    legacy.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [], source: .cliProcess, fetchedAt: now)
+    legacy.usesGemini = true
+    let carried = legacy.gauges(now: now, hidden: ["antigravity"], shown: [], order: [])
+    #expect(carried.map(\.id) == ["claude", "gemini"])
+
+    // 6. Glance caps visible gauges at LimitCache.maxVisibleGauges (3).
+    let four = [
+        makeGauge(id: "a", name: "A"),
+        makeGauge(id: "b", name: "B"),
+        makeGauge(id: "c", name: "C"),
+        makeGauge(id: "d", name: "D"),
+    ]
+    prefs.hiddenGauges = []
+    prefs.gaugeOrder = ["d", "b", "c", "a"]
+    let demoModel = UsageModel(showing: four)
+    #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c"])
+}
+
+@Test func flexibleWindowsLabelTruthfullyAndNeverStickOnReading() throws {
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+
+    // Truthful window labels.
+    #expect(When.windowLabel(durationSeconds: 5 * 3600) == "5 hours")
+    #expect(When.windowLabel(durationSeconds: 7 * 86400) == "Week")
+    #expect(When.windowLabel(durationSeconds: 30 * 86400) == "30 days")
+    #expect(When.windowLabel(durationSeconds: 86400) == "1 day")
+    #expect(When.windowLabel(durationSeconds: 3 * 3600) == "3 hours")
+    #expect(When.windowLabel(durationSeconds: 3600) == "1 hour")
+    #expect(When.windowLabel(durationSeconds: nil) == "Limit")
+
+    // Codex is marked Beta in Settings sources.
+    let codexSource = try #require(LimitCache.sources.first { $0.provider == .codex })
+    #expect(codexSource.isBeta)
+    #expect(LimitCache.sources.filter { $0.provider != .codex }.allSatisfy { !$0.isBeta })
+
+    // 1. 30-day-only Codex plan: shows 30 days immediately via Gauge.windows == [.week], never "Reading", warns truthfully.
+    var monthly = LimitCache()
+    monthly.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Free",
+        windows: [LimitWindow(id: "primary", title: "30-day", usedPercent: 80, resetsAt: now + 15 * 86400, durationSeconds: 30 * 86400)],
+        fetchedAt: now)
+    let monthlyGauge = try #require(monthly.gauges(now: now).first)
+    #expect(monthlyGauge.windows == [.week])
+    #expect(monthlyGauge.week.used == 0.8)
+    #expect(monthlyGauge.week.windowLabel == "30 days")
+    let monthlyDials = Dial.make([monthlyGauge])
+    #expect(monthlyDials.count == 1 && monthlyDials[0].window == .week && monthlyDials[0].inView)
+    #expect(monthlyDials[0].status(pointed: nil, now: now) != "Reading")
+    #expect(monthlyDials[0].status(pointed: monthlyGauge.id, now: now) == monthlyDials[0].status(pointed: nil, now: now))
+    let monthlyHeadline = Headline.make([monthlyGauge], now: now)
+    #expect(monthlyHeadline.subject == "Codex's 30 days")
+    let monthlyAlerts = Alerts.due([monthlyGauge], sent: [:])
+    #expect(monthlyAlerts.count == 1)
+    #expect(Alerts.text(for: monthlyAlerts[0].0, now: now).body.contains("30 days limit"))
+
+    // 2. Weekly-only Codex plan: shows Week via Gauge.windows == [.week], never "Reading".
+    var weeklyOnly = LimitCache()
+    weeklyOnly.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Plus",
+        windows: [LimitWindow(id: "weekly", title: "Weekly", usedPercent: 45, resetsAt: now + 4 * 86400, durationSeconds: 7 * 86400)],
+        fetchedAt: now)
+    let weeklyGauge = try #require(weeklyOnly.gauges(now: now).first)
+    #expect(weeklyGauge.windows == [.week])
+    #expect(weeklyGauge.week.used == 0.45 && weeklyGauge.week.windowLabel == "Week")
+    let weeklyDial = try #require(Dial.make([weeklyGauge]).first)
+    #expect(weeklyDial.window == .week && weeklyDial.status(pointed: nil, now: now) == "Resets in 4 days")
+
+    // 3. 5-hour-only Codex plan: shows 5 hours via Gauge.windows == [.fiveHour], hovering does not flip to a blank "Reading" gauge.
+    var fiveOnly = LimitCache()
+    fiveOnly.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Team",
+        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 30, resetsAt: now + 2 * 3600, durationSeconds: 5 * 3600)],
+        fetchedAt: now)
+    let fiveGauge = try #require(fiveOnly.gauges(now: now).first)
+    #expect(fiveGauge.windows == [.fiveHour])
+    #expect(fiveGauge.fiveHour.used == 0.3 && fiveGauge.fiveHour.windowLabel == "5 hours")
+    let fiveDial = try #require(Dial.make([fiveGauge]).first)
+    #expect(fiveDial.window == .fiveHour && fiveDial.status(pointed: fiveGauge.id, now: now) == "Resets in 2 hr")
+    #expect(Headline.make([fiveGauge], now: now).isEmpty)
+
+    // 4. 5-hour + 30-day plan: primary is 5 hours, secondary is 30 days.
+    var twoWindow = LimitCache()
+    twoWindow.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Pro",
+        windows: [
+            LimitWindow(id: "secondary", title: "30-day", usedPercent: 50, resetsAt: now + 20 * 86400, durationSeconds: 30 * 86400),
+            LimitWindow(id: "session", title: "5-hour", usedPercent: 15, resetsAt: now + 3 * 3600, durationSeconds: 5 * 3600),
+        ],
+        fetchedAt: now)
+    let twoGauge = try #require(twoWindow.gauges(now: now).first)
+    #expect(twoGauge.windows == [.fiveHour, .week])
+    #expect(twoGauge.fiveHour.windowLabel == "5 hours" && twoGauge.fiveHour.used == 0.15)
+    #expect(twoGauge.week.windowLabel == "30 days" && twoGauge.week.used == 0.50)
+}
+
+@Test func lagoonAndOrchidKeepEveryModelPairApartForColorBlindEyes() {
+    func srgbToLin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    func linRGB(_ hex: UInt32) -> (Double, Double, Double) {
+        (srgbToLin(Double((hex >> 16) & 0xFF) / 255),
+         srgbToLin(Double((hex >> 8) & 0xFF) / 255),
+         srgbToLin(Double(hex & 0xFF) / 255))
+    }
+    func matmul(_ m: [[Double]], _ v: (Double, Double, Double)) -> (Double, Double, Double) {
+        func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }
+        return (
+            clamp(m[0][0] * v.0 + m[0][1] * v.1 + m[0][2] * v.2),
+            clamp(m[1][0] * v.0 + m[1][1] * v.1 + m[1][2] * v.2),
+            clamp(m[2][0] * v.0 + m[2][1] * v.1 + m[2][2] * v.2))
+    }
+    func lab(_ rgb: (Double, Double, Double)) -> (Double, Double, Double) {
+        let x = 0.4124564 * rgb.0 + 0.3575761 * rgb.1 + 0.1804375 * rgb.2
+        let y = 0.2126729 * rgb.0 + 0.7151522 * rgb.1 + 0.0721750 * rgb.2
+        let z = 0.0193339 * rgb.0 + 0.1191920 * rgb.1 + 0.9503041 * rgb.2
+        func f(_ t: Double) -> Double { t > 0.008856 ? cbrt(t) : 7.787 * t + 16.0 / 116.0 }
+        let fx = f(x / 0.95047), fy = f(y), fz = f(z / 1.08883)
+        return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+    }
+    func deltaE2000(_ p1: (Double, Double, Double), _ p2: (Double, Double, Double)) -> Double {
+        let (L1, a1, b1) = p1, (L2, a2, b2) = p2
+        let avgL = (L1 + L2) / 2
+        let C1 = hypot(a1, b1), C2 = hypot(a2, b2), avgC = (C1 + C2) / 2
+        let avgC7 = pow(avgC, 7)
+        let G = 0.5 * (1 - sqrt(avgC7 / (avgC7 + pow(25.0, 7))))
+        let a1p = a1 * (1 + G), a2p = a2 * (1 + G)
+        let C1p = hypot(a1p, b1), C2p = hypot(a2p, b2), avgCp = (C1p + C2p) / 2
+        var h1p = atan2(b1, a1p) * 180 / .pi; if h1p < 0 { h1p += 360 }
+        var h2p = atan2(b2, a2p) * 180 / .pi; if h2p < 0 { h2p += 360 }
+        let dLp = L2 - L1, dCp = C2p - C1p
+        let dhp: Double, avgHp: Double
+        if C1p * C2p == 0 {
+            dhp = 0; avgHp = h1p + h2p
+        } else {
+            let dh = h2p - h1p
+            dhp = abs(dh) <= 180 ? dh : (dh > 180 ? dh - 360 : dh + 360)
+            avgHp = abs(h1p - h2p) <= 180 ? (h1p + h2p) / 2 : (h1p + h2p < 360 ? (h1p + h2p + 360) / 2 : (h1p + h2p - 360) / 2)
+        }
+        let dHp = 2 * sqrt(C1p * C2p) * sin(dhp * .pi / 360)
+        let T = 1 - 0.17 * cos((avgHp - 30) * .pi / 180)
+            + 0.24 * cos(2 * avgHp * .pi / 180)
+            + 0.32 * cos((3 * avgHp + 6) * .pi / 180)
+            - 0.20 * cos((4 * avgHp - 63) * .pi / 180)
+        let SL = 1 + (0.015 * pow(avgL - 50, 2)) / sqrt(20 + pow(avgL - 50, 2))
+        let SC = 1 + 0.045 * avgCp
+        let SH = 1 + 0.015 * avgCp * T
+        let dTheta = 30 * exp(-pow((avgHp - 275) / 25, 2))
+        let avgCp7 = pow(avgCp, 7)
+        let RC = 2 * sqrt(avgCp7 / (avgCp7 + pow(25.0, 7)))
+        let RT = -RC * sin(2 * dTheta * .pi / 180)
+        return sqrt(pow(dLp / SL, 2) + pow(dCp / SC, 2) + pow(dHp / SH, 2) + RT * (dCp / SC) * (dHp / SH))
+    }
+
+    // Machado 2009 severity=1.0 CVD simulation matrices in linear RGB.
+    let matrices: [(String, [[Double]]?, Double)] = [
+        ("normal", nil, 18.0),
+        ("protan", [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]], 11.5),
+        ("deutan", [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]], 9.4),
+        ("tritan", [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]], 8.5),
+    ]
+
+    let families = ModelFamily.allCases.filter { $0 != .other }
+    // Every palette maps all model families cleanly.
+    for palette in Palette.allCases {
+        #expect(Set(families.map { palette.hex($0) }).count == families.count)
+    }
+
+    for palette in [Palette.lagoon, Palette.orchid] {
+        let lins = families.map { linRGB(palette.hex($0)) }
+        for (mode, matrix, threshold) in matrices {
+            let labs = lins.map { rgb in lab(matrix.map { m in matmul(m, rgb) } ?? rgb) }
+            for i in 0..<labs.count {
+                for j in (i + 1)..<labs.count {
+                    let d = deltaE2000(labs[i], labs[j])
+                    #expect(d >= threshold, "\(palette.name) \(mode) pair (\(families[i].name), \(families[j].name)) dE2000=\(d) < \(threshold)")
+                }
+            }
+        }
+    }
+}
+
+@Test func dashboardLoaderAggregatesCodexIntoGPTFamily() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC")!
+    let now = Date(timeIntervalSince1970: 1_774_008_000) // 2026-03-20T12:00:00Z
+    let today = DayKey.string(for: now, calendar: cal)
+
+    let prices = PriceTable(prices: [
+        .claude: ["claude-sonnet-4-6": ModelPrice(input: 3, output: 15)],
+        .codex: ["gpt-5.4": ModelPrice(input: 2.5, output: 15, cacheRead: 0.25)],
+    ], fetchedAt: now)
+    let usage = [
+        DailyUsage(day: today, provider: .claude, model: "claude-sonnet-4-6", tokens: TokenCounts(input: 1000, output: 500)),
+        DailyUsage(day: today, provider: .codex, model: "gpt-5.4", tokens: TokenCounts(input: 2000, output: 1000, cacheRead: 4000)),
+    ]
+    let stats = [
+        DailyStat(day: today, provider: .codex, model: "gpt-5.4", key: StatKey.hourTokens(10), value: 7000),
+        DailyStat(day: today, provider: .codex, model: "gpt-5.4", key: StatKey.tool("shell"), value: 3),
+        DailyStat(day: today, provider: .codex, model: "gpt-5.4", key: StatKey.linesAdded, value: 42),
+    ]
+
+    let data = DashboardLoader.build(usage: usage, stats: stats, prices: prices, range: .week, now: now, calendar: cal)
+    let gpt = data.days.last?.models[.gpt]
+    #expect(gpt != nil)
+    #expect(gpt?.tokens == 7000)
+    #expect(gpt?.toolCalls == 3)
+    #expect(gpt?.linesAdded == 42)
+    #expect(gpt?.hours[10] == 7000)
+    #expect(abs((gpt?.cost ?? 0) - 0.021) < 1e-9)
+    #expect(data.days.last?.models[.sonnet]?.tokens == 1500)
+    #expect(!data.hasUnpriced)
+}
+
+@Test @MainActor func codexApiKeyOnlyAndFileLoginSettingsCopy() {
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+    let (problem, wait) = UsageModel.explain(ProviderError.apiKeyOnly, now: now)
+    #expect(problem.reason == .apiKeyOnly)
+    #expect(problem.glanceLabel(now: now) == "API key")
+    #expect(problem.settingsDetail(for: .codex, now: now) == "An API key has no limits to show.")
+    #expect(!problem.canRetry(now: now))
+    #expect(wait >= 300)
+
+    let signedOutCodex = ReadingProblem(.signedOut).settingsDetail(for: .codex, now: now)
+    #expect(signedOutCodex.contains("auth.json"))
 }
 
 @MainActor @Test func oneProviderShowsItsFiveHoursAndWeekSideBySide() {
@@ -1071,8 +1518,8 @@ private struct StubUsageProvider: UsageProvider {
     let antigravityPair = Dial.make([samples[2]])
     #expect(!GaugeColumn.spoken(antigravityPair[0]).contains("Claude"))
     #expect(GaugeColumn.spoken(antigravityPair[1]).contains("Claude 50% of its week"))
-    let signedOut = makeGauge(problem: Gauge.signIn)
-    #expect(GaugeColumn.spoken(Dial.make([signedOut])[0]) == Gauge.signIn)
+    let signedOut = makeGauge(problem: ReadingProblem(.signedOut))
+    #expect(GaugeColumn.spoken(Dial.make([signedOut])[0]) == "Sign in")
     #expect(!signedOut.warns(week: false, inView: true))
 
     // LimitCache derives windows from whichever limits a snapshot actually contains.
@@ -1160,6 +1607,7 @@ private struct StubUsageProvider: UsageProvider {
     var cache = LimitCache()
     let liveSession = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: Date() + 3600, durationSeconds: 5 * 3600)
     cache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+    cache.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [liveSession], fetchedAt: Date())
     actor Counter { var calls = 0; func bump() { calls += 1 } }
     let counter = Counter()
     let model = UsageModel(

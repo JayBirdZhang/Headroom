@@ -71,13 +71,13 @@ enum HTTP {
             let redirectGuard = authenticated ? request.url.map(CredentialRedirectGuard.init) : nil
             (data, response) = try await session.data(for: request, delegate: redirectGuard)
         } catch {
-            throw ProviderError.network(error.localizedDescription)
+            throw ProviderError.network(safeNetworkTag(error))
         }
-        guard let http = response as? HTTPURLResponse else { throw ProviderError.unexpected("No HTTP response") }
+        guard let http = response as? HTTPURLResponse else { throw ProviderError.unexpectedFormat("no HTTP response") }
         if passing.contains(http.statusCode) { throw Status(code: http.statusCode, body: data) }
         switch http.statusCode {
         case 200..<300: return (data, http)
-        case 401, 403: throw ProviderError.loginExpired
+        case 401, 403: throw ProviderError.unauthorized(status: http.statusCode)
         case 429:
             let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap { retryAfter($0) }
             throw ProviderError.rateLimited(retryAfter: retry)
@@ -86,7 +86,25 @@ enum HTTP {
     }
 
     static func failure(providerName: String, status: Int) -> ProviderError {
-        .unexpected("\(providerName) API returned HTTP \(status)")
+        .httpStatus(status)
+    }
+
+    /// Short, locale-independent tag safe to include in a bug report (never URLs, paths or hosts).
+    static func safeNetworkTag(_ error: any Error) -> String {
+        guard let url = error as? URLError else { return "network error" }
+        switch url.code {
+        case .notConnectedToInternet: return "notConnectedToInternet"
+        case .timedOut: return "timedOut"
+        case .cannotFindHost: return "cannotFindHost"
+        case .cannotConnectToHost: return "cannotConnectToHost"
+        case .networkConnectionLost: return "networkConnectionLost"
+        case .dnsLookupFailed: return "dnsLookupFailed"
+        case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
+            return "tlsError"
+        case .cancelled: return "cancelled"
+        default: return "URLError(\(url.code.rawValue))"
+        }
     }
 }
 

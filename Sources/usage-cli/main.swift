@@ -29,7 +29,7 @@ func printWindows(_ s: ProviderSnapshot) {
 func printLimits() async {
     let only = args.first { $0.hasPrefix("--provider=") }.map { String($0.dropFirst(11)) }
     // Gemini makes macOS ask for the browser's key, so it runs only when named.
-    let providers: [any UsageProvider] = [ClaudeProvider(), AntigravityProvider()] + (only == "gemini" ? [GeminiAppProvider()] : [])
+    let providers: [any UsageProvider] = [ClaudeProvider(), CodexProvider(), AntigravityProvider()] + (only == "gemini" ? [GeminiAppProvider()] : [])
     for provider in providers where only == nil || provider.id.rawValue == only {
         do {
             let s = try await provider.fetch()
