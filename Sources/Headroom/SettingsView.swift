@@ -439,7 +439,8 @@ private struct PaletteCard: View {
                 .frame(height: 14)
                 Text(palette.name).font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize().foregroundStyle(isChosen ? Surface.primary : Surface.secondary)
             }
-            .padding(10)
+            // The name's line leaves room below for letters that hang down. Without that it's ten all around.
+            .padding(EdgeInsets(top: 10, leading: 10, bottom: 7, trailing: 10))
             .background(Surface.raised.opacity(isChosen ? 1 : 0), in: .rect(cornerRadius: 10))
             .outlined(10, isChosen: isChosen, isPointed: isPointed)
             .contentShape(.rect)

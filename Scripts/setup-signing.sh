@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 IDENTITY="Headroom Signing"
 ACCOUNT=headroom
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
-BACKUP="$HOME/Headroom signing"
+BACKUP="$HOME/Signing keys/Headroom"
 KEYS=.build/artifacts/sparkle/Sparkle/bin/generate_keys
 
 bold() { printf '\n\033[1m%s\033[0m\n' "$1"; }
@@ -86,16 +86,16 @@ if ! has_certificate || [ ! -f "$KEY" ]; then
 Headroom's signing keys, made $(date +%Y-%m-%d). Both are locked with the password in your password manager.
 Whoever has these and the password can send updates to everyone who has Headroom.
 
-To put them back on a new Mac, copy this folder to your home folder, open Terminal in Headroom's folder and run:
+To put them back on a new Mac, copy this folder to "Signing keys" in your home folder, open Terminal in Headroom's folder and run:
 
 1. The certificate. It asks for the backup's password, then for the Mac's.
-   security import ~/"Headroom signing/Headroom Signing.p12" -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+   security import ~/"Signing keys/Headroom/Headroom Signing.p12" -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -l "$IDENTITY" ~/Library/Keychains/login.keychain-db
 
 2. Sparkle's key. It asks for the backup's password.
    swift package resolve
    (umask 077; key=\$(mktemp -d); trap 'rm -rf "\$key"' EXIT
-   /usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in ~/"Headroom signing/Sparkle key.encrypted" -out "\$key/key" &&
+   /usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in ~/"Signing keys/Headroom/Sparkle key.encrypted" -out "\$key/key" &&
    $KEYS --account $ACCOUNT -f "\$key/key")
 TEXT
 
