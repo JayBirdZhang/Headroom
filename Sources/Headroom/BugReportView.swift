@@ -1,51 +1,15 @@
 import AppKit
 import SwiftUI
 
-struct BugReportSession: Identifiable {
-    let id = UUID()
-    var report: BugReport
-    var preferred: BugReport.Destination?
-}
-
-/// Bottom of Settings: two ways to open a pre-filled report after reviewing what will be shared.
-struct BugReportSection: View {
-    var open: (BugReport.Destination) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Report a bug")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Surface.secondary)
-                .padding(.bottom, 4)
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("You review everything before it opens")
-                    Text("No account needed for Google Form")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Surface.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) {
-                    RowActionButton(title: "GitHub", isEnabled: true) { open(.github) }
-                    RowActionButton(title: "Google Form", isEnabled: true) { open(.form) }
-                }
-            }
-            .frame(height: 48)
-        }
-    }
-}
-
 /// Shows every field that will be pre-filled, as editable plain text, before opening the browser.
 /// Nothing is sent from the app; the person submits it in their browser or cancels here.
 struct BugReportSheet: View {
     @State var report: BugReport
-    var preferred: BugReport.Destination?
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
     @Environment(\.dismiss) private var dismiss
 
-    init(session: BugReportSession, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
-        _report = State(initialValue: session.report)
-        self.preferred = session.preferred
+    init(report: BugReport, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        _report = State(initialValue: report)
         self.openURL = openURL
     }
 
@@ -67,7 +31,7 @@ struct BugReportSheet: View {
             editorBlock("Providers", text: $report.providers, monospaced: true, height: 92)
             editorBlock(
                 "What happened",
-                hint: "Optional — or write this in your browser",
+                hint: "Or write it in your browser",
                 text: $report.whatHappened,
                 monospaced: false,
                 height: 68)
@@ -76,14 +40,8 @@ struct BugReportSheet: View {
                 RowActionButton(title: "Cancel", isEnabled: true) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                let first: (String, BugReport.Destination, Bool) = preferred == .form
-                    ? ("GitHub", .github, false)
-                    : (preferred == .github ? "Google Form" : "Open Google Form", .form, false)
-                let second: (String, BugReport.Destination, Bool) = preferred == .form
-                    ? ("Open Google Form", .form, true)
-                    : ("Open GitHub", .github, preferred == .github)
-                PrimaryReportButton(title: first.0, style: preferred == nil ? .filled : .quiet) { send(first.1) }
-                PrimaryReportButton(title: second.0, style: second.2 ? .emphasized : .filled) { send(second.1) }
+                RowActionButton(title: "Google Form, no account needed", isEnabled: true) { send(report.formURL()) }
+                RowActionButton(title: "GitHub", isEnabled: true) { send(report.issueURL()) }
             }
         }
         .font(.system(size: 13))
@@ -140,43 +98,8 @@ struct BugReportSheet: View {
         }
     }
 
-    private func send(_ destination: BugReport.Destination) {
-        let url = destination == .github ? report.issueURL() : report.formURL()
+    private func send(_ url: URL) {
         openURL(url)
         dismiss()
-    }
-}
-
-private struct PrimaryReportButton: View {
-    enum Style { case quiet, filled, emphasized }
-    var title: String
-    var style: Style
-    var action: () -> Void
-    @State private var isPointed = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: style == .quiet ? .medium : .semibold))
-                .foregroundStyle(style == .emphasized ? Color.black : (style == .quiet && !isPointed ? Surface.secondary : Surface.primary))
-                .padding(.horizontal, style == .quiet ? 10 : 12)
-                .frame(height: 26)
-                .background(fill, in: .rect(cornerRadius: 7))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7).strokeBorder(style == .quiet ? Surface.hairline : .clear)
-                }
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { isPointed = $0 }
-        .animation(.easeOut(duration: 0.12), value: isPointed)
-    }
-
-    private var fill: Color {
-        switch style {
-        case .emphasized: Color.white.opacity(isPointed ? 0.86 : 1)
-        case .filled: isPointed ? Surface.pressed : Surface.button
-        case .quiet: isPointed ? Surface.chosen : Surface.raised
-        }
     }
 }
