@@ -43,7 +43,7 @@ public struct ModelPrice: Sendable, Hashable, Codable {
     public func cost(_ total: TokenCounts, long: [Int64: TokenCounts]) -> Double {
         var c = cost(total)
         var remaining = total
-        for (band, raw) in long.sorted(by: { $0.key < $1.key }) {
+        for (band, raw) in long.inOrder({ $0.key < $1.key }) {
             // Old or corrupt band rows must not price more tokens than the daily total holds.
             let t = TokenCounts(
                 input: min(max(raw.input, 0), max(remaining.input, 0)),
@@ -306,7 +306,7 @@ public struct PriceTable: Sendable {
             }
         }
 
-        price.tiers = tiers.isEmpty ? nil : tiers.sorted { $0.size < $1.size }
+        price.tiers = tiers.isEmpty ? nil : tiers.inOrder { $0.size < $1.size }
         return (true, price)
     }
 

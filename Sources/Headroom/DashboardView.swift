@@ -40,7 +40,7 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        WindowPage(width: Self.width, spacing: 28, bottom: 28) {
             if let data, !data.isEmpty {
                 let day = (openDay ?? pointedDay).flatMap { data.days.indices.contains($0) ? data.days[$0] : nil }
                 let total = day?.total(only) ?? data.total(only)
@@ -69,21 +69,20 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity, minHeight: Self.top + 28 + Self.bottom)
             }
         }
-        .font(.system(size: 13))
-        .foregroundStyle(Surface.primary)
-        .padding(EdgeInsets(top: 12, leading: 32, bottom: 28, trailing: 32))
-        .frame(width: Self.width)
-        .background { Color.black.ignoresSafeArea() }
-        .movesWindow()
-        .animation(motion, value: data?.range)
-        .animation(motion, value: only)
-        .animation(motion, value: openDay)
-        .animation(motion, value: pointedDay)
-        .animation(motion, value: preferences.measure)
-        .animation(motion, value: preferences.chart)
+        .animation(motion, value: Shown(range: data?.range, only: only, openDay: openDay, pointedDay: pointedDay, measure: measure, chart: preferences.chart))
         .onChange(of: data?.range) { openDay = nil; pointedDay = nil }
         .onChange(of: openDay) { pointedHour = nil }
         .onExitCommand { if openDay != nil { openDay = nil } else { only = nil } }
+    }
+
+    /// Everything that animates when it changes.
+    private struct Shown: Equatable {
+        var range: DashboardRange?
+        var only: ModelFamily?
+        var openDay: Int?
+        var pointedDay: Int?
+        var measure: Measure
+        var chart: ChartStyle
     }
 
     // MARK: How much

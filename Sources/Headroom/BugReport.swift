@@ -270,35 +270,33 @@ struct BugReport: Equatable, Sendable {
             guard !text.isEmpty else { return text }
             var s = text
             // 1. Auth/cookie headers and known cookie pairs.
-            s = replace(#"(?i)\b(?:authorization|cookie)\s*[:=]\s*[^\n;]+"#, in: s) { _ in "<redacted>" }
-            s = replace(#"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"#, in: s) { _ in "<redacted>" }
-            s = replace(#"(?i)\b__Secure-[A-Za-z0-9_-]+=[^\s;,"']+"#, in: s) { _ in "<redacted>" }
+            s = replace(#"(?i)\b(?:authorization|cookie)\s*[:=]\s*[^\n;]+"#, in: s, with: "<redacted>")
+            s = replace(#"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"#, in: s, with: "<redacted>")
+            s = replace(#"(?i)\b__Secure-[A-Za-z0-9_-]+=[^\s;,"']+"#, in: s, with: "<redacted>")
             // 2. File URLs and home/local paths (including folder names with spaces such as Application Support).
             let pathSegment = #"(?:/(?:[^\s/"'“”<>)\]},;]+(?: [^\s/"'“”<>)\]},;]+){0,3})(?=/))*"#
             let pathEnd = #"/[^\s"'“”<>)\]},;]+"#
-            s = replace(#"file://[^\s"'“”<>)\]}]+"#, in: s) { _ in "<path>" }
+            s = replace(#"file://[^\s"'“”<>)\]}]+"#, in: s, with: "<path>")
             if !home.isEmpty, home != "/" {
                 let escapedHome = NSRegularExpression.escapedPattern(for: home)
-                s = replace(escapedHome + pathSegment + "(?:" + pathEnd + ")?", in: s) { _ in "~/…" }
+                s = replace(escapedHome + pathSegment + "(?:" + pathEnd + ")?", in: s, with: "~/…")
             }
-            s = replace(#"(?<=^|[\s"'“‘(\[{<:=,])/(?:Users|Volumes|private|var|tmp|Applications|Library)"# + pathSegment + pathEnd, in: s) { _ in "<path>" }
-            s = replace(#"(?<=^|[\s"'“‘(\[{<:=,])~"# + pathSegment + pathEnd, in: s) { _ in "~/…" }
+            s = replace(#"(?<=^|[\s"'“‘(\[{<:=,])/(?:Users|Volumes|private|var|tmp|Applications|Library)"# + pathSegment + pathEnd, in: s, with: "<path>")
+            s = replace(#"(?<=^|[\s"'“‘(\[{<:=,])~"# + pathSegment + pathEnd, in: s, with: "~/…")
             // 3. Emails.
-            s = replace(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"#, in: s) { _ in "<email>" }
+            s = replace(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"#, in: s, with: "<email>")
             // 4. UUIDs / account IDs and known secret prefixes.
-            s = replace(#"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"#, in: s) { _ in "<redacted>" }
-            s = replace(#"(?<![A-Za-z0-9])(?:sk|pk|gh[pousr]|AIza|eyJ|ya29|xox[baprs])[A-Za-z0-9._/-]{10,}"#, in: s) { _ in "<redacted>" }
+            s = replace(#"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"#, in: s, with: "<redacted>")
+            s = replace(#"(?<![A-Za-z0-9])(?:sk|pk|gh[pousr]|AIza|eyJ|ya29|xox[baprs])[A-Za-z0-9._/-]{10,}"#, in: s, with: "<redacted>")
             // 5. Long token-like strings: 24+ token chars with both letters & digits, or 24+ hex chars.
-            s = replace(#"[A-Za-z0-9._/+=-]{24,}"#, in: s) { match in
-                Self.looksLikeToken(match) ? "<redacted>" : match
-            }
+            s = replace(#"[A-Za-z0-9._/+=-]{24,}"#, in: s, with: "<redacted>", where: Self.looksLikeToken)
             // 6. OS username / full name as whole words.
             let names = Set(userNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
                 .filter { $0.count >= 3 && !Self.keepWords.contains($0.lowercased()) }
-                .sorted { $0.count > $1.count }
+                .inOrder { $0.count > $1.count }
             for name in names {
                 let pattern = #"(?i)(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{N}])"#
-                s = replace(pattern, in: s) { _ in "<user>" }
+                s = replace(pattern, in: s, with: "<user>")
             }
             return s
         }
@@ -319,19 +317,14 @@ struct BugReport: Equatable, Sendable {
             return (hasLetter && hasDigit) || allHex
         }
 
-        private func replace(_ pattern: String, in text: String, with transform: (String) -> String) -> String {
+        private func replace(_ pattern: String, in text: String, with word: String, where isMeant: (String) -> Bool = { _ in true }) -> String {
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-            let ns = text as NSString
-            let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-            guard !matches.isEmpty else { return text }
-            var out = ""
-            var last = 0
-            for match in matches {
-                out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
-                out += transform(ns.substring(with: match.range))
-                last = match.range.location + match.range.length
+            let out = NSMutableString(string: text)
+            // Last first, so the places of the others stay right.
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: out.length)).reversed() where isMeant(out.substring(with: match.range)) {
+                out.replaceCharacters(in: match.range, with: word)
             }
-            return out + ns.substring(from: last)
+            return out as String
         }
     }
 }

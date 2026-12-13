@@ -221,7 +221,7 @@ extension Gauge.Part {
     /// Sorted largest-first, normalized to 1.0.
     static func ordered(_ parts: [Gauge.Part]) -> [Gauge.Part] {
         let kept = parts.filter { $0.share >= 0.02 }
-            .sorted { $0.share != $1.share ? $0.share > $1.share : $0.family.rawValue < $1.family.rawValue }
+            .inOrder { $0.share != $1.share ? $0.share > $1.share : $0.family.rawValue < $1.family.rawValue }
         let sum = kept.reduce(0) { $0 + $1.share }
         guard sum > 0 else { return [] }
         return kept.map { Gauge.Part(family: $0.family, share: $0.share / sum) }
@@ -235,7 +235,7 @@ extension Gauge.Part {
         let exact = top.map { $0.share / sum * 100 }
         var ints = exact.map { Int($0.rounded(.down)) }
         let rem = 100 - ints.reduce(0, +)
-        let byFrac = exact.indices.sorted { (exact[$0] - Double(ints[$0])) > (exact[$1] - Double(ints[$1])) }
+        let byFrac = exact.indices.inOrder { (exact[$0] - Double(ints[$0])) > (exact[$1] - Double(ints[$1])) }
         for i in 0..<min(rem, byFrac.count) { ints[byFrac[i]] += 1 }
         return zip(top, ints).filter { $1 > 0 }.map { ($0.family, $1) }
     }

@@ -53,7 +53,7 @@ def save(folder, app, binary, manifest):
         raise BenchError(f"{folder} isn't empty and isn't a kept build")
     folder.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(folder / "Headroom.app", ignore_errors=True)
-    shutil.copytree(app, folder / "Headroom.app")
+    shutil.copytree(app, folder / "Headroom.app", symlinks=True)
     shutil.copy(binary, folder / "Headroom-bench")
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     log(f"kept this build in {folder}")
@@ -136,7 +136,8 @@ class Suite:
             self.sample("glance", self.runs(5, 9), "glance", prefix=layout + ".", layout=layout, iterations=5 if self.quick else 8)
 
     def dashboard(self):
-        self.sample("dashboard", self.runs(5, 7), "dashboard", toggles=10 if self.quick else 20, opens=3, rounds=2 if self.quick else 3)
+        for chart in ("line", "bars"):
+            self.sample("dashboard", self.runs(5, 7), "dashboard", prefix=chart + ".", chart=chart, toggles=10 if self.quick else 20, opens=3, rounds=2 if self.quick else 3)
 
     def history(self):
         for scale in self.scales:

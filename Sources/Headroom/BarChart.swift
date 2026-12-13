@@ -123,7 +123,7 @@ struct ChartFrame<Plot: View>: View {
     /// The pointed slot's name takes the place of any that would touch it.
     private func names(slot: CGFloat, width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(labels.sorted { $0.key < $1.key }, id: \.key) { i, text in
+            ForEach(labels.inOrder { $0.key < $1.key }, id: \.key) { i, text in
                 let isCovered = pointed.map { $0 != i && abs(CGFloat($0 - i)) * slot < 54 || $0 == i } ?? false
                 label(text, at: slot * (CGFloat(i) + 0.5), width: width).opacity(isCovered ? 0 : 1)
             }

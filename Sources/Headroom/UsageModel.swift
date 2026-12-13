@@ -12,7 +12,7 @@ final class UsageModel {
         let prefs = Preferences.shared
         let order = prefs.gaugeOrder
         let filtered = gauges.filter { !prefs.hiddenGauges.contains($0.id) }
-        let ordered = order.isEmpty ? filtered : filtered.sorted { a, b in
+        let ordered = order.isEmpty ? filtered : filtered.inOrder { a, b in
             let ia = order.firstIndex(of: a.id) ?? Int.max
             let ib = order.firstIndex(of: b.id) ?? Int.max
             return ia < ib
@@ -594,7 +594,7 @@ struct LimitCache: Codable {
         let snapshot = snapshots[source.provider]
         let mainWindows = (snapshot?.windows ?? [])
             .filter { !$0.isModelSpecific }
-            .sorted { ($0.durationSeconds ?? .max) < ($1.durationSeconds ?? .max) }
+            .inOrder { ($0.durationSeconds ?? .max) < ($1.durationSeconds ?? .max) }
 
         let primary: Limit
         let secondary: Limit
