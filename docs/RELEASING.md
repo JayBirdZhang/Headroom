@@ -2,7 +2,7 @@
 
 ## Once
 Run `./Scripts/setup-signing.sh`. It says what it makes and asks first. Then commit `Resources/Info.plist` and copy
-`~/Headroom signing` somewhere that isn't this Mac.
+`~/Signing keys` somewhere that isn't this Mac.
 
 ## Every time
 1. In `Resources/Info.plist`, raise `CFBundleShortVersionString` (1.0.1) and `CFBundleVersion` (always one more).
