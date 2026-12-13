@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var pointed: Gauge.ID?
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
+    @State private var bugReport: BugReportSession?
 
     private static let width: CGFloat = 560
 
@@ -44,6 +45,7 @@ struct SettingsView: View {
                 line
                 row("Open at login", isOn: $opensAtLogin)
             }
+            BugReportSection { openBugReport(preferred: $0) }
             if let problem { Text(problem).foregroundStyle(Surface.warning) }
         }
         .font(.system(size: 13))
@@ -78,6 +80,11 @@ struct SettingsView: View {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
+        .sheet(item: $bugReport) { BugReportSheet(session: $0) }
+    }
+
+    private func openBugReport(preferred: BugReport.Destination?) {
+        bugReport = BugReportSession(report: BugReport.make(model: model, preferences: preferences), preferred: preferred)
     }
 
     private func shows(_ source: LimitCache.Source) -> Binding<Bool> {
@@ -183,6 +190,18 @@ struct SettingsView: View {
                 }
             } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
                 providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+            } else if problem.reason == .badFormat {
+                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Report", actionEnabled: true, order: order, isOn: on) {
+                    openBugReport(preferred: nil)
+                }
+            } else if problem.canReport, problem.canRetry() {
+                providerRow(
+                    source.name, isBeta: source.isBeta, detail: detail,
+                    actionTitle: "Retry", actionEnabled: true,
+                    secondaryActionTitle: "Report", secondaryAction: { openBugReport(preferred: nil) },
+                    order: order, isOn: on) {
+                    model.refreshLimits(only: [source.provider], force: true)
+                }
             } else if problem.canRetry() {
                 providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Retry", actionEnabled: true, order: order, isOn: on) {
                     model.refreshLimits(only: [source.provider], force: true)
@@ -204,6 +223,7 @@ struct SettingsView: View {
 
     private func providerRow(
         _ title: String, isBeta: Bool = false, detail: String? = nil, actionTitle: String? = nil, actionEnabled: Bool = true,
+        secondaryActionTitle: String? = nil, secondaryAction: (() -> Void)? = nil,
         order: OrderButtons? = nil, isOn: Binding<Bool>, action: (() -> Void)? = nil
     ) -> some View {
         HStack(spacing: 10) {
@@ -227,8 +247,15 @@ struct SettingsView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if let actionTitle, let action {
-                RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+            if secondaryActionTitle != nil || actionTitle != nil {
+                HStack(spacing: 6) {
+                    if let secondaryActionTitle, let secondaryAction {
+                        RowActionButton(title: secondaryActionTitle, isEnabled: true, action: secondaryAction)
+                    }
+                    if let actionTitle, let action {
+                        RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action)
+                    }
+                }
             }
             if let order { order }
             Toggle(isOn: isOn) { EmptyView() }
@@ -283,7 +310,7 @@ private struct OrderButtons: View {
 }
 
 /// A small quiet button that sits inside a settings row alongside its switch.
-private struct RowActionButton: View {
+struct RowActionButton: View {
     var title: String
     var isEnabled: Bool
     var action: () -> Void
