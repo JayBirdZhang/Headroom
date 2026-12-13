@@ -221,7 +221,8 @@ private func tempRoot() throws -> (URL, URL) {
 
     let price = ModelPrice(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75)
     // 1h cache writes cost twice input ($6/M); 5m cache writes use cacheWrite ($3.75/M).
-    let expected = 0.1 * 3 + 0.05 * 15 + 0.4 * 3.75 + 0.6 * 6.0 + 0.2 * 0.3
+    let costs: [Double] = [0.1 * 3, 0.05 * 15, 0.4 * 3.75, 0.6 * 6.0, 0.2 * 0.3]
+    let expected = costs.reduce(0, +)
     #expect(abs(price.cost(entry.record.tokens) - expected) < 1e-9)
 
     // Without cache_creation breakdown, all cache writes stay 5-minute.

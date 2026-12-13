@@ -207,8 +207,8 @@ private func makeGauge(
     func left(_ minutes: Double) -> String { When.left(until: now + minutes * 60, now: now) }
     #expect([-5, 0, 0.4, 45, 59.6].map(left) == ["1 min", "1 min", "1 min", "45 min", "1 hr"])
     #expect([60, 130, 1439.4].map(left) == ["1 hr", "2 hr 10 min", "23 hr 59 min"])
-    #expect([1440, 1440 + 250, 2879].map(left) == ["1 day", "1 day 4 hr", "2 days"])
-    #expect([2880, 5 * 1440 - 60].map(left) == ["2 days", "5 days"])
+    #expect([1440, 1690, 2879].map(left) == ["1 day", "1 day 4 hr", "2 days"])
+    #expect([2880, 7140].map(left) == ["2 days", "5 days"])
     #expect(When.length(55 * 60) == "1 hr" && When.length(23.5 * 3600) == "1 day" && When.length(60) == "10 min")
 
     func status(_ used: Double, resets: Double?, out: Double? = nil) -> String {
