@@ -55,7 +55,7 @@ These came from them directly, about the thing named:
   used model, were tried and dropped.
 - A Dashboard button that looks like one.
 - A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker, or one
-  line for each model (with distinct stroke patterns in the chart and key) when the whole range comes from one maker.
+  line for each model when the whole range comes from one maker.
 - With one provider, show its five hours and its week side by side instead of swapping on hover.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.

@@ -355,6 +355,8 @@ struct DashboardData: Equatable {
         for day in days {
             for (family, activity) in day.models where activity.tokens > 0 || activity.cost > 0 {
                 let maker = Maker(family)
+                // An unknown model is one more line, not a second supplier.
+                if maker == .other { continue }
                 if let found, found != maker { return false }
                 found = maker
             }

@@ -25,7 +25,7 @@ pointer is where steady use would be by now: below it, you have room to spare. M
 
 ## Features
 
-- **Every limit at a glance.** Five-hour limits first, and the week when you point—or both side by side if you have one provider.
+- **Every limit at a glance.** Five-hour limits first. Point at one to see its week. With one provider, both are in view.
 - **Pace, not just percent.** The mark shows whether you're ahead of steady use or behind it.
 - **Speaks up only when it matters.** Color and a short warning appear when a limit is used up or will run out early.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour.
