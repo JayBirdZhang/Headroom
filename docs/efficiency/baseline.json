@@ -5,7 +5,7 @@
     "seconds": 377,
     "builds": {
       "candidate": {
-        "commit": "fd841b6b2b0956bb9017088e030c9898bd7f12fe",
+        "commit": "b794b5f5afd111c972a8f6ed2d07537b4a6d6c4f",
         "dirty": false,
         "branch": "night/efficiency",
         "bench_flags": [

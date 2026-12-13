@@ -5,7 +5,7 @@
     "seconds": 548,
     "builds": {
       "candidate": {
-        "commit": "79263b10989c39870c6bc9cae02fa477532b0e9f",
+        "commit": "82dba427d361ebe84ed10fa4c02f52c6bba02f39",
         "dirty": false,
         "branch": "night/efficiency",
         "bench_flags": [
@@ -55,7 +55,7 @@
           "usage-cli_files_count": 1,
           "usage-cli_lines": 100
         },
-        "commit": "fd841b6b2b0956bb9017088e030c9898bd7f12fe",
+        "commit": "b794b5f5afd111c972a8f6ed2d07537b4a6d6c4f",
         "dirty": false
       }
     },

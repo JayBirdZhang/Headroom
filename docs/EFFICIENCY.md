@@ -1,6 +1,6 @@
 # Headroom Overnight Efficiency Report
 
-Measured on Apple M4 (10 cores, 16 GB RAM, macOS 27.2.1, Swift 6.4.2) with a Seatbelt-sandboxed, interleaved A/B benchmark suite (`Scripts/bench`) against the post-design `main` baseline (`7119c37` / `fd841b6`). All **157 tests pass** with zero warnings, **18/18** history, dashboard, and limits result digests match baseline identically, and **60/60** `--snapshot` PNGs are bit-for-bit identical (`0` max channel difference).
+Measured on Apple M4 (10 cores, 16 GB RAM, macOS 27.2.1, Swift 6.4.2) with a Seatbelt-sandboxed, interleaved A/B benchmark suite (`Scripts/bench`) against the post-design `main` baseline (`1c313eb` / `b794b5f`). All **157 tests pass** with zero warnings, **18/18** history, dashboard, and limits result digests match baseline identically, and **60/60** `--snapshot` PNGs are bit-for-bit identical (`0` max channel difference).
 
 > **Screen-locked overnight caveat:** The Mac display was locked overnight (`CGSSessionScreenIsLocked == true`), so the harness marked live on-screen `CADisplayLink` animation metrics in Glance, Dashboard, and Memory as `NOT VALID`. Size, Launch, Idle, Shipped Memory, Off-screen Drawing & Hover, History, Limits, and Build Time are all valid. Rerun `./Scripts/bench --only glance,dashboard,memory --awake` with the display unlocked before tuning live animation frames.
 
@@ -48,11 +48,11 @@ By tokens at API prices the split was about 64% Google ($49) and 36% Anthropic (
 
 | Company | Model | Tasks Completed |
 |---|---|---|
-| **Anthropic** | `claude-opus-5-5` | Full 9-department Seatbelt benchmark suite & 1x/10x/100x fixtures (`72608ba`); **History Engine Part 3 — Schema v2 compact storage, sorted batch inserts, Bloom filter, `auto_vacuum`, v1→v2 migration** (`79263b1`) |
-| **Anthropic** | `claude-sonnet-5-5` | Empty AppKit & Empty SwiftUI floor control apps (`0ff5dfb`); 4 cross-company code reviews (AppKit Greeting + Dashboard UI, Size/Cookies + Loader/Model, History Part 2 + Limits, Round 2 opts) |
+| **Anthropic** | `claude-opus-5-5` | Full 9-department Seatbelt benchmark suite & 1x/10x/100x fixtures (`f3c0c37`); **History Engine Part 3 — Schema v2 compact storage, sorted batch inserts, Bloom filter, `auto_vacuum`, v1→v2 migration** (`82dba42`) |
+| **Anthropic** | `claude-sonnet-5-5` | Empty AppKit & Empty SwiftUI floor control apps (`29503d2`); 4 cross-company code reviews (AppKit Greeting + Dashboard UI, Size/Cookies + Loader/Model, History Part 2 + Limits, Round 2 opts) |
 | **Anthropic** | `claude-fable-5-2` | Attempted History Part 1 review (hit scoped Claude usage credit limit; switched remaining Anthropic work to Opus 5.5 / Sonnet 5.5) |
-| **Google** | `gemini-4-neon` | Overnight coordinator & profiling; History Part 1 SWAR parser (`e920b78`); Pure AppKit Greeting (`96048c6`); Dashboard/Backdrop UI & single-Canvas HeatGrid (`068e0c4`); History Part 2 & Streaming Limits (`c30d161`); Round 2 single-pass `DashboardLoader` & iterative skip (`d63a3e8`); Schema v2 cross-company review; standalone `night/appkit-glance` experiment (`5fe2c73`); final report |
-| **Google** | `gemini-4-carbon` | Release size flags, `SafeStorage` 62 KB fix, `CryptoKit` removal, single-open `BrowserCookies`, lossless `AppIcon.icns` (`848b197`); `DashboardLoader.parts` / `UsageModel` / `HistoryImport` (`7dca5ec`) |
+| **Google** | `gemini-4-neon` | Overnight coordinator & profiling; History Part 1 SWAR parser (`3a2e94d`); Pure AppKit Greeting (`0ddb814`); Dashboard/Backdrop UI & single-Canvas HeatGrid (`f3c8ba1`); History Part 2 & Streaming Limits (`77d6384`); Round 2 single-pass `DashboardLoader` & iterative skip (`96b5fd8`); Schema v2 cross-company review; standalone `night/appkit-glance` experiment (`5fe2c73`); final report |
+| **Google** | `gemini-4-carbon` | Release size flags, `SafeStorage` 62 KB fix, `CryptoKit` removal, single-open `BrowserCookies`, lossless `AppIcon.icns` (`a86ec83`); `DashboardLoader.parts` / `UsageModel` / `HistoryImport` (`5c7b2c2`) |
 
 ## Morning review (Claude Opus 5.5, before merging)
 Charts: `docs/efficiency/review.html`.
@@ -60,7 +60,7 @@ Charts: `docs/efficiency/review.html`.
 **Checked again and confirmed:** 157 tests; the A/B benchmark rerun; 60 of 60 snapshots byte-identical. On a copy of the real history, every daily total and counter matched the old build after the v1 to v2 move, after further importing, and after a fresh import of 823 MB of logs. Prices parsed from the live models.dev file matched too. The shipped, stripped app was used for the move and the import after it.
 
 **What the report above leaves out:**
-- **Two starting points.** The 5.8x launch memory gain is against the app with the new greeting. Before the design round (`f06e00f`) launch peaked at 12 MB. It went to 78 MB with the greeting, and is now 14 MB.
+- **Two starting points.** The 5.8x launch memory gain is against the app with the new greeting. Before the design round (`7b80149`) launch peaked at 12 MB. It went to 78 MB with the greeting, and is now 14 MB.
 - **Launch CPU** is about 2x better, not 2.43x. The baseline varied from 119 to 143 ms between runs.
 - **Opening the notch** still peaks at about 131 MB. Only `night/appkit-glance` fixes that. Measured with the screen locked.
 - **Importing a normal-sized history** takes slightly more memory: 8.1 to 9.5 MB.
@@ -73,7 +73,7 @@ Charts: `docs/efficiency/review.html`.
 
 ## 1.0.0
 
-Against `night-base` (2a428c8), the app before Codex, bug reports, the first-run window and updates. `Scripts/bench --quick` took turns between the two builds on the same M4, except where `main` has a column: that's the same features before this round. The display was asleep, so these are the numbers that don't need it.
+Against `night-base` (e9cbf94), the app before Codex, bug reports, the first-run window and updates. `Scripts/bench --quick` took turns between the two builds on the same M4, except where `main` has a column: that's the same features before this round. The display was asleep, so these are the numbers that don't need it.
 
 | | `night-base` | `main` | 1.0.0 |
 |---|---:|---:|---:|

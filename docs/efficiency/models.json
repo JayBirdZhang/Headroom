@@ -12,7 +12,7 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "coordinator + implementation",
-      "commit": "d63a3e8",
+      "commit": "96b5fd8",
       "status": "completed"
     },
     {
@@ -21,7 +21,7 @@
       "provider": "claudeAgent",
       "model": "claude-sonnet-5-5",
       "role": "implementation",
-      "commit": "0ff5dfb",
+      "commit": "29503d2",
       "status": "completed"
     },
     {
@@ -30,7 +30,7 @@
       "provider": "claudeAgent",
       "model": "claude-opus-5-5",
       "role": "implementation",
-      "commit": "72608ba",
+      "commit": "f3c0c37",
       "status": "completed"
     },
     {
@@ -39,7 +39,7 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "e920b78",
+      "commit": "3a2e94d",
       "status": "completed"
     },
     {
@@ -64,7 +64,7 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "96048c6",
+      "commit": "0ddb814",
       "status": "completed"
     },
     {
@@ -73,7 +73,7 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "068e0c4",
+      "commit": "f3c8ba1",
       "status": "completed"
     },
     {
@@ -90,7 +90,7 @@
       "provider": "antigravity",
       "model": "gemini-4-carbon",
       "role": "implementation",
-      "commit": "848b197, 7dca5ec",
+      "commit": "a86ec83, 5c7b2c2",
       "status": "completed"
     },
     {
@@ -107,7 +107,7 @@
       "provider": "antigravity",
       "model": "gemini-4-neon",
       "role": "implementation",
-      "commit": "c30d161",
+      "commit": "77d6384",
       "status": "completed"
     },
     {
@@ -132,7 +132,7 @@
       "provider": "claudeAgent",
       "model": "claude-opus-5-5",
       "role": "implementation",
-      "commit": "79263b1",
+      "commit": "82dba42",
       "status": "completed"
     },
     {
