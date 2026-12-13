@@ -1,0 +1,36 @@
+name: Bug report
+description: Something isn't working or a provider's limits stopped reading
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        No GitHub account? Use the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform) instead.
+        Don't paste tokens, cookies, emails, or local file paths here — GitHub issues are public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      placeholder: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      placeholder: e.g. 1.0 (1)
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: e.g. 15.4 (24E248)
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model
+      placeholder: e.g. Mac16,1 (Apple M4)
+  - type: textarea
+    id: providers
+    attributes:
+      label: Providers and setup
+      placeholder: Which providers are on, any errors, and glance/chart style.

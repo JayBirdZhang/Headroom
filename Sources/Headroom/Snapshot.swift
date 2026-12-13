@@ -150,6 +150,26 @@ enum Snapshot {
         var fiveHourOnly = sampleGauges(now)[0]; fiveHourOnly.windows = [.fiveHour]
         write(glance([fiveHourOnly], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-single-no-notch-rings")
         writeWindow(SettingsView(model: UsageModel(showing: [sampleGauges(now)[0]])), to: folder, "one-settings")
+        if !live {
+            let problemModel = UsageModel(
+                showing: sampleGauges(now),
+                gemini: .signedIn("you@example.com"),
+                problems: [
+                    .claude: ReadingProblem(.badFormat, detail: "missing rate_limit"),
+                    .antigravity: ReadingProblem(.unavailable, detail: "HTTP 503"),
+                ])
+            writeWindow(SettingsView(model: problemModel), to: folder, "settings-problems")
+            let sampleReport = BugReport.make(
+                providers: [
+                    .init(name: "Claude", fetchedAt: now - 120),
+                    .init(name: "Codex", isBeta: true, problem: ReadingProblem(.badFormat, detail: "missing rate_limit"), fetchedAt: now - 7200),
+                    .init(name: "Gemini", fetchedAt: now - 300),
+                ],
+                layout: .rings, chart: .bars, now: now,
+                appVersion: "1.0 (1)", macOSVersion: "15.4 (24E248)", macModel: "Mac16,1 (Apple M4)",
+                redactor: BugReport.Redactor(home: "/Users/example", userNames: []))
+            writeWindow(BugReportSheet(report: sampleReport, openURL: { _ in }), to: folder, "bug-report")
+        }
     }
 
     private static func glance(

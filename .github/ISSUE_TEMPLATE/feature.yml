@@ -1,0 +1,11 @@
+name: Feature request
+description: Suggest an improvement or a new provider
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Headroom to do?
+      placeholder: What problem it solves and how you'd expect it to work.
+    validations:
+      required: true
