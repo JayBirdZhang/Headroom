@@ -36,7 +36,7 @@ public struct GeminiSession: Codable, Sendable, Equatable {
     }
 
     private var header: String {
-        cookies.filter { HTTP.isHeaderSafe($0.key) && HTTP.isHeaderSafe($0.value) }.sorted { $0.key < $1.key }
+        cookies.filter { HTTP.isHeaderSafe($0.key) && HTTP.isHeaderSafe($0.value) }.inOrder { $0.key < $1.key }
             .map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
     }
 
