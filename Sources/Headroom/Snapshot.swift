@@ -93,7 +93,7 @@ enum Snapshot {
     private static func glance(_ gauges: [Gauge], layout: GlanceLayout, pointed: Gauge.ID? = nil, isGreeting: Bool = false) -> some View {
         let state = GlanceState()
         state.notch = CGSize(width: 185, height: 32)
-        state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges)
+        state.content = isGreeting ? Greeting.size : GlanceView.size(for: gauges, notchHeight: 32)
         state.isGreeting = isGreeting
         state.isOpen = true
         state.hover = .dashboard
@@ -137,14 +137,11 @@ enum Snapshot {
             return Limit(id: id, name: name, window: window, used: used, pace: pace, resetsAt: now + length * (1 - pace), runsOutAt: out.map { now + length * $0 })
         }
         return [
-            Gauge(id: "claude", name: "Claude", fiveHour: limit("c5", "Claude", .fiveHour, 0.62, pace: 0.7), week: limit("cw", "Claude", .week, 0.31, pace: 0.42),
-                  parts: [.init(family: .opus, share: 0.68), .init(family: .sonnet, share: 0.2), .init(family: .fable, share: 0.12)],
-                  weekParts: [.init(family: .opus, share: 0.8), .init(family: .sonnet, share: 0.2)]),
+            Gauge(id: "claude", name: "Claude", fiveHour: limit("c5", "Claude", .fiveHour, 0.62, pace: 0.7), week: limit("cw", "Claude", .week, 0.31, pace: 0.42)),
             Gauge(id: "gemini", name: "Gemini", fiveHour: limit("g5", "Gemini", .fiveHour, 0.08, pace: 0.3), week: limit("gw", "Gemini", .week, 0.04, pace: 0.1)),
             Gauge(id: "antigravity", name: "Antigravity", fiveHour: limit("a5", "Antigravity", .fiveHour, 0.25, pace: 0.5),
                   week: limit("aw", "Antigravity", .week, 0.1, pace: 0.48),
-                  others: [limit("acw", "Claude in Antigravity", .week, 0.5, pace: 0.29, out: 0.29)],
-                  parts: [.init(family: .neon, share: 0.75), .init(family: .carbon, share: 0.25)], weekParts: [.init(family: .neon, share: 1)]),
+                  others: [limit("acw", "Claude in Antigravity", .week, 0.5, pace: 0.29, out: 0.29)]),
         ]
     }
 

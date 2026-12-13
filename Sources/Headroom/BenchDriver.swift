@@ -965,9 +965,6 @@ enum BenchCanon {
          "days": data.days.map { day in Dictionary(uniqueKeysWithValues: day.models.map { ($0.key.name, activity($0.value)) }) }]
     }
 
-    static func parts(_ parts: [String: [Gauge.Part]]) -> [String: Any] {
-        parts.mapValues { $0.map { [$0.family.name, String(format: "%.9f", $0.share)] } }
-    }
 }
 
 enum BenchHistory {
@@ -1028,7 +1025,7 @@ enum BenchHistory {
         report.digest("stats", stats)
         try floor(report, fixture: fixture, results: [daily, stats])
 
-        let quarter = DayKey.daysAgo(89), snapshots = try BenchLimitData.cache().snapshots
+        let quarter = DayKey.daysAgo(89)
         await report.time("query_daily_90d", count: 20) { _ = try await all.daily(since: quarter) }
         await report.time("query_stats_90d", count: 20) { _ = try await all.stats(since: quarter) }
         for range in [DashboardRange.quarter, .month, .week] {
@@ -1037,10 +1034,6 @@ enum BenchHistory {
             }
             if let data = await DashboardLoader.load(range) { report.digest("dashboard_\(range.rawValue)d", BenchCanon.dashboard(data)) }
         }
-        await report.time("parts_estimate", count: 10) { _ = await DashboardLoader.parts(of: snapshots, now: BenchLimitData.now) }
-        let parts = await DashboardLoader.parts(of: snapshots, now: BenchLimitData.now)
-        guard !parts.isEmpty else { BenchSandbox.fail("no model shares") }
-        report.digest("parts", BenchCanon.parts(parts))
 
         try await increments(report, fixture: fixture)
         let final = try BenchPrepare.openStore()
@@ -1234,7 +1227,6 @@ enum BenchLimits {
                 }
             }
             await BenchPrepare.requireFreshPrices()
-            await report.time("parts_1x", count: min(count, 20), peak: true) { results["parts"] = BenchCanon.parts(await DashboardLoader.parts(of: cache.snapshots, now: now)) }
         } catch { BenchSandbox.fail("limits: \(error)") }
         await cookies(report, count: count, &results)
         report.digest("limits", results)

@@ -23,23 +23,12 @@ struct Limit: Equatable, Identifiable {
 
 /// One graphic in the glance: the five-hour limit, or the weekly one while it's pointed at.
 struct Gauge: Identifiable, Equatable {
-    /// Part of the use, and the model that made it.
-    struct Part: Equatable, Codable {
-        var family: ModelFamily
-        /// 0...1 of what was used, not of the limit.
-        var share: Double
-    }
-
     var id: String
     var name: String
     var fiveHour: Limit
     var week: Limit
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
     var others: [Limit] = []
-    /// Which models used the five hours, as far as this Mac's history knows. Empty when it doesn't.
-    var parts: [Part] = []
-    /// The same for the week.
-    var weekParts: [Part] = []
     var problem: String?
 
     var limits: [Limit] { [fiveHour, week] + others }
@@ -47,7 +36,8 @@ struct Gauge: Identifiable, Equatable {
     static let signIn = "Sign in"
 }
 
-/// The glance's one sentence. It's there only when a limit is used up or will be too soon, so seeing it at all means something.
+/// The glance's one sentence, for a week that's used up or will be too soon. The five hours are always in
+/// view and say so themselves.
 struct Headline: Equatable {
     var subject = ""
     /// Drawn in the warning colour.
@@ -59,18 +49,14 @@ struct Headline: Equatable {
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "No limits chosen in Settings") }
         // Only each app's own limits: Claude inside Antigravity has its place in Antigravity's graphic.
-        let limits = gauges.flatMap { [$0.fiveHour, $0.week] }
-        func back(_ limit: Limit) -> String { limit.resetsAt.map { ", back in \(When.left(until: $0, now: now))" } ?? "" }
-        if let limit = limits.first(where: { $0.isUsedUp && $0.window == .fiveHour }) {
-            return Headline(subject: limit.name, warning: "is paused" + back(limit))
-        }
-        if let limit = limits.first(where: \.isUsedUp) {
-            return Headline(subject: limit.name, warning: "is used up" + back(limit))
+        let weeks = gauges.map(\.week)
+        if let week = weeks.first(where: \.isUsedUp) {
+            return Headline(subject: "\(week.name)'s week", warning: "is used up" + (week.resetsAt.map { ", back in \(When.left(until: $0, now: now))" } ?? ""))
         }
         // Whatever stops you first.
-        if let limit = limits.filter({ ($0.runsOutAt ?? now) > now }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = limit.runsOutAt {
-            let early = limit.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) before it resets" } ?? ""
-            return Headline(subject: limit.name, warning: "runs out in \(When.length(out.timeIntervalSince(now)))\(early)")
+        if let week = weeks.filter({ ($0.runsOutAt ?? now) > now }).min(by: { $0.runsOutAt! < $1.runsOutAt! }), let out = week.runsOutAt {
+            let early = week.resetsAt.map { ", \(When.length($0.timeIntervalSince(out))) early" } ?? ""
+            return Headline(subject: "\(week.name)'s week", warning: "runs out in \(When.length(out.timeIntervalSince(now)))\(early)")
         }
         return Headline()
     }

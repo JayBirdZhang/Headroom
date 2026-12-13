@@ -64,7 +64,8 @@ final class NotchController {
     private func target(at point: CGPoint) -> GlanceHover {
         // Signing in happens in Settings, so that's where a gauge asking for it leads.
         if let id = gauge(at: point), model.visibleGauges.first(where: { $0.id == id })?.needsSignIn == true { return .settings }
-        return GlanceView.target(at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: point.y))
+        return GlanceView.target(
+            at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: panel.frame.height - point.y), notchHeight: state.notch.height)
     }
 
     private func gauge(at point: CGPoint) -> Gauge.ID? {
@@ -109,7 +110,7 @@ final class NotchController {
         // First, because it also brings the saved readings up to date, and they decide the size.
         model.refreshLimits()
         model.collectHistoryIfStale()
-        let size = GlanceView.size(for: model.visibleGauges)
+        let size = GlanceView.size(for: model.visibleGauges, notchHeight: notch.height)
         let handoffFromOpenGreeting = greetingView != nil && state.isOpen
         if handoffFromOpenGreeting {
             // Keep the greeting frame for one run-loop turn so SwiftUI morphs out of it with no jump.
@@ -147,7 +148,7 @@ final class NotchController {
     /// it, but never shrinks under the pointer.
     private func makeRoomForSentence(_ token: Int) {
         guard session == token, state.isOpen, let screen = Self.screen else { return }
-        let size = withObservationTracking { GlanceView.size(for: model.visibleGauges) } onChange: { [weak self] in
+        let size = withObservationTracking { GlanceView.size(for: model.visibleGauges, notchHeight: state.notch.height) } onChange: { [weak self] in
             Task { @MainActor in self?.makeRoomForSentence(token) }
         }
         guard size.height > state.content.height else { return }
@@ -275,7 +276,7 @@ struct GlanceShell: View {
     var body: some View {
         let open = CGSize(width: state.content.width, height: state.content.height + state.notch.height)
         let size = state.isOpen ? open : state.notch
-        let shape = NotchShape(flare: Self.flare, radius: !state.isOpen ? 10 : state.isGreeting ? 22 : 30)
+        let shape = NotchShape(flare: Self.flare, radius: !state.isOpen ? 10 : state.isGreeting ? 22 : 26)
         Group {
             if state.isGreeting {
                 Greeting(gauges: model.visibleGauges, notchHeight: state.notch.height, isOpen: state.isOpen)

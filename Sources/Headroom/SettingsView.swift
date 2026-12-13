@@ -25,17 +25,16 @@ struct SettingsView: View {
                     Segments(options: GlanceLayout.allCases, chosen: $preferences.layout, name: \.name)
                 }
                 preview
-                LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 3), spacing: 8) {
-                    ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
-                }
+            }
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Chart")
+                    Text("Dashboard").font(.system(size: 12, weight: .medium)).foregroundStyle(Surface.secondary)
                     Spacer()
                     Segments(options: ChartStyle.allCases, chosen: $preferences.chart, name: \.name)
                 }
-                Text("Each color is a model. Your limits don't say which models used them, so the split is estimated from the work done on this Mac.")
-                    .font(.system(size: 11)).foregroundStyle(Surface.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 3), spacing: 8) {
+                    ForEach(Palette.allCases) { PaletteCard(palette: $0, chosen: $preferences.palette) }
+                }
             }
             section("In the notch") {
                 ForEach(LimitCache.sources) { source in
@@ -101,10 +100,11 @@ struct SettingsView: View {
                 Text("Nothing chosen to show").foregroundStyle(.white.opacity(0.65))
             } else {
                 GaugeRow(gauges: model.visibleGauges, layout: preferences.layout, isFilled: true, pointed: pointed) { pointed = $0 }
+                    .frame(width: GlanceView.width - 2 * GlanceView.padding)
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 188)
+        .frame(height: 172)
         .background(Surface.page, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Surface.hairline) }
     }
