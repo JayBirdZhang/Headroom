@@ -167,58 +167,61 @@ struct SettingsView: View {
         .frame(height: detail == nil ? 36 : 48)
     }
 
-    @ViewBuilder
     private func sourceRow(_ source: LimitCache.Source, canMoveUp: Bool, canMoveDown: Bool, showOrder: Bool) -> some View {
         let on = shows(source)
         let order = showOrder ? OrderButtons(canMoveUp: canMoveUp, canMoveDown: canMoveDown) { delta in
             model.moveProvider(source.id, by: delta)
         } : nil
+        var detail: String?
+        var actionTitle: String?
+        var actionEnabled = true
+        var action: (() -> Void)?
+        var secondaryTitle: String?
+        var secondaryAction: (() -> Void)?
+
         if source.provider == .antigravity, model.isSigningInAntigravity {
-            providerRow(
-                source.name, isBeta: source.isBeta, detail: "Finish in your browser",
-                actionTitle: copiedAntigravityLink ? "Copied" : "Copy link",
-                actionEnabled: model.antigravitySignInURL != nil,
-                order: order, isOn: on, action: copyAntigravityLink)
+            detail = "Finish in your browser"
+            actionTitle = copiedAntigravityLink ? "Copied" : "Copy link"
+            actionEnabled = model.antigravitySignInURL != nil
+            action = copyAntigravityLink
         } else if source.provider == .gemini, model.gemini == .off {
-            providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
+            detail = "Asks you to sign in to Google"
         } else if let problem = model.problems[source.provider] {
             let usesBrowser = source.provider == .gemini && model.gemini == .browser
-            let detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
+            detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
             if source.provider == .antigravity, problem.reason == .signedOut {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on) {
-                    model.signInAntigravity()
-                }
+                actionTitle = "Sign in"
+                action = { model.signInAntigravity() }
             } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
+                actionTitle = "Sign in"
+                action = model.signInGemini
             } else if problem.reason == .badFormat {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Report", actionEnabled: true, order: order, isOn: on) {
-                    openBugReport(preferred: nil)
-                }
-            } else if problem.canReport, problem.canRetry() {
-                providerRow(
-                    source.name, isBeta: source.isBeta, detail: detail,
-                    actionTitle: "Retry", actionEnabled: true,
-                    secondaryActionTitle: "Report", secondaryAction: { openBugReport(preferred: nil) },
-                    order: order, isOn: on) {
-                    model.refreshLimits(only: [source.provider], force: true)
-                }
+                actionTitle = "Report"
+                action = { openBugReport(preferred: nil) }
             } else if problem.canRetry() {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, actionTitle: "Retry", actionEnabled: true, order: order, isOn: on) {
-                    model.refreshLimits(only: [source.provider], force: true)
+                actionTitle = "Retry"
+                action = { model.refreshLimits(only: [source.provider], force: true) }
+                if problem.canReport {
+                    secondaryTitle = "Report"
+                    secondaryAction = { openBugReport(preferred: nil) }
                 }
-            } else {
-                providerRow(source.name, isBeta: source.isBeta, detail: detail, order: order, isOn: on)
             }
         } else if source.provider == .gemini {
             switch model.gemini {
-            case .off: providerRow(source.name, isBeta: source.isBeta, detail: "Asks you to sign in to Google", order: order, isOn: on)
-            case .signedOut: providerRow(source.name, isBeta: source.isBeta, detail: "Signed out", actionTitle: "Sign in", actionEnabled: true, order: order, isOn: on, action: model.signInGemini)
-            case let .signedIn(email): providerRow(source.name, isBeta: source.isBeta, detail: email, order: order, isOn: on)
-            case .browser: providerRow(source.name, isBeta: source.isBeta, detail: "Uses your browser's Google login", order: order, isOn: on)
+            case .off: detail = "Asks you to sign in to Google"
+            case .signedOut:
+                detail = "Signed out"
+                actionTitle = "Sign in"
+                action = model.signInGemini
+            case let .signedIn(email): detail = email
+            case .browser: detail = "Uses your browser's Google login"
             }
-        } else {
-            providerRow(source.name, isBeta: source.isBeta, order: order, isOn: on)
         }
+        return providerRow(
+            source.name, isBeta: source.isBeta, detail: detail,
+            actionTitle: actionTitle, actionEnabled: actionEnabled,
+            secondaryActionTitle: secondaryTitle, secondaryAction: secondaryAction,
+            order: order, isOn: on, action: action)
     }
 
     private func providerRow(
