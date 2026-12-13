@@ -375,6 +375,8 @@ final class UsageModel {
             return (ReadingProblem(.notInstalled, detail: "CLI not found"), 300)
         case .notConfigured:
             return (ReadingProblem(.signedOut, detail: "no login"), 60)
+        case .apiKeyOnly:
+            return (ReadingProblem(.apiKeyOnly, detail: "API key only"), 300)
         case .loginExpired:
             return (ReadingProblem(.signedOut, detail: "login expired"), 60)
         case let .unauthorized(status):

@@ -96,9 +96,15 @@ struct CodexTests {
         let expired = try CodexCredentials.parse(Data(#"{"tokens":{"access_token":"\#(expiredJWT)"}}"#.utf8))
         #expect(expired.isExpired)
 
-        // API-key-only auth.json has no subscription login.
-        #expect(throws: ProviderError.notConfigured) {
+        // API-key-only auth.json throws apiKeyOnly (distinct from missing login).
+        #expect(throws: ProviderError.apiKeyOnly) {
             try CodexCredentials.parse(Data(#"{"OPENAI_API_KEY":"sk-test-only"}"#.utf8))
+        }
+        #expect(throws: ProviderError.apiKeyOnly) {
+            try CodexCredentials.parse(Data(#"{"auth_mode":"apikey","tokens":null}"#.utf8))
+        }
+        #expect(throws: ProviderError.notConfigured) {
+            try CodexCredentials.parse(Data(#"{"tokens":{}}"#.utf8))
         }
         // Invalid JSON and unsafe header values are rejected cleanly.
         #expect(throws: ProviderError.unexpectedFormat("invalid auth.json")) {
@@ -109,6 +115,24 @@ struct CodexTests {
         }
         let unsafeAccount = try CodexCredentials.parse(Data(#"{"tokens":{"access_token":"good","account_id":"bad\nacct"}}"#.utf8))
         #expect(unsafeAccount.accountId == nil)
+    }
+
+    @Test func apiKeyOnlyAuthIsNotDetectedAsConfiguredAndTracksFileChanges() throws {
+        let file = try tempAuthFile(#"{"OPENAI_API_KEY":"sk-test-only"}"#)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let provider = CodexProvider(session: makeSession(), authFile: file)
+
+        // API-key-only auth.json is treated as not configured (not auto-shown in the glance).
+        #expect(!provider.isConfigured())
+        #expect(!provider.isConfigured()) // second call hits stat cache
+
+        // Replacing with an OAuth login updates detection once size/mtime changes.
+        try Data(#"{"tokens":{"access_token":"real-oauth-token","account_id":"acct-1"}}"#.utf8).write(to: file)
+        #expect(provider.isConfigured())
+
+        // Removing the file clears detection immediately.
+        try FileManager.default.removeItem(at: file)
+        #expect(!provider.isConfigured())
     }
 
     // MARK: Plan shapes, extra fields, missing fields

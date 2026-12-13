@@ -16,9 +16,10 @@ public struct CodexProvider: UsageProvider {
         authFile ?? CodexCredentials.authFileURL()
     }
 
-    /// Cheap stat-only detection: checks whether `auth.json` exists.
+    /// Cheap detection: checks `auth.json` for OAuth tokens, caching by modification time and size
+    /// so repeated refreshes only `stat()`. API-key-only setups return `false`.
     public func isConfigured() -> Bool {
-        FileManager.default.fileExists(atPath: resolvedAuthFile.path)
+        CodexCredentials.hasOAuthLogin(at: resolvedAuthFile)
     }
 
     public func fetch() async throws -> ProviderSnapshot {

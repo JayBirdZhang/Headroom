@@ -1455,3 +1455,16 @@ private struct StubUsageProvider: UsageProvider {
     #expect(data.days.last?.models[.sonnet]?.tokens == 1500)
     #expect(!data.hasUnpriced)
 }
+
+@Test @MainActor func codexApiKeyOnlyAndFileLoginSettingsCopy() {
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+    let (problem, wait) = UsageModel.explain(ProviderError.apiKeyOnly, now: now)
+    #expect(problem.reason == .apiKeyOnly)
+    #expect(problem.glanceLabel(now: now) == "API key")
+    #expect(problem.settingsDetail(for: .codex, now: now) == "An API key has no limits to show.")
+    #expect(!problem.canRetry(now: now))
+    #expect(wait >= 300)
+
+    let signedOutCodex = ReadingProblem(.signedOut).settingsDetail(for: .codex, now: now)
+    #expect(signedOutCodex.contains("auth.json"))
+}
