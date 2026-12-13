@@ -20,18 +20,19 @@ enum Palette: String, CaseIterable, Identifiable {
         }
     }
 
-    /// In `ModelFamily` order: Opus, Sonnet, Fable, Neon, Carbon.
+    /// In `ModelFamily` order: Opus, Sonnet, Fable, Neon, Carbon, GPT.
     private var hues: [UInt32] {
         switch self {
         // Frappé, the softer of Catppuccin's dark flavours.
-        case .catppuccin: [0xCA9EE6, 0x81C8BE, 0xEA999C, 0x8CAAEE, 0xE5C890]
-        case .tokyoNight: [0x7AA2F7, 0x73DACA, 0xF7768E, 0xBB9AF7, 0xE0AF68]
-        case .lagoon: [0x09C9B2, 0x8D65D4, 0xD63190, 0x4FA8FB, 0xC8AF3D]
-        case .orchid: [0x8560E4, 0xD95198, 0x9AB3F7, 0x3694C2, 0x58D5C4]
-        // System blue, mint, orange, purple and yellow.
-        case .apple: [0x0091FF, 0x00DAC3, 0xFF9230, 0xDB34F2, 0xFFD600]
-        // Warm for Claude, blue for Google.
-        case .makers: [0xD97757, 0xE8C07D, 0xB3536A, 0x5B8DEF, 0x86C5DA]
+        case .catppuccin: [0xCA9EE6, 0x81C8BE, 0xEA999C, 0x8CAAEE, 0xE5C890, 0xA6D189]
+        case .tokyoNight: [0x7AA2F7, 0x73DACA, 0xF7768E, 0xBB9AF7, 0xE0AF68, 0x9ECE6A]
+        // Lagoon & Orchid keep every pair of models separated across protanopia, deuteranopia and tritanopia.
+        case .lagoon: [0x09C9B2, 0x8D65D4, 0xD63190, 0x4FA8FB, 0xC8AF3D, 0x4C905C]
+        case .orchid: [0x8560E4, 0xD95198, 0x9AB3F7, 0x3694C2, 0x58D5C4, 0xE6C255]
+        // System blue, mint, orange, purple, yellow and green.
+        case .apple: [0x0091FF, 0x00DAC3, 0xFF9230, 0xDB34F2, 0xFFD600, 0x32D74B]
+        // Warm for Claude, blue for Google, green for OpenAI.
+        case .makers: [0xD97757, 0xE8C07D, 0xB3536A, 0x5B8DEF, 0x86C5DA, 0x5CB88A]
         }
     }
 
@@ -123,7 +124,7 @@ extension Font {
 
 /// The models the app tells apart, in the order they stack.
 enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
-    case opus, sonnet, fable, neon, carbon, other
+    case opus, sonnet, fable, neon, carbon, gpt, other
 
     var id: Int { rawValue }
 
@@ -139,8 +140,18 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
         case name.contains("fable"): .fable
         case name.contains("neon"): .neon
         case name.contains("carbon"): .carbon
+        case name.contains("gpt") || name.contains("codex") || Self.isOpenAIReasoning(name): .gpt
         default: .other
         }
+    }
+
+    private static func isOpenAIReasoning(_ lowered: String) -> Bool {
+        for prefix in ["o1", "o3", "o4"] {
+            if lowered == prefix || lowered.hasPrefix("\(prefix)-") || lowered.hasPrefix("\(prefix).") || lowered.hasPrefix("\(prefix)_") {
+                return true
+            }
+        }
+        return false
     }
 
     private static func matchASCII(_ model: String) -> ModelFamily? {
@@ -150,11 +161,19 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
             guard let base = buf.baseAddress else { return .other }
             for i in 0..<n where base[i] >= 0x80 { return nil }
             var found: UInt8 = 0
-            // Bit flags: 1=opus, 2=sonnet, 4=fable, 8=neon, 16=carbon (precedence: lowest bit).
+            // Bit flags: 1=opus, 2=sonnet, 4=fable, 8=neon, 16=carbon, 32=gpt (precedence: lowest bit).
+            if n >= 2, (base[0] | 0x20) == 0x6F { // 'o' -> o1/o3/o4 reasoning models
+                let d = base[1]
+                if d == 0x31 || d == 0x33 || d == 0x34 {
+                    if n == 2 || base[2] == 0x2D || base[2] == 0x2E || base[2] == 0x5F {
+                        found |= 32
+                    }
+                }
+            }
             var i = 0
-            while i + 4 <= n {
+            while i + 3 <= n {
                 let c0 = base[i] | 0x20
-                if c0 == 0x6F { // 'o' -> opus
+                if c0 == 0x6F && i + 4 <= n { // 'o' -> opus
                     if (base[i + 1] | 0x20) == 0x70 && (base[i + 2] | 0x20) == 0x75 && (base[i + 3] | 0x20) == 0x73 {
                         return .opus
                     }
@@ -168,7 +187,7 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
                        (base[i + 3] | 0x20) == 0x6C && (base[i + 4] | 0x20) == 0x65 {
                         found |= 4
                     }
-                } else if c0 == 0x6E && (found & 14) == 0 { // 'n' -> neon
+                } else if c0 == 0x6E && (found & 14) == 0 && i + 4 <= n { // 'n' -> neon
                     if (base[i + 1] | 0x20) == 0x65 && (base[i + 2] | 0x20) == 0x6F && (base[i + 3] | 0x20) == 0x6E {
                         found |= 8
                     }
@@ -176,6 +195,19 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
                     if (base[i + 1] | 0x20) == 0x61 && (base[i + 2] | 0x20) == 0x72 &&
                        (base[i + 3] | 0x20) == 0x62 && (base[i + 4] | 0x20) == 0x6F && (base[i + 5] | 0x20) == 0x6E {
                         found |= 16
+                    } else if (found & 62) == 0 && i + 5 <= n &&
+                              (base[i + 1] | 0x20) == 0x6F && (base[i + 2] | 0x20) == 0x64 &&
+                              (base[i + 3] | 0x20) == 0x65 && (base[i + 4] | 0x20) == 0x78 {
+                        found |= 32 // codex
+                    }
+                } else if c0 == 0x63 && (found & 62) == 0 && i + 5 <= n { // 'c' -> codex (at last 5 bytes)
+                    if (base[i + 1] | 0x20) == 0x6F && (base[i + 2] | 0x20) == 0x64 &&
+                       (base[i + 3] | 0x20) == 0x65 && (base[i + 4] | 0x20) == 0x78 {
+                        found |= 32
+                    }
+                } else if c0 == 0x67 && (found & 62) == 0 { // 'g' -> gpt
+                    if (base[i + 1] | 0x20) == 0x70 && (base[i + 2] | 0x20) == 0x74 {
+                        found |= 32
                     }
                 }
                 i += 1
@@ -184,6 +216,7 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
             if (found & 4) != 0 { return .fable }
             if (found & 8) != 0 { return .neon }
             if (found & 16) != 0 { return .carbon }
+            if (found & 32) != 0 { return .gpt }
             return .other
         }
     }
@@ -195,6 +228,7 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
         case .fable: "Fable"
         case .neon: "Neon"
         case .carbon: "Carbon"
+        case .gpt: "GPT"
         case .other: "Other"
         }
     }

@@ -581,6 +581,21 @@ struct StatBatch {
         maxima[s] = max(maxima[s] ?? 0, value)
     }
 
+    /// Records a non-Claude model response (e.g. Codex) in hourly, response and max-context stats.
+    mutating func addResponse(day: String, provider: ProviderID, model: String, at timestamp: Date, tokens: TokenCounts) {
+        sums[slot(day, provider, model, StatKey.responses), default: 0] += 1
+        let hour = DayKey.hour(for: timestamp)
+        sums[slot(day, provider, model, StatKey.hour(hour)), default: 0] += 1
+        let total = tokens.total
+        if total != 0 {
+            sums[slot(day, provider, model, StatKey.hourTokens(hour)), default: 0] += total
+        }
+        let ctx = tokens.context
+        if ctx > 0 {
+            addMaximum(day: day, provider: provider, model: model, StatKey.contextMax, ctx)
+        }
+    }
+
     /// Adds a brand-new message's activity stats directly without allocating temporary dictionaries.
     mutating func addNewMessage(
         day: String, provider: ProviderID, model: String, stats m: MessageStats, tokens: TokenCounts

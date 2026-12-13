@@ -77,14 +77,14 @@ private final class FailedPricesProtocol: URLProtocol, @unchecked Sendable {
         #"{"input":2,"output":10,"tiers":[{"size":-1,"price":{"input":4,"output":20}}]}"#,
     ]
     for price in bad {
-        let data = Data("{\"format\":4,\"fetchedAt\":\(now),\"lastAttempt\":\(now),\"prices\":{\"claude\":{\"bad\":\(price),\"good\":{\"input\":2,\"output\":10}}}}".utf8)
+        let data = Data("{\"format\":5,\"fetchedAt\":\(now),\"lastAttempt\":\(now),\"prices\":{\"claude\":{\"bad\":\(price),\"good\":{\"input\":2,\"output\":10}}}}".utf8)
         try data.write(to: cache)
         let table = await PricingService(cacheURL: cache).current()
         #expect(table.price(provider: .claude, model: "bad") == nil)
         #expect(table.price(provider: .claude, model: "good")?.input == 2)
         #expect(table.fetchedAt == nil)
     }
-    try Data("{\"format\":4,\"fetchedAt\":\(now),\"prices\":{}}".utf8).write(to: cache)
+    try Data("{\"format\":5,\"fetchedAt\":\(now),\"prices\":{}}".utf8).write(to: cache)
     let empty = await PricingService(cacheURL: cache).current()
     #expect(empty.fetchedAt == nil)
 }

@@ -260,4 +260,173 @@ struct CodexTests {
         #expect(!unconfigured.isConfigured())
         await #expect(throws: ProviderError.notConfigured) { _ = try await unconfigured.fetch() }
     }
+
+    // MARK: Codex history & activity parsing
+
+    private func tokenCountLine(_ ts: String, total: (Int, Int, Int), last: (Int, Int, Int), cacheWrite: Int = 0) -> String {
+        """
+        {"timestamp":"\(ts)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":\(total.0),"cached_input_tokens":\(total.1),"output_tokens":\(total.2)},"last_token_usage":{"input_tokens":\(last.0),"cached_input_tokens":\(last.1),"cache_write_input_tokens":\(cacheWrite),"output_tokens":\(last.2)}}}}
+        """
+    }
+
+    private func codexLine(_ ts: String, _ type: String, _ payload: String) -> String {
+        #"{"timestamp":"\#(ts)","type":"\#(type)","payload":\#(payload)}"#
+    }
+
+    @Test func codexParserCountsTokensDeduplicatesRepeatsAndSkipsForkReplay() throws {
+        // Basic split of cached_input_tokens and repeated total deduplication.
+        var parser = CodexLogParser()
+        let lines = [
+            codexLine("2026-09-25T10:00:00.000Z", "session_meta", #"{"id":"a","timestamp":"2026-09-25T10:00:00.000Z","cwd":"/tmp/x"}"#),
+            codexLine("2026-09-25T10:00:01.000Z", "turn_context", #"{"cwd":"/tmp/x","model":"gpt-5.3-codex"}"#),
+            tokenCountLine("2026-09-25T10:00:05.000Z", total: (100, 60, 10), last: (100, 60, 10)),
+            tokenCountLine("2026-09-25T10:00:06.000Z", total: (100, 60, 10), last: (100, 60, 10)), // repeat
+            tokenCountLine("2026-09-25T10:00:07.000Z", total: (250, 100, 25), last: (150, 40, 15), cacheWrite: 10),
+        ]
+        let records = lines.compactMap { parser.consume(line: Data($0.utf8)) }
+        #expect(records.count == 2)
+        #expect(records[0].model == "gpt-5.3-codex")
+        #expect(records[0].tokens == TokenCounts(input: 40, output: 10, cacheWrite: 0, cacheRead: 60))
+        #expect(records[1].tokens == TokenCounts(input: 100, output: 15, cacheWrite: 10, cacheRead: 40))
+
+        // Fork replay: parent lines stamped at fork instant AND post-fork duplicate of parent total are skipped.
+        var fork = CodexLogParser()
+        let forkLines = [
+            codexLine("2026-09-25T10:00:00.100Z", "session_meta", #"{"id":"child","forked_from_id":"parent","timestamp":"2026-09-25T10:00:00.000Z"}"#),
+            codexLine("2026-09-25T10:00:00.100Z", "turn_context", #"{"model":"gpt-5.4"}"#),
+            tokenCountLine("2026-09-25T10:00:00.100Z", total: (1000, 0, 100), last: (1000, 0, 100)),
+            tokenCountLine("2026-09-25T10:00:00.100Z", total: (3000, 0, 300), last: (2000, 0, 200)),
+            tokenCountLine("2026-09-25T10:00:02.000Z", total: (3000, 0, 300), last: (2000, 0, 200)), // post-fork duplicate
+            tokenCountLine("2026-09-25T10:00:09.000Z", total: (3500, 100, 330), last: (500, 100, 30)),
+        ]
+        let forkRecords = forkLines.compactMap { fork.consume(line: Data($0.utf8)) }
+        #expect(forkRecords.count == 1)
+        #expect(forkRecords[0].model == "gpt-5.4")
+        #expect(forkRecords[0].tokens == TokenCounts(input: 400, output: 30, cacheRead: 100))
+
+        // State round-trip via both fast state encoding and Foundation Codable.
+        let fastBytes = parser.encodeState()
+        let fastDecoded = try #require(fastBytes.withUnsafeBytes { CodexLogParser.decodeState($0) })
+        #expect(fastDecoded == parser)
+        var resumed = try JSONDecoder().decode(CodexLogParser.self, from: JSONEncoder().encode(parser))
+        let dupAfterResume = resumed.consume(line: Data(tokenCountLine("2026-09-25T10:00:08.000Z", total: (250, 100, 25), last: (150, 40, 15)).utf8))
+        #expect(dupAfterResume == nil)
+        let nextAfterResume = resumed.consume(line: Data(tokenCountLine("2026-09-25T10:00:09.000Z", total: (300, 100, 30), last: (50, 0, 5)).utf8))
+        let afterResume = try #require(nextAfterResume)
+        #expect(afterResume.model == "gpt-5.3-codex" && afterResume.tokens.input == 50)
+    }
+
+    @Test func codexParserCountsActivityToolsEditsSpeedAndSuppressesSubagentAndFork() {
+        var parser = CodexLogParser()
+        var events: [StatEvent] = []
+        let patch = #"*** Begin Patch\n*** Add File: a.swift\n+one\n+two\n*** Update File: b.swift\n@@\n-old\n+new\n*** End Patch"#
+        let lines = [
+            codexLine("2026-09-25T10:00:00.000Z", "session_meta", #"{"id":"s","cwd":"/tmp"}"#),
+            codexLine("2026-09-25T10:00:01.000Z", "event_msg", #"{"type":"task_started","turn_id":"t"}"#),
+            codexLine("2026-09-25T10:00:02.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"UserMessage","id":"u"}}"#),
+            codexLine("2026-09-25T10:00:04.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"CommandExecution","id":"c","aggregated_output":"ok"}}"#),
+            codexLine("2026-09-25T10:00:05.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"Extension","id":"e","kind":"web.search","results":[]}}"#),
+            codexLine("2026-09-25T10:00:06.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"McpToolCall","id":"m"}}"#),
+            codexLine("2026-09-25T10:00:07.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"FileChange","changes":{"foo.swift":{"type":"add","content":"a\nb\n"},"bar.swift":{"type":"update","unified_diff":"--- a/bar.swift\n+++ b/bar.swift\n@@ -1 +1 @@\n-x\n+y\n+z\n"}}}}"#),
+            codexLine("2026-09-25T10:00:11.000Z", "token_usage_record", #"{"usage":{"input_tokens":100,"output_tokens":300}}"#),
+            codexLine("2026-09-25T10:00:12.000Z", "response_item", #"{"type":"custom_tool_call","name":"exec","input":"await Promise.all([a(), b()])"}"#),
+            codexLine("2026-09-25T10:00:13.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"ContextCompaction","id":"cc"}}"#),
+            codexLine("2026-09-25T10:00:14.000Z", "response_item", #"{"type":"function_call","name":"shell","arguments":"{}"}"#),
+            codexLine("2026-09-25T10:00:15.000Z", "response_item", #"{"type":"custom_tool_call","name":"apply_patch","input":"\#(patch)"}"#),
+            codexLine("2026-09-25T10:00:20.000Z", "event_msg", #"{"type":"task_complete","duration_ms":19000}"#),
+        ]
+        for line in lines { _ = parser.consume(line: Data(line.utf8)) { events.append($0) } }
+        var totals: [String: Int64] = [:]
+        for e in events { for (k, v) in e.values { totals[k, default: 0] += v } }
+        #expect(totals[StatKey.prompts] == 1)
+        #expect(totals[StatKey.tool("Shell")] == 2)
+        #expect(totals[StatKey.tool("Web")] == 1)
+        #expect(totals[StatKey.tool("MCP")] == 1)
+        #expect(totals[StatKey.tool("Edit")] == 2)
+        #expect(totals[StatKey.linesAdded] == 7)    // 2 (add) + 2 (update) + 3 (patch)
+        #expect(totals[StatKey.linesRemoved] == 2)  // 1 (update) + 1 (patch)
+        #expect(totals[StatKey.compactions] == 1)
+        #expect(totals[StatKey.parallel] == 1)
+        #expect(totals[StatKey.agentMillis] == 19_000)
+        #expect(totals[StatKey.speedTokens] == 300 && totals[StatKey.speedMillis] == 10_000 && totals[StatKey.speedSamples] == 1)
+
+        // Subagent suppresses prompts; fork replay suppresses pre-fork activity.
+        var sub = CodexLogParser()
+        var subEvents: [StatEvent] = []
+        _ = sub.consume(line: Data(codexLine("2026-09-25T10:00:00.000Z", "session_meta", #"{"id":"s","parent_thread_id":"p"}"#).utf8))
+        _ = sub.consume(line: Data(codexLine("2026-09-25T10:00:01.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"UserMessage"}}"#).utf8)) { subEvents.append($0) }
+        #expect(subEvents.isEmpty)
+
+        var fork = CodexLogParser()
+        var forkEvents: [StatEvent] = []
+        _ = fork.consume(line: Data(codexLine("2026-09-25T10:00:10.000Z", "session_meta", #"{"id":"f","forked_from_id":"p"}"#).utf8))
+        _ = fork.consume(line: Data(codexLine("2026-09-25T10:00:10.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"CommandExecution"}}"#).utf8)) { forkEvents.append($0) }
+        _ = fork.consume(line: Data(codexLine("2026-09-25T10:00:30.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"CommandExecution"}}"#).utf8)) { forkEvents.append($0) }
+        #expect(forkEvents.count == 1)
+    }
+
+    @Test func codexIngestIsIncrementalRewriteSafeAndZeroCostWhenAbsent() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-codex-ingest-\(UUID().uuidString)")
+        let sessions = dir.appendingPathComponent("sessions/2026/09/25")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try UsageStore(path: dir.appendingPathComponent("usage.sqlite"))
+
+        // Absent Codex folders: codexLogRoots is empty and ingestCodex does zero work.
+        let emptyHome = dir.appendingPathComponent("no-codex")
+        try FileManager.default.createDirectory(at: emptyHome, withIntermediateDirectories: true)
+        #expect(Paths.codexLogRoots(home: emptyHome, env: [:]).isEmpty)
+        let emptyResult = try await store.ingestCodex(roots: [])
+        #expect(emptyResult.filesScanned == 0 && emptyResult.bytesRead == 0 && emptyResult.recordsAdded == 0)
+
+        // Initial ingest with one response and one tool call.
+        let file = sessions.appendingPathComponent("rollout-1.jsonl")
+        let initialLines = [
+            codexLine("2026-09-25T10:00:00.000Z", "session_meta", #"{"id":"s1"}"#),
+            codexLine("2026-09-25T10:00:01.000Z", "turn_context", #"{"model":"gpt-5.3-codex"}"#),
+            codexLine("2026-09-25T10:00:03.000Z", "event_msg", #"{"type":"item_completed","item":{"type":"CommandExecution"}}"#),
+            tokenCountLine("2026-09-25T10:00:05.000Z", total: (100, 20, 10), last: (100, 20, 10)),
+        ].joined(separator: "\n") + "\n"
+        try initialLines.write(to: file, atomically: true, encoding: .utf8)
+
+        let sessionsRoot = dir.appendingPathComponent("sessions")
+        var r = try await store.ingestCodex(roots: [sessionsRoot])
+        #expect(r.filesScanned == 1 && r.recordsAdded == 1)
+
+        // Unchanged file is skipped completely.
+        r = try await store.ingestCodex(roots: [sessionsRoot])
+        #expect(r.filesScanned == 0 && r.recordsAdded == 0)
+
+        // Append a new response + partial trailing line: only the complete line counts.
+        let secondLine = tokenCountLine("2026-09-25T10:00:09.000Z", total: (180, 20, 15), last: (80, 0, 5))
+        let fh = try FileHandle(forWritingTo: file)
+        try fh.seekToEnd()
+        try fh.write(contentsOf: Data((secondLine + "\n{\"partial").utf8))
+        try fh.close()
+        r = try await store.ingestCodex(roots: [sessionsRoot])
+        #expect(r.filesScanned == 1 && r.recordsAdded == 1)
+
+        // Atomic rewrite (new inode!) with the same prefix + one brand-new response: must NOT double count prefix or tool call.
+        let thirdLine = tokenCountLine("2026-09-25T10:00:15.000Z", total: (230, 20, 25), last: (50, 0, 10))
+        try (initialLines + secondLine + "\n" + thirdLine + "\n").write(to: file, atomically: true, encoding: .utf8)
+        r = try await store.ingestCodex(roots: [sessionsRoot])
+        #expect(r.filesScanned == 1 && r.recordsAdded == 1)
+
+        let rows = try await store.daily(since: "2026-01-01")
+        #expect(rows.count == 1)
+        #expect(rows[0].provider == .codex && rows[0].model == "gpt-5.3-codex")
+        #expect(rows[0].tokens == TokenCounts(input: 210, output: 25, cacheRead: 20))
+
+        let stats = try await store.stats(since: "2026-01-01")
+        #expect(stats.first { $0.key == StatKey.tool("Shell") }?.value == 1)
+        #expect(stats.first { $0.key == StatKey.responses }?.value == 3)
+
+        // Pricing: models.dev openai provider prices Codex models.
+        let modelsDev = Data(#"{"openai":{"models":{"gpt-5.3-codex":{"cost":{"input":2.5,"output":10,"cache_read":0.25}}}}}"#.utf8)
+        let prices = try PriceTable.parse(modelsDev, fetchedAt: Date())
+        let cost = try #require(prices.cost(rows[0]))
+        let expected = (210 * 2.5 + 25 * 10 + 20 * 0.25) / 1_000_000.0
+        #expect(abs(cost - expected) < 1e-12)
+    }
 }

@@ -134,11 +134,7 @@ extension Gauge {
 
     /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, OpenAI's, or Google's.
     @MainActor var accent: UInt32 {
-        switch id {
-        case "claude": Preferences.shared.palette.hex(.opus)
-        case "codex": 0x68C39F
-        default: Preferences.shared.palette.hex(.neon)
-        }
+        Preferences.shared.palette.hex(id == "claude" ? .opus : id == "codex" ? .gpt : .neon)
     }
 }
 

@@ -153,7 +153,12 @@ private func makeGauge(
     #expect(ModelFamily(model: "claude-fable-5-2") == .fable)
     #expect(ModelFamily(model: "gemini-4-neon") == .neon)
     #expect(ModelFamily(model: "gemini-4-carbon") == .carbon)
-    #expect(ModelFamily(model: "gpt-x") == .other)
+    #expect(ModelFamily(model: "gpt-5.3-codex") == .gpt)
+    #expect(ModelFamily(model: "gpt-5.4") == .gpt)
+    #expect(ModelFamily(model: "codex-mini-latest") == .gpt)
+    #expect(ModelFamily(model: "o3") == .gpt)
+    #expect(ModelFamily(model: "o4-mini") == .gpt)
+    #expect(ModelFamily(model: "mystery-model") == .other)
 }
 
 @Test func headlineSpeaksUpOnlyWhenSomethingIsPressing() {
@@ -1333,4 +1338,120 @@ private struct StubUsageProvider: UsageProvider {
     #expect(twoGauge.hasSecondary)
     #expect(twoGauge.fiveHour.windowLabel == "5 hours" && twoGauge.fiveHour.used == 0.15)
     #expect(twoGauge.week.windowLabel == "30 days" && twoGauge.week.used == 0.50)
+}
+
+@Test func lagoonAndOrchidKeepEveryModelPairApartForColorBlindEyes() {
+    func srgbToLin(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    func linRGB(_ hex: UInt32) -> (Double, Double, Double) {
+        (srgbToLin(Double((hex >> 16) & 0xFF) / 255),
+         srgbToLin(Double((hex >> 8) & 0xFF) / 255),
+         srgbToLin(Double(hex & 0xFF) / 255))
+    }
+    func matmul(_ m: [[Double]], _ v: (Double, Double, Double)) -> (Double, Double, Double) {
+        func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }
+        return (
+            clamp(m[0][0] * v.0 + m[0][1] * v.1 + m[0][2] * v.2),
+            clamp(m[1][0] * v.0 + m[1][1] * v.1 + m[1][2] * v.2),
+            clamp(m[2][0] * v.0 + m[2][1] * v.1 + m[2][2] * v.2))
+    }
+    func lab(_ rgb: (Double, Double, Double)) -> (Double, Double, Double) {
+        let x = 0.4124564 * rgb.0 + 0.3575761 * rgb.1 + 0.1804375 * rgb.2
+        let y = 0.2126729 * rgb.0 + 0.7151522 * rgb.1 + 0.0721750 * rgb.2
+        let z = 0.0193339 * rgb.0 + 0.1191920 * rgb.1 + 0.9503041 * rgb.2
+        func f(_ t: Double) -> Double { t > 0.008856 ? cbrt(t) : 7.787 * t + 16.0 / 116.0 }
+        let fx = f(x / 0.95047), fy = f(y), fz = f(z / 1.08883)
+        return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+    }
+    func deltaE2000(_ p1: (Double, Double, Double), _ p2: (Double, Double, Double)) -> Double {
+        let (L1, a1, b1) = p1, (L2, a2, b2) = p2
+        let avgL = (L1 + L2) / 2
+        let C1 = hypot(a1, b1), C2 = hypot(a2, b2), avgC = (C1 + C2) / 2
+        let avgC7 = pow(avgC, 7)
+        let G = 0.5 * (1 - sqrt(avgC7 / (avgC7 + pow(25.0, 7))))
+        let a1p = a1 * (1 + G), a2p = a2 * (1 + G)
+        let C1p = hypot(a1p, b1), C2p = hypot(a2p, b2), avgCp = (C1p + C2p) / 2
+        var h1p = atan2(b1, a1p) * 180 / .pi; if h1p < 0 { h1p += 360 }
+        var h2p = atan2(b2, a2p) * 180 / .pi; if h2p < 0 { h2p += 360 }
+        let dLp = L2 - L1, dCp = C2p - C1p
+        let dhp: Double, avgHp: Double
+        if C1p * C2p == 0 {
+            dhp = 0; avgHp = h1p + h2p
+        } else {
+            let dh = h2p - h1p
+            dhp = abs(dh) <= 180 ? dh : (dh > 180 ? dh - 360 : dh + 360)
+            avgHp = abs(h1p - h2p) <= 180 ? (h1p + h2p) / 2 : (h1p + h2p < 360 ? (h1p + h2p + 360) / 2 : (h1p + h2p - 360) / 2)
+        }
+        let dHp = 2 * sqrt(C1p * C2p) * sin(dhp * .pi / 360)
+        let T = 1 - 0.17 * cos((avgHp - 30) * .pi / 180)
+            + 0.24 * cos(2 * avgHp * .pi / 180)
+            + 0.32 * cos((3 * avgHp + 6) * .pi / 180)
+            - 0.20 * cos((4 * avgHp - 63) * .pi / 180)
+        let SL = 1 + (0.015 * pow(avgL - 50, 2)) / sqrt(20 + pow(avgL - 50, 2))
+        let SC = 1 + 0.045 * avgCp
+        let SH = 1 + 0.015 * avgCp * T
+        let dTheta = 30 * exp(-pow((avgHp - 275) / 25, 2))
+        let avgCp7 = pow(avgCp, 7)
+        let RC = 2 * sqrt(avgCp7 / (avgCp7 + pow(25.0, 7)))
+        let RT = -RC * sin(2 * dTheta * .pi / 180)
+        return sqrt(pow(dLp / SL, 2) + pow(dCp / SC, 2) + pow(dHp / SH, 2) + RT * (dCp / SC) * (dHp / SH))
+    }
+
+    // Machado 2009 severity=1.0 CVD simulation matrices in linear RGB.
+    let matrices: [(String, [[Double]]?, Double)] = [
+        ("normal", nil, 18.0),
+        ("protan", [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]], 11.5),
+        ("deutan", [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]], 9.4),
+        ("tritan", [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]], 8.5),
+    ]
+
+    let families = ModelFamily.allCases.filter { $0 != .other }
+    // Every palette maps all model families cleanly.
+    for palette in Palette.allCases {
+        #expect(Set(families.map { palette.hex($0) }).count == families.count)
+    }
+
+    for palette in [Palette.lagoon, Palette.orchid] {
+        let lins = families.map { linRGB(palette.hex($0)) }
+        for (mode, matrix, threshold) in matrices {
+            let labs = lins.map { rgb in lab(matrix.map { m in matmul(m, rgb) } ?? rgb) }
+            for i in 0..<labs.count {
+                for j in (i + 1)..<labs.count {
+                    let d = deltaE2000(labs[i], labs[j])
+                    #expect(d >= threshold, "\(palette.name) \(mode) pair (\(families[i].name), \(families[j].name)) dE2000=\(d) < \(threshold)")
+                }
+            }
+        }
+    }
+}
+
+@Test func dashboardLoaderAggregatesCodexIntoGPTFamily() {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "UTC")!
+    let now = Date(timeIntervalSince1970: 1_774_008_000) // 2026-03-20T12:00:00Z
+    let today = DayKey.string(for: now, calendar: cal)
+
+    let prices = PriceTable(prices: [
+        .claude: ["claude-sonnet-4-6": ModelPrice(input: 3, output: 15)],
+        .codex: ["gpt-5.4": ModelPrice(input: 2.5, output: 15, cacheRead: 0.25)],
+    ], fetchedAt: now)
+    let usage = [
+        DailyUsage(day: today, provider: .claude, model: "claude-sonnet-4-6", tokens: TokenCounts(input: 1000, output: 500)),
+        DailyUsage(day: today, provider: .codex, model: "gpt-5.4", tokens: TokenCounts(input: 2000, output: 1000, cacheRead: 4000)),
+    ]
+    let stats = [
+        DailyStat(day: today, provider: .codex, model: "gpt-5.4", key: StatKey.hourTokens(10), value: 7000),
+        DailyStat(day: today, provider: .codex, model: "gpt-5.4", key: StatKey.tool("shell"), value: 3),
+        DailyStat(day: today, provider: .codex, model: "gpt-5.4", key: StatKey.linesAdded, value: 42),
+    ]
+
+    let data = DashboardLoader.build(usage: usage, stats: stats, prices: prices, range: .week, now: now, calendar: cal)
+    let gpt = data.days.last?.models[.gpt]
+    #expect(gpt != nil)
+    #expect(gpt?.tokens == 7000)
+    #expect(gpt?.toolCalls == 3)
+    #expect(gpt?.linesAdded == 42)
+    #expect(gpt?.hours[10] == 7000)
+    #expect(abs((gpt?.cost ?? 0) - 0.021) < 1e-9)
+    #expect(data.days.last?.models[.sonnet]?.tokens == 1500)
+    #expect(!data.hasUnpriced)
 }
