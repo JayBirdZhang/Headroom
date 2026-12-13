@@ -18,7 +18,7 @@ APP="$WORK/installed/Headroom.app"
 SERVER="" STARTED=""
 stop() { printf 'error: %s\n' "$1" >&2; exit 1; }
 # Only what runs from this test's own folder, and one at a time.
-running() { ps -axo pid=,comm= | awk -v path="$APP/Contents/MacOS/Headroom-app" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == path) print pid }'; }
+running() { ps -axwwo pid=,comm= | awk -v path="$APP/Contents/MacOS/Headroom-app" '{ pid = $1; sub(/^ *[0-9]+ /, ""); if ($0 == path) print pid }'; }
 quit() { local pid; for pid in $(running) $STARTED; do kill "$pid" 2>/dev/null || true; done; STARTED=""; }
 clean() {
   quit
