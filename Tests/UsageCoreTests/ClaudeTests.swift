@@ -6,10 +6,13 @@ import Testing
 // MARK: Provider metadata
 
 @Test func providerMetadataMatchesSpec() {
-    #expect(ProviderID.allCases == [.claude, .gemini, .antigravity])
+    #expect(ProviderID.allCases == [.claude, .codex, .gemini, .antigravity])
     #expect(ProviderID.claude.displayName == "Claude")
     #expect(ProviderID.claude.cliCommand == "claude")
     #expect(ProviderID.claude.hasActivity)
+    #expect(ProviderID.codex.displayName == "Codex")
+    #expect(ProviderID.codex.cliCommand == "codex")
+    #expect(ProviderID.codex.loginHint == "run `codex` once to refresh")
     #expect(ProviderID.gemini.displayName == "Gemini")
     #expect(ProviderID.gemini.cliCommand == nil)
     #expect(ProviderID.gemini.loginHint == "sign in at gemini.google.com")

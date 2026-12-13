@@ -117,7 +117,7 @@ final class UsageModel {
         _ limits: LimitCache,
         onGeminiAccount: @escaping @Sendable (GeminiAppProvider.Account) -> Void
     ) -> [(any UsageProvider, TimeInterval)] {
-        var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (AntigravityProvider(), 300)]
+        var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (CodexProvider(), 60), (AntigravityProvider(), 300)]
         if limits.usesGemini {
             let gemini: any UsageProvider = limits.geminiUsesBrowser == true ? GeminiAppProvider(known: limits.geminiAccount, found: onGeminiAccount) : GeminiSessionProvider()
             providers.append((gemini, 120))
@@ -447,6 +447,7 @@ struct LimitCache: Codable {
         var id: String
         var provider: ProviderID
         var name: String
+        var isBeta = false
     }
 
     /// The 400pt glance fits 3 full 110pt gauges cleanly without shrinking rings or clipping reset times.
@@ -454,6 +455,7 @@ struct LimitCache: Codable {
 
     static let sources = [
         Source(id: "claude", provider: .claude, name: "Claude"),
+        Source(id: "codex", provider: .codex, name: "Codex", isBeta: true),
         Source(id: "gemini", provider: .gemini, name: "Gemini"),
         Source(id: "antigravity", provider: .antigravity, name: "Antigravity"),
     ]
@@ -534,26 +536,54 @@ struct LimitCache: Codable {
     }
 
     private func gauge(_ source: Source, now: Date) -> Gauge {
-        func limit(_ window: String, _ kind: Limit.Window, name: String? = nil) -> Limit {
-            Self.limit(snapshots[source.provider], window: window, kind, name: name ?? source.name, id: "\(source.id).\(window)", now: now)
+        let snapshot = snapshots[source.provider]
+        let mainWindows = (snapshot?.windows ?? [])
+            .filter { !$0.isModelSpecific }
+            .sorted { ($0.durationSeconds ?? .max) < ($1.durationSeconds ?? .max) }
+
+        let primary: Limit
+        let secondary: Limit
+        let hasSecondary: Bool
+        if mainWindows.count >= 2, let snapshot {
+            primary = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now)
+            secondary = Self.limit(snapshot, window: mainWindows[1], name: source.name, id: "\(source.id).\(mainWindows[1].id)", now: now)
+            hasSecondary = true
+        } else if mainWindows.count == 1, let snapshot {
+            let only = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now)
+            primary = only
+            secondary = only.window == .week ? only : Limit(id: "\(source.id).weekly", name: source.name, window: .week)
+            hasSecondary = false
+        } else {
+            primary = Limit(id: "\(source.id).session", name: source.name, window: .fiveHour)
+            secondary = Limit(id: "\(source.id).weekly", name: source.name, window: .week)
+            hasSecondary = true
         }
+
         var gauge = Gauge(
-            id: source.id, name: source.name, fiveHour: limit("session", .fiveHour), week: limit("weekly", .week),
-            problem: problems[source.provider], fetchedAt: snapshots[source.provider]?.fetchedAt)
+            id: source.id, name: source.name, fiveHour: primary, week: secondary, hasSecondary: hasSecondary,
+            problem: problems[source.provider], fetchedAt: snapshot?.fetchedAt)
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
-            gauge.others = [limit("third-party-weekly", .week, name: "Claude in Antigravity"), limit("third-party-session", .fiveHour, name: "Claude in Antigravity")]
+            func named(_ windowID: String, _ kind: Limit.Window) -> Limit {
+                if let snapshot, let w = snapshot.windows.first(where: { $0.id == windowID }) {
+                    return Self.limit(snapshot, window: w, name: "Claude in Antigravity", id: "\(source.id).\(windowID)", now: now)
+                }
+                return Limit(id: "\(source.id).\(windowID)", name: "Claude in Antigravity", window: kind)
+            }
+            gauge.others = [named("third-party-weekly", .week), named("third-party-session", .fiveHour)]
         }
         // A failed refresh shouldn't hide a recent number.
-        if let read = snapshots[source.provider]?.fetchedAt, now.timeIntervalSince(read) < 1800 { gauge.problem = nil }
+        if let read = snapshot?.fetchedAt, now.timeIntervalSince(read) < 1800 { gauge.problem = nil }
         return gauge
     }
 
-    private static func limit(_ snapshot: ProviderSnapshot?, window id: String, _ kind: Limit.Window, name: String, id limitID: String, now: Date) -> Limit {
-        var limit = Limit(id: limitID, name: name, window: kind)
-        guard let snapshot, let window = snapshot.windows.first(where: { $0.id == id }) else { return limit }
-        // A five-hour window only starts with the next message, so once the old one is over nothing is
-        // used. A week's old number is simply wrong, so show none until the next reading.
+    private static func limit(_ snapshot: ProviderSnapshot, window: LimitWindow, name: String, id limitID: String, now: Date) -> Limit {
+        let isLong = (window.durationSeconds ?? 0) >= 86400 || window.kind == .weekly
+        let kind: Limit.Window = isLong ? .week : .fiveHour
+        let label = When.windowLabel(durationSeconds: window.durationSeconds)
+        var limit = Limit(id: limitID, name: name, window: kind, label: label)
+        // A short window only starts with the next message, so once the old one is over nothing is
+        // used. A multi-day window's old number is simply wrong, so show none until the next reading.
         if let resets = window.resetsAt, resets <= now {
             if kind == .fiveHour { limit.used = 0 }
             return limit
@@ -563,7 +593,7 @@ struct LimitCache: Codable {
         guard let resets = window.resetsAt, let length = window.durationSeconds.map(TimeInterval.init), length > 0 else { return limit }
         let pace = 1 - resets.timeIntervalSince(snapshot.fetchedAt) / length
         if (0...1).contains(pace) { limit.pace = pace }
-        // The first busy minutes of a window always look like trouble.
+        // The first busy minutes of a short window always look like trouble.
         if window.usedPercent >= (kind == .fiveHour ? 25 : 0), let out = window.runOutTime(asOf: snapshot.fetchedAt),
            out > now, window.runsOutBeforeReset(out), window.usedPercent - pace * 100 > LimitWindow.onPaceMargin {
             limit.runsOutAt = out

@@ -113,7 +113,8 @@ extension Limit {
 extension Gauge {
     /// The time left that matters: until a limit runs out, or until it starts over.
     func status(week isWeek: Bool, now: Date = Date()) -> String {
-        let limit = isWeek ? week : fiveHour
+        let showsSecondary = isWeek && hasSecondary
+        let limit = showsSecondary ? week : fiveHour
         if let problem {
             if limit.used != nil, let fetchedAt, now.timeIntervalSince(fetchedAt) >= 1800 {
                 return "\(problem.staleLabel) · \(When.shortAgo(fetchedAt, now: now))"
@@ -122,8 +123,8 @@ extension Gauge {
         }
         guard limit.used != nil else { return "Reading" }
         if limit.isUsedUp { return limit.resetsAt.map { "Back in \(When.left(until: $0, now: now))" } ?? "Used up" }
-        // The week says only when it's back: the pace mark already shows whether it will last.
-        if !isWeek, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
+        // The secondary window says only when it's back: the pace mark already shows whether it will last.
+        if !showsSecondary, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
         return limit.resetsAt.map { "Resets in \(When.left(until: $0, now: now))" } ?? "Not started"
     }
 
@@ -131,8 +132,14 @@ extension Gauge {
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
 
-    /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, or Google's.
-    @MainActor var accent: UInt32 { Preferences.shared.palette.hex(id == "claude" ? .opus : .neon) }
+    /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, OpenAI's, or Google's.
+    @MainActor var accent: UInt32 {
+        switch id {
+        case "claude": Preferences.shared.palette.hex(.opus)
+        case "codex": 0x68C39F
+        default: Preferences.shared.palette.hex(.neon)
+        }
+    }
 }
 
 struct GaugeRow: View {
@@ -165,7 +172,8 @@ struct GaugeColumn: View {
 
     static let size: CGFloat = 104
 
-    private var limit: Limit { isWeek ? gauge.week : gauge.fiveHour }
+    private var showsSecondary: Bool { isWeek && gauge.hasSecondary }
+    private var limit: Limit { showsSecondary ? gauge.week : gauge.fiveHour }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -176,31 +184,32 @@ struct GaugeColumn: View {
                 }
             }
             .frame(width: 110, height: Self.size)
-            .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
+            .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: showsSecondary)
             VStack(spacing: 1) {
                 Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                Text(gauge.status(week: isWeek)).font(.system(size: 11)).foregroundStyle(gauge.problem == nil && (isWeek ? limit.isUsedUp : limit.needsAttention) ? Surface.warning : Surface.secondary)
+                Text(gauge.status(week: isWeek)).font(.system(size: 11)).foregroundStyle(gauge.problem == nil && (showsSecondary ? limit.isUsedUp : limit.needsAttention) ? Surface.warning : Surface.secondary)
             }
             .padding(.top, 8)
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(gauge.name)
-        .accessibilityValue("\(gauge.fiveHour.percent) of five hours used, \(gauge.status(week: false)). \(gauge.week.percent) of the week, \(gauge.status(week: true))"
+        .accessibilityValue("\(gauge.fiveHour.percent) of \(gauge.fiveHour.windowLabel.lowercased()) used, \(gauge.status(week: false))"
+            + (gauge.hasSecondary ? ". \(gauge.week.percent) of \(gauge.week.windowLabel.lowercased()), \(gauge.status(week: true))" : "")
             + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? ""))
     }
 
     private func peak(of count: Int) -> Peak? {
-        guard isWeek, isFilled, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
+        guard showsSecondary, isFilled, let claude = gauge.claudeWeek, claude.lit(of: count) > 0 else { return nil }
         return Peak(segment: claude.lit(of: count) - 1, color: Color(hex: Preferences.shared.palette.hex(.opus)))
     }
 
-    private var window: some View { Text(isWeek ? "Week" : "5 hours").font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
+    private var window: some View { Text(limit.windowLabel).font(.system(size: 11, weight: showsSecondary ? .semibold : .regular)).foregroundStyle(showsSecondary ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, peak: peak(of: RingTicks.count))
+        return RingTicks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: showsSecondary ? 1 : 0, accent: gauge.accent, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
             .overlay { VStack(spacing: 1) { percent(16); window } }
@@ -215,7 +224,7 @@ struct GaugeColumn: View {
                 .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, peak: peak(of: MeterBlocks.count))
+            MeterBlocks(level: isFilled ? Double(lit) : 0, pace: limit.pace, week: showsSecondary ? 1 : 0, accent: gauge.accent, peak: peak(of: MeterBlocks.count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)

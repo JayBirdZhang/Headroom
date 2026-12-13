@@ -1211,7 +1211,7 @@ private struct StubUsageProvider: UsageProvider {
     })
     model.detectProviders()
     #expect(model.foundSources.map(\.id) == ["claude"])
-    #expect(model.otherSources.map(\.id) == ["gemini", "antigravity"])
+    #expect(model.otherSources.map(\.id) == ["codex", "gemini", "antigravity"])
     #expect(model.visibleGauges.map(\.id) == ["claude"])
 
     // Simulate user getting signed out later: no longer detected, but still in everFound.
@@ -1260,4 +1260,77 @@ private struct StubUsageProvider: UsageProvider {
     prefs.gaugeOrder = ["d", "b", "c", "a"]
     let demoModel = UsageModel(showing: four)
     #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c"])
+}
+
+@Test func flexibleWindowsLabelTruthfullyAndNeverStickOnReading() throws {
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+
+    // Truthful window labels.
+    #expect(When.windowLabel(durationSeconds: 5 * 3600) == "5 hours")
+    #expect(When.windowLabel(durationSeconds: 7 * 86400) == "Week")
+    #expect(When.windowLabel(durationSeconds: 30 * 86400) == "30 days")
+    #expect(When.windowLabel(durationSeconds: 86400) == "1 day")
+    #expect(When.windowLabel(durationSeconds: 3 * 3600) == "3 hours")
+    #expect(When.windowLabel(durationSeconds: 3600) == "1 hour")
+    #expect(When.windowLabel(durationSeconds: nil) == "Limit")
+
+    // Codex is marked Beta in Settings sources.
+    let codexSource = try #require(LimitCache.sources.first { $0.provider == .codex })
+    #expect(codexSource.isBeta)
+    #expect(LimitCache.sources.filter { $0.provider != .codex }.allSatisfy { !$0.isBeta })
+
+    // 1. 30-day-only Codex plan: shows 30 days immediately, never "Reading", warns truthfully.
+    var monthly = LimitCache()
+    monthly.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Free",
+        windows: [LimitWindow(id: "primary", title: "30-day", usedPercent: 80, resetsAt: now + 15 * 86400, durationSeconds: 30 * 86400)],
+        fetchedAt: now)
+    let monthlyGauge = try #require(monthly.gauges(now: now).first)
+    #expect(!monthlyGauge.hasSecondary)
+    #expect(monthlyGauge.fiveHour.used == 0.8)
+    #expect(monthlyGauge.fiveHour.windowLabel == "30 days")
+    #expect(monthlyGauge.status(week: false, now: now) != "Reading")
+    #expect(monthlyGauge.status(week: true, now: now) == monthlyGauge.status(week: false, now: now))
+    let monthlyHeadline = Headline.make([monthlyGauge], now: now)
+    #expect(monthlyHeadline.subject == "Codex's 30 days")
+    let monthlyAlerts = Alerts.due([monthlyGauge], sent: [:])
+    #expect(monthlyAlerts.count == 1)
+    #expect(Alerts.text(for: monthlyAlerts[0].0, now: now).body.contains("30 days limit"))
+
+    // 2. Weekly-only Codex plan: shows Week in primary position, never "Reading".
+    var weeklyOnly = LimitCache()
+    weeklyOnly.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Plus",
+        windows: [LimitWindow(id: "weekly", title: "Weekly", usedPercent: 45, resetsAt: now + 4 * 86400, durationSeconds: 7 * 86400)],
+        fetchedAt: now)
+    let weeklyGauge = try #require(weeklyOnly.gauges(now: now).first)
+    #expect(!weeklyGauge.hasSecondary)
+    #expect(weeklyGauge.fiveHour.used == 0.45 && weeklyGauge.fiveHour.windowLabel == "Week")
+    #expect(weeklyGauge.status(week: false, now: now) == "Resets in 4 days")
+
+    // 3. 5-hour-only Codex plan: shows 5 hours, hovering does not flip to a blank "Reading" gauge.
+    var fiveOnly = LimitCache()
+    fiveOnly.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Team",
+        windows: [LimitWindow(id: "session", title: "5-hour", usedPercent: 30, resetsAt: now + 2 * 3600, durationSeconds: 5 * 3600)],
+        fetchedAt: now)
+    let fiveGauge = try #require(fiveOnly.gauges(now: now).first)
+    #expect(!fiveGauge.hasSecondary)
+    #expect(fiveGauge.fiveHour.used == 0.3 && fiveGauge.fiveHour.windowLabel == "5 hours")
+    #expect(fiveGauge.status(week: true, now: now) == "Resets in 2 hr")
+    #expect(Headline.make([fiveGauge], now: now).isEmpty)
+
+    // 4. 5-hour + 30-day plan: primary is 5 hours, secondary is 30 days.
+    var twoWindow = LimitCache()
+    twoWindow.snapshots[.codex] = ProviderSnapshot(
+        provider: .codex, plan: "Pro",
+        windows: [
+            LimitWindow(id: "secondary", title: "30-day", usedPercent: 50, resetsAt: now + 20 * 86400, durationSeconds: 30 * 86400),
+            LimitWindow(id: "session", title: "5-hour", usedPercent: 15, resetsAt: now + 3 * 3600, durationSeconds: 5 * 3600),
+        ],
+        fetchedAt: now)
+    let twoGauge = try #require(twoWindow.gauges(now: now).first)
+    #expect(twoGauge.hasSecondary)
+    #expect(twoGauge.fiveHour.windowLabel == "5 hours" && twoGauge.fiveHour.used == 0.15)
+    #expect(twoGauge.week.windowLabel == "30 days" && twoGauge.week.used == 0.50)
 }
