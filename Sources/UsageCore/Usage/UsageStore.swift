@@ -162,7 +162,7 @@ public actor UsageStore {
         }
 
         let batchSize = 200
-        nonisolated(unsafe) let readBuffer = JSONLReader.Buffer()
+        let readBuffer = JSONLReader.Buffer()
         var index = 0
         while index < changed.count {
             let files = changed[index..<min(index + batchSize, changed.count)]
@@ -303,7 +303,7 @@ public actor UsageStore {
         }
         var known: KnownIDs?
         let batchSize = 200
-        nonisolated(unsafe) let readBuffer = JSONLReader.Buffer()
+        let readBuffer = JSONLReader.Buffer()
         var index = 0
         while index < changed.count {
             let files = changed[index..<min(index + batchSize, changed.count)]
@@ -1526,7 +1526,8 @@ enum JSONLReader {
     static let maxLineBytes = 1024 * 1024
 
     /// Reusable scratch buffer so multi-file ingestion doesn't allocate/free 2 MB per file.
-    final class Buffer {
+    /// Each import makes its own and reads one file at a time, so it's never used from two places.
+    final class Buffer: @unchecked Sendable {
         let pointer: UnsafeMutableRawPointer
         let capacity: Int
 
