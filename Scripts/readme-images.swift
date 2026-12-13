@@ -139,5 +139,6 @@ MainActor.assumeIsolated {
     save(Tile(name: "glance-rings-makers"), "glance-rings")
     save(Tile(name: "glance-full-meters-makers"), "glance-warning")
     save(Tile(name: "week-antigravity-meters"), "glance-week")
+    save(Tile(name: "one-claude-meters"), "glance-one")
     save(Palettes(), "palettes")
 }
