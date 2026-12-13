@@ -60,6 +60,10 @@ final class Updates {
         self.version = version
         self.build = build
         isAutomatic = UserDefaults.standard.object(forKey: "updatesAutomatically") as? Bool ?? true
+        // Any window, as Gemini's sign-in has no other way to say that it closed.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installIfClosed() }
+        }
         schedule()
     }
 
@@ -173,7 +177,7 @@ final class Updates {
         }
     }
 
-    /// Called whenever the glance or a window closes.
+    /// Called whenever the glance closes, and after every window.
     func installIfClosed() {
         guard case .ready = state else { return }
         // Once the window that's closing is gone.

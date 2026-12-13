@@ -113,7 +113,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.isDashboardOpen = false
         }
         DispatchQueue.main.async { malloc_zone_pressure_relief(nil, 0) }
-        updates?.installIfClosed()
     }
 
     // MARK: Menus
