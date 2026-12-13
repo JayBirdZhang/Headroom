@@ -15,15 +15,19 @@ something to match. A better idea beats it: try the idea, look at it, then updat
   unlit tiles (`Tile`, `Surface.unlit`). Their corners come from GitHub's contribution graph: about a fifth
   of the short side, two points at most.
 - **Crisp corners for what's measured, round ones for what you press.**
-- **The glance is white until you point.** White is the five hours. The week takes its supplier's color, orange for
-  Claude and blue for Google in the Makers palette. Coral is a limit that runs out early or is used up. Which models
-  used a limit isn't its business.
+- **The glance is white until you point — unless there's one app.** White is the five hours. The week takes its
+  supplier's color, orange for Claude and blue for Google in the Makers palette. With one app, five hours and the
+  week stand side by side under its single name (and in the launch greeting and Settings preview too), keeping the
+  400 pt width so the Dashboard button always clears the notch. Coral is a limit that runs out early or is used up.
+  Which models used a limit isn't its business.
 - **In the dashboard color mostly names a model.** A green and red mark lines added and removed. The rest is
   white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
-- **Words only when they help, and only once.** A five-hour limit in trouble says so under its gauge. The week
-  is out of view, so the glance grows a sentence when one is used up or will be too soon. Resting on a gauge shows
-  the week and when it resets, because the pace mark already says whether it will last.
+- **Words only when they help, and only once.** A five-hour limit in trouble says so under its gauge. With two or
+  more apps the week is out of view, so the glance grows a sentence when one is used up or will be too soon; resting
+  on a gauge shows the week and when it resets, because the pace mark already says whether it will last. With one app
+  the week is in view, so there is no top sentence and the week carries its own warning or reset time (sharing one
+  line when both say the same thing, such as "Sign in" or "Reading").
 - **A button with words is filled in,** and lights up only while it's pointed at.
 - **Buttons beside the notch.** That row is there anyway, so the panel needs no other, and the edge of the
   screen stops the pointer on them.
@@ -32,7 +36,7 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **Quick motion.** Segments light in turn and digits roll, in about a third of a second.
 - **A hello from the notch.** At launch the notch opens for two seconds with the app's name and the current
   levels.
-- **The icon is a gauge.** It swings out of the corner in the five Makers colors. The blocks before the
+- **The icon is a gauge.** It swings out of the corner in the five Makers colors, a little brighter than in the app. The blocks before the
   needle are lit and the ones after it are dim, so it shows what's used and what's left.
 - **Detail on pointing.** A gauge turns from five hours to the week. A chart bar shows its unlit segments
   and puts its amount in the header.
@@ -50,7 +54,9 @@ These came from them directly, about the thing named:
 - A color that tells the week from the five hours: the supplier's. One blue for all, and the color of the most
   used model, were tried and dropped.
 - A Dashboard button that looks like one.
-- A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker.
+- A smooth line chart like T3 Code's as another way to draw the dashboard's chart: one line for each maker, or one
+  line for each model when the whole range comes from one maker.
+- With one provider, show its five hours and its week side by side instead of swapping on hover.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
 - Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
 - Segmented bars, with segments a little thicker than the first version.

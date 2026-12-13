@@ -34,7 +34,7 @@ public struct GeminiAppProvider: UsageProvider {
         self.found = found
     }
 
-    public func isConfigured() -> Bool { true }
+    public func isConfigured() -> Bool { false }
 
     public func fetch() async throws -> ProviderSnapshot {
         let logins = logins()
@@ -72,6 +72,6 @@ public struct GeminiAppProvider: UsageProvider {
             let data = try await HTTP.send(
                 GeminiAppAPI.request(cookieHeader: header, account: account), session: session, providerName: "Gemini")
             return try GeminiAppAPI.windows(from: data)
-        } catch ProviderError.loginExpired { return nil }
+        } catch let error as ProviderError where error.isAuthFailure { return nil }
     }
 }

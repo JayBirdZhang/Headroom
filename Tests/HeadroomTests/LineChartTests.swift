@@ -38,6 +38,14 @@ import Testing
     let otherSeries = LineChart.series(from: withOther)
     #expect(otherSeries.map(\.maker) == [.other])
     #expect(otherSeries[0].family == .other)
+
+    // OpenAI groups GPT/Codex models under the OpenAI maker.
+    let withOpenAI: [[ModelFamily: Double]] = [[.opus: 5, .gpt: 9], [.gpt: 3]]
+    let openAISeries = LineChart.series(from: withOpenAI)
+    #expect(openAISeries.map(\.maker) == [.claude, .openai])
+    #expect(openAISeries[1].maker.name == "OpenAI")
+    #expect(openAISeries[1].family == .gpt)
+    #expect(openAISeries[1].values == [9, 3])
 }
 
 @MainActor
@@ -130,4 +138,77 @@ import Testing
 
     let reloaded = Preferences(store: defaults)
     #expect(reloaded.chart == .line)
+}
+
+@MainActor
+@Test func lineChartDrawsByModelWhenSingleMaker() {
+    let values: [[ModelFamily: Double]] = [
+        [.opus: 30, .sonnet: 12, .fable: 4],
+        [.opus: 10, .sonnet: 25],
+        [:],
+    ]
+    let byModel = LineChart.series(from: values, byModel: true)
+    #expect(byModel.map(\.family) == [.opus, .sonnet, .fable])
+    #expect(byModel.map(\.name) == ["Opus", "Sonnet", "Fable"])
+    #expect(byModel.map(\.maker) == [.claude, .claude, .claude])
+    #expect(byModel[0].values == [30, 10, 0])
+    #expect(byModel[1].values == [12, 25, 0])
+    #expect(byModel[2].values == [4, 0, 0])
+    #expect(LineChart.peakValue(in: byModel) == 30)
+
+    // Filtering to one model leaves a single solid line in that model's colour.
+    let onlySonnet = LineChart.series(from: [[.sonnet: 12], [.sonnet: 25]], byModel: true)
+    #expect(onlySonnet.count == 1)
+    #expect(onlySonnet[0].family == .sonnet && onlySonnet[0].name == "Sonnet")
+
+    // Distinct dash patterns only appear in multi-model byModel mode, with the first active model solid.
+    var slots = [LineSeries?](repeating: nil, count: ModelFamily.allCases.count)
+    for item in byModel { slots[item.family.rawValue] = item }
+    let dashes = LineChart.dashes(for: slots, byModel: true)
+    #expect(dashes[ModelFamily.opus.rawValue].isEmpty)
+    #expect(!dashes[ModelFamily.sonnet.rawValue].isEmpty)
+    #expect(!dashes[ModelFamily.fable.rawValue].isEmpty)
+    #expect(dashes[ModelFamily.sonnet.rawValue] != dashes[ModelFamily.fable.rawValue])
+
+    // Single model stays solid; multi-maker mode stays solid.
+    var oneSlot = [LineSeries?](repeating: nil, count: ModelFamily.allCases.count)
+    oneSlot[ModelFamily.sonnet.rawValue] = onlySonnet[0]
+    #expect(LineChart.dashes(for: oneSlot, byModel: true).allSatisfy { $0.isEmpty })
+    #expect(LineChart.dashes(for: slots, byModel: false).allSatisfy { $0.isEmpty })
+}
+
+@Test func dashboardSingleMakerAndEmptyAreDecidedFromWholeRange() {
+    let day0 = Date(timeIntervalSince1970: 1_700_000_000)
+    let day1 = day0.addingTimeInterval(86400)
+
+    let empty = DashboardData(range: .week, days: [
+        DashboardData.Day(date: day0, weekday: 0),
+        DashboardData.Day(date: day1, weekday: 1),
+    ])
+    #expect(empty.isEmpty)
+    #expect(!empty.isSingleMaker)
+
+    // Claude-only across multiple models -> single maker.
+    let claudeOnly = DashboardData(range: .month, days: [
+        DashboardData.Day(date: day0, weekday: 0, models: [.opus: Activity(cost: 12, tokens: 1e6)]),
+        DashboardData.Day(date: day1, weekday: 1, models: [.sonnet: Activity(cost: 4, tokens: 5e5), .fable: Activity(cost: 1, tokens: 2e5)]),
+    ])
+    #expect(!claudeOnly.isEmpty)
+    #expect(claudeOnly.isSingleMaker)
+
+    // Google-only -> single maker.
+    let googleOnly = DashboardData(range: .month, days: [
+        DashboardData.Day(date: day0, weekday: 0, models: [.neon: Activity(cost: 0, tokens: 1e5)]),
+        DashboardData.Day(date: day1, weekday: 1, models: [.carbon: Activity(cost: 2, tokens: 2e5)]),
+    ])
+    #expect(!googleOnly.isEmpty)
+    #expect(googleOnly.isSingleMaker)
+
+    // Both makers in the range -> not single maker, even though each individual day only has one maker.
+    let bothMakers = DashboardData(range: .month, days: [
+        DashboardData.Day(date: day0, weekday: 0, models: [.opus: Activity(cost: 10, tokens: 1e6)]),
+        DashboardData.Day(date: day1, weekday: 1, models: [.neon: Activity(cost: 5, tokens: 1e6)]),
+    ])
+    #expect(!bothMakers.isEmpty)
+    #expect(!bothMakers.isSingleMaker)
 }

@@ -11,7 +11,24 @@ struct Greeting: View {
     static let size = CGSize(width: 264, height: 46)
     static let rows = 6
 
+    /// One mini meter in the greeting: white for five hours, supplier color for a week shown directly.
+    struct Column: Equatable {
+        var id: String
+        var lit: Int
+        var hex: UInt32?
+    }
+
+    @MainActor
+    static func columns(for gauges: [Gauge]) -> [Column] {
+        Dial.make(gauges).map { dial in
+            let isWeek = dial.window == .week
+            let limit = isWeek ? dial.gauge.week : dial.gauge.fiveHour
+            return Column(id: dial.id, lit: limit.lit(of: Self.rows), hex: isWeek ? dial.gauge.accent : nil)
+        }
+    }
+
     var body: some View {
+        let columns = Self.columns(for: gauges)
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Headroom is on").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
@@ -19,8 +36,8 @@ struct Greeting: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 4) {
-                ForEach(gauges) { gauge in
-                    Levels(level: isOpen ? Double(gauge.fiveHour.lit(of: Self.rows)) : 0, color: Surface.lit)
+                ForEach(columns, id: \.id) { column in
+                    Levels(level: isOpen ? Double(column.lit) : 0, color: column.hex.map { Color(hex: $0) } ?? Surface.lit)
                         .frame(width: 14)
                 }
             }
@@ -77,8 +94,8 @@ final class GreetingPanelView: NSView {
 
     private let panelSize: CGSize
     private let notch: CGSize
-    /// How many tiles each limit lights.
-    private let levels: [Int]
+    /// How many tiles each column lights, and its color.
+    private let columns: [Greeting.Column]
 
     private let maskedContainer = CALayer()
     private let shapeMaskLayer = CAShapeLayer()
@@ -94,7 +111,7 @@ final class GreetingPanelView: NSView {
         self.notch = notch
         self.panelSize = CGSize(width: Greeting.size.width + 2 * GlanceShell.flare, height: Greeting.size.height + notch.height)
         self.renderedScale = max(backingScale, 1)
-        self.levels = gauges.map { $0.fiveHour.lit(of: Greeting.rows) }
+        self.columns = Greeting.columns(for: gauges)
         super.init(frame: CGRect(origin: .zero, size: panelSize))
         wantsLayer = true
         setupLayers()
@@ -227,18 +244,19 @@ final class GreetingPanelView: NSView {
 
         if open {
             let start = CACurrentMediaTime() + 0.25
-            for (index, lit) in levels.enumerated() {
+            for (index, col) in columns.enumerated() {
                 let column = tileColumns[index]
+                let litColor = col.hex.map { Self.cgColor(hex: $0) } ?? Self.litColor
                 for row in 0..<Greeting.rows {
                     let tile = column[row]
                     tile.removeAnimation(forKey: "fillColor")
-                    if row < lit {
-                        tile.fillColor = Self.litColor
+                    if row < col.lit {
+                        tile.fillColor = litColor
                         if animated && !reduceMotion {
                             let anim = CAKeyframeAnimation(keyPath: "fillColor")
                             anim.calculationMode = .discrete
-                            anim.values = [Self.unlitColor, Self.litColor]
-                            anim.keyTimes = [0, NSNumber(value: (Double(row) + 0.5) / Double(lit)), 1]
+                            anim.values = [Self.unlitColor, litColor]
+                            anim.keyTimes = [0, NSNumber(value: (Double(row) + 0.5) / Double(col.lit)), 1]
                             anim.beginTime = start
                             anim.duration = 0.35
                             anim.fillMode = .backwards
@@ -348,7 +366,7 @@ final class GreetingPanelView: NSView {
     }
 
     private func tileRectsBottomUp() -> [[CGRect]] {
-        let count = levels.count
+        let count = columns.count
         guard count > 0 else { return [] }
         let totalWidth = CGFloat(count) * Self.columnWidth + CGFloat(count - 1) * Self.columnSpacing
         let rightEdge = GlanceShell.flare + Greeting.size.width - Self.horizontalPadding

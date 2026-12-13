@@ -16,7 +16,7 @@ public struct AntigravityProvider: UsageProvider {
     }
 
     public func fetch() async throws -> ProviderSnapshot {
-        guard let executable = AntigravityCLI.locate() else { throw ProviderError.notConfigured }
+        guard let executable = AntigravityCLI.locate() else { throw ProviderError.notInstalled }
         let output = try await Task.detached(priority: .utility) {
             try AntigravityCLI.runUsage(executable: executable)
         }.value
@@ -251,7 +251,7 @@ enum AntigravityCLI {
             if isAuthMessage(String(decoding: data, as: UTF8.self)) {
                 throw ProviderError.loginExpired
             }
-            throw ProviderError.unexpected("agy returned no usage report (update Antigravity CLI)")
+            throw ProviderError.unexpectedFormat("invalid JSON")
         }
         guard report.status == "SUCCESS", report.command?.name == "usage",
               let groups = report.command?.data?.groups, !groups.isEmpty
@@ -259,7 +259,13 @@ enum AntigravityCLI {
             if [report.response, report.error, report.message].compactMap({ $0 }).contains(where: isAuthMessage) {
                 throw ProviderError.loginExpired
             }
-            throw ProviderError.unexpected("agy usage report failed")
+            if report.status != "SUCCESS" {
+                throw ProviderError.unexpectedFormat("status not SUCCESS")
+            }
+            if report.command?.name != "usage" {
+                throw ProviderError.unexpectedFormat("missing usage command")
+            }
+            throw ProviderError.unexpectedFormat("missing usage groups")
         }
 
         var windows: [LimitWindow] = []
@@ -359,7 +365,7 @@ enum AntigravityCLI {
                 withDestinationPath: "/usr/bin/false")
         } catch {
             try? fm.removeItem(at: root)
-            throw ProviderError.unexpected("Could not prepare agy work directory")
+            throw ProviderError.cliFailed("agy workdir failed")
         }
         defer { try? fm.removeItem(at: root) }
 
@@ -387,7 +393,7 @@ enum AntigravityCLI {
 
         let remaining = deadline.timeIntervalSinceNow
         guard remaining > 0 else {
-            throw ProviderError.unexpected("agy exited without a usage report")
+            throw ProviderError.cliFailed("agy timed out")
         }
 
         let usageResult = try runProcess(
@@ -399,9 +405,10 @@ enum AntigravityCLI {
             maxBytes: maxOutput,
             mergeStderr: false,
             drainPastLimit: false)
-        guard !usageResult.truncated else { throw ProviderError.unexpected("agy usage report is too large") }
-        guard usageResult.exited, !usageResult.output.isEmpty else {
-            throw ProviderError.unexpected("agy exited without a usage report")
+        guard !usageResult.truncated else { throw ProviderError.unexpectedFormat("agy output too large") }
+        guard usageResult.exited else { throw ProviderError.cliFailed("agy timed out") }
+        guard !usageResult.output.isEmpty else {
+            throw ProviderError.cliFailed(usageResult.status == 0 ? "agy empty output" : "agy exit \(usageResult.status)")
         }
         return usageResult.output
     }
@@ -587,7 +594,7 @@ enum AntigravityCLI {
         drainPastLimit: Bool
     ) throws -> RunResult {
         var fds: [Int32] = [-1, -1]
-        guard pipe(&fds) == 0 else { throw ProviderError.unexpected("Could not create pipe for agy") }
+        guard pipe(&fds) == 0 else { throw ProviderError.cliFailed("agy pipe failed") }
         _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
 
@@ -601,7 +608,7 @@ enum AntigravityCLI {
         else {
             _ = close(fds[0])
             _ = close(fds[1])
-            throw ProviderError.unexpected("Could not launch agy")
+            throw ProviderError.cliFailed("agy launch failed")
         }
         _ = close(fds[1])
 

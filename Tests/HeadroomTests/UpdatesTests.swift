@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Headroom
 
@@ -54,3 +55,12 @@ private let feed = """
     #expect(Updates(bundle: Bundle(for: BundleMarker.self)) == nil)
 }
 private final class BundleMarker {}
+
+/// Updates are the last row, so a small screen would cut them off.
+@MainActor @Test func settingsScrollWhenTheScreenIsTooSmall() {
+    var view = SettingsView(model: UsageModel(showing: []), updates: Updates(showing: "1.0"))
+    #expect(view.room(on: 2000) == nil)
+    view.room = view.room(on: 600)
+    #expect(view.room == 600)
+    #expect(NSHostingController(rootView: view).view.fittingSize.height <= 632)
+}

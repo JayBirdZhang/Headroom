@@ -12,7 +12,7 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 | 1 | **A stable signature and app ID** | Everything else leans on it. Builds are ad-hoc signed today, so macOS treats each one as a new app: permissions are asked for again, and the Gemini session can't move to the Keychain (ADR 0005). The app ID is still `local.headroom`, and changing it later loses people's settings. | Done |
 | 2 | **A release build** | One script that makes a disk image for Apple Silicon and Intel, with version, checksum and release notes. Today's build is for the Mac it runs on. Convert Anything's `make-release.sh` and `make-dmg.sh` can be adapted. | Done |
 | 3 | **Automatic updates** | Anthropic and Google change their limits without notice, so an old copy breaks. Check daily, install when the glance is closed, and have a "Check now" and an off switch in Settings. | Done |
-| 4 | **Report a bug** | A button in Settings that opens a GitHub issue with the version, Mac model, macOS version and which providers are failing filled in. It shows everything before sending, and never includes tokens, emails, paths or project names. | S |
+| 4 | **Report a bug** | Two buttons in Settings: a GitHub issue, or a Google Form for people without an account. Either opens with the version, Mac model, macOS version and which providers are failing filled in. It shows everything before sending, and never includes tokens, emails, paths or project names. | S |
 | 5 | **First run** | Say where the app lives, show which providers were found, offer Gemini, and offer open at login. Today there's a two-second hello and then nothing on screen. | M |
 | 6 | **Say why a reading failed** | Signed out, offline, rate limited, CLI not installed and "they changed their format" each need their own words and one clear next step, and the glance should say how old a stale number is. | M |
 | 7 | **Codex** | The most used assistant that's missing. Tinybar's code for its limits and history is in this repository's history. | M |
@@ -56,6 +56,8 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 3. **Who it's for.** Add Codex, marked Beta until someone who has it confirms it. Then see who uses the app.
 4. **Claude's limits.** Headroom reads them with Claude Code's login, which Anthropic's terms don't clearly allow.
    The README says so.
+
+5. **The first public version is 1.0.**
 
 ## Not planned
 

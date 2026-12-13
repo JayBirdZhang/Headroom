@@ -2,12 +2,14 @@ import Foundation
 
 public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     case claude
+    case codex
     case gemini
     case antigravity
 
     public var displayName: String {
         switch self {
         case .claude: "Claude"
+        case .codex: "Codex"
         case .gemini: "Gemini"
         case .antigravity: "Antigravity"
         }
@@ -17,6 +19,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     public var cliCommand: String? {
         switch self {
         case .claude: "claude"
+        case .codex: "codex"
         case .gemini: nil
         case .antigravity: "agy"
         }
@@ -25,13 +28,13 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     /// What the user does to renew an expired login. Headroom never does it for them (ADR 0001).
     public var loginHint: String {
         switch self {
-        case .claude, .antigravity: "run `\(cliCommand!)` once to refresh"
+        case .claude, .codex, .antigravity: "run `\(cliCommand!)` once to refresh"
         case .gemini: "sign in at gemini.google.com"
         }
     }
 
     /// Whether its logs are read for Activity (ADR 0006).
-    public var hasActivity: Bool { self == .claude }
+    public var hasActivity: Bool { self == .claude || self == .codex }
 
     public static func < (lhs: ProviderID, rhs: ProviderID) -> Bool {
         allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
@@ -144,19 +147,45 @@ public struct ProviderSnapshot: Codable, Sendable, Hashable {
 }
 
 public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
+    case notInstalled
     case notConfigured
+    /// An API-key-only login has no subscription usage limits to show.
+    case apiKeyOnly
     /// The login expired or was revoked. Headroom never refreshes it (ADR 0001).
     case loginExpired
+    /// The server rejected the login with HTTP 401 or 403.
+    case unauthorized(status: Int)
     case rateLimited(retryAfter: TimeInterval?)
+    /// A network error with a short, safe-to-publish diagnostic tag (never a URL, path or host).
     case network(String)
+    /// Non-2xx HTTP status (other than 401, 403 and 429).
+    case httpStatus(Int)
+    /// The provider returned a shape Headroom doesn't understand. The tag is a short,
+    /// safe-to-publish diagnostic string (never a token, email, path, account ID or body).
+    case unexpectedFormat(String)
+    /// A short-lived CLI process failed, with a short, safe diagnostic tag.
+    case cliFailed(String)
     case unexpected(String)
+
+    public var isAuthFailure: Bool {
+        switch self {
+        case .loginExpired, .unauthorized: true
+        default: false
+        }
+    }
 
     public var errorDescription: String? {
         switch self {
+        case .notInstalled: "Not installed"
         case .notConfigured: "Not signed in"
+        case .apiKeyOnly: "API key has no limits to show"
         case .loginExpired: "Login expired"
+        case let .unauthorized(status): "Login rejected (HTTP \(status))"
         case .rateLimited: "Rate limited by provider"
-        case let .network(message): "Network error: \(message)"
+        case let .network(tag): "Network error (\(tag))"
+        case let .httpStatus(code): "HTTP \(code)"
+        case let .unexpectedFormat(tag): "Unexpected response format (\(tag))"
+        case let .cliFailed(tag): "CLI failed (\(tag))"
         case let .unexpected(message): message
         }
     }

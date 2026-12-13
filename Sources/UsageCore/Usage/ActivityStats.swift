@@ -134,6 +134,44 @@ public enum LineCount {
         }
         return (added, removed)
     }
+
+    /// Added and removed lines in a Codex `apply_patch` or unified diff payload.
+    /// Adapted from Tinybar (MIT).
+    public static func patch(_ patch: String) -> (added: Int64, removed: Int64) {
+        var added: Int64 = 0
+        var removed: Int64 = 0
+        var inHunk = false
+        var remaining: Int?
+        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("diff --git ") { inHunk = false; remaining = nil; continue }
+            if line.hasPrefix("*** "), line.contains(" File: ") { inHunk = true; remaining = nil; continue }
+            if line.hasPrefix("*** ") { continue }
+            if line.hasPrefix("@@") {
+                inHunk = true
+                let ranges = line.split(separator: " ").dropFirst().prefix(2)
+                let counts = ranges.compactMap { range -> Int? in
+                    guard range.first == "-" || range.first == "+" else { return nil }
+                    let parts = range.dropFirst().split(separator: ",")
+                    guard let first = parts.first, Int(first) != nil else { return nil }
+                    return parts.count == 2 ? Int(parts[1]) : 1
+                }
+                remaining = nil
+                if counts.count == 2 {
+                    let sum = counts[0].addingReportingOverflow(counts[1])
+                    if !sum.overflow, sum.partialValue >= 0 { remaining = sum.partialValue }
+                }
+                continue
+            }
+            if !inHunk, line.hasPrefix("---") || line.hasPrefix("+++") { continue }
+            if line.hasPrefix("+") { added += 1 } else if line.hasPrefix("-") { removed += 1 }
+            if let n = remaining {
+                let consumed = line.hasPrefix(" ") ? 2 : (line.hasPrefix("+") || line.hasPrefix("-")) ? 1 : 0
+                remaining = n - consumed
+                if n <= consumed { inHunk = false }
+            }
+        }
+        return (added, removed)
+    }
 }
 
 extension Date {
