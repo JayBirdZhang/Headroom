@@ -42,7 +42,7 @@ final class Alerts {
         scheduler.tolerance = 5 * 60
         scheduler.qualityOfService = .utility
         scheduler.schedule { [weak self] done in
-            Task { @MainActor in self?.model.refreshLimits(only: [.claude]) }
+            Task { @MainActor in self?.model.refreshLimits(only: [.claude, .codex]) }
             done(.finished)
         }
         self.scheduler = scheduler
@@ -77,6 +77,7 @@ final class Alerts {
         let out = limit.runsOutAt.map { When.day($0, now: now, calendar: calendar) } ?? "early"
         let used = Int(((limit.used ?? 0) * 100).rounded())
         let reset = limit.resetsAt.map { " It resets \(When.hour($0, calendar: calendar))." } ?? ""
-        return ("\(limit.name) runs out \(out)", "\(used)% of the weekly limit is used.\(reset)")
+        let period = limit.windowLabel == "Week" ? "weekly" : limit.windowLabel.lowercased()
+        return ("\(limit.name) runs out \(out)", "\(used)% of the \(period) limit is used.\(reset)")
     }
 }

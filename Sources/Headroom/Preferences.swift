@@ -36,8 +36,12 @@ final class Preferences {
     var chart: ChartStyle { didSet { store?.set(chart.rawValue, forKey: "chart") } }
     /// What the dashboard counts.
     var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
-    /// Gauges the user doesn't want in the glance, by id.
-    var hiddenGauges: Set<String> { didSet { store?.set(Array(hiddenGauges), forKey: "hiddenGauges") } }
+    /// Gauges the user explicitly turned off in Settings, by id.
+    var hiddenGauges: Set<String> { didSet { store?.set(Array(hiddenGauges).sorted(), forKey: "hiddenGauges") } }
+    /// Gauges the user explicitly turned on in Settings, by id. Always wins over auto-detection.
+    var shownGauges: Set<String> { didSet { store?.set(Array(shownGauges).sorted(), forKey: "shownGauges") } }
+    /// Preferred order of gauge ids. Unknown ids are ignored; missing ones follow default order.
+    var gaugeOrder: [String] { didSet { store?.set(gaugeOrder, forKey: "gaugeOrder") } }
     /// Slides the pointer out from behind the notch when the glance opens.
     var movesPointer: Bool { didSet { store?.set(movesPointer, forKey: "movesPointer") } }
     var sendsAlerts: Bool { didSet { store?.set(sendsAlerts, forKey: "sendsAlerts") } }
@@ -53,6 +57,8 @@ final class Preferences {
         chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .bars
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
+        shownGauges = Set(store.stringArray(forKey: "shownGauges") ?? [])
+        gaugeOrder = store.stringArray(forKey: "gaugeOrder") ?? []
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true
         sendsAlerts = store.bool(forKey: "sendsAlerts")
     }

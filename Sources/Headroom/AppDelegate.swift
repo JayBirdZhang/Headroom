@@ -61,7 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openSettings() {
-        if settings == nil { settings = makeWindow(SettingsView(model: model, alerts: alerts, updates: updates), title: "Headroom Settings") }
+        model.detectProviders()
+        if settings == nil {
+            var view = SettingsView(model: model, alerts: alerts, updates: updates)
+            view.room = view.room(on: NSScreen.main?.visibleFrame.height ?? .infinity)
+            settings = makeWindow(view, title: "Headroom Settings")
+        }
         show(settings)
     }
 
@@ -132,6 +137,6 @@ struct DashboardRoot: View {
     var openSettings: () -> Void
 
     var body: some View {
-        DashboardView(data: model.dashboard, progress: model.importProgress, range: $model.range, openSettings: openSettings)
+        DashboardView(data: model.dashboard, progress: model.importProgress, isReading: model.isReadingHistory, range: $model.range, openSettings: openSettings)
     }
 }
