@@ -617,10 +617,14 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     }
 }
 
+/// Waits for something to be so, as long as a slow Mac needs. Whether it is, the caller still checks.
+@MainActor private func until(_ isSo: () -> Bool) async throws {
+    for _ in 0..<500 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
+}
+
 @MainActor @Test func notchControllerGreetingLifecycleAndHandoff() async throws {
     let preferences = Preferences.shared
     preferences.isTemporary = true
-
 
     // Only run live screen-dependent controller transitions if a screen is present.
     guard !NSScreen.screens.isEmpty else { return }
@@ -629,17 +633,17 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
 
     // 1. Normal greeting lifecycle on .solid: greet -> open -> auto-close, never hosting SwiftUI.
     let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
-    controller.greet(duration: .milliseconds(60))
+    controller.greet(duration: .milliseconds(400))
     #expect(controller.isShowingPanel)
     #expect(controller.isShowingGreeting)
     #expect(controller.isShowingAppKitGreeting)
     #expect(!controller.isHostingSwiftUI)
 
-    try await Task.sleep(for: .milliseconds(25))
+    try await until { controller.isOpen }
     #expect(controller.isOpen)
     #expect(!controller.isHostingSwiftUI)
 
-    try await Task.sleep(for: .milliseconds(300))
+    try await until { !controller.isShowingPanel }
     #expect(!controller.isShowingPanel)
     #expect(!controller.isShowingGreeting)
     #expect(!controller.isShowingAppKitGreeting)
@@ -647,8 +651,8 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     #expect(!controller.isOpen)
 
     // 2. Handoff: pointer arrives during AppKit greeting -> cleanly hands off to SwiftUI Glance.
-    controller.greet(duration: .milliseconds(2000))
-    try await Task.sleep(for: .milliseconds(25))
+    controller.greet(duration: .seconds(20))
+    try await until { controller.isOpen }
     #expect(controller.isShowingAppKitGreeting)
     #expect(!controller.isHostingSwiftUI)
     #expect(controller.isOpen)
@@ -658,28 +662,28 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     #expect(!controller.isShowingAppKitGreeting)
     #expect(controller.isHostingSwiftUI)
 
-    try await Task.sleep(for: .milliseconds(25))
+    try await until { !controller.isShowingGreeting }
     #expect(!controller.isShowingGreeting)
     #expect(controller.isOpen)
     #expect(controller.isHostingSwiftUI)
 
     controller.close()
-    try await Task.sleep(for: .milliseconds(250))
+    try await until { !controller.isShowingPanel }
     #expect(!controller.isShowingPanel)
     #expect(!controller.isHostingSwiftUI)
     #expect(!controller.isShowingGreeting)
 
     // 3. Pointer arrives while AppKit greeting is closing -> replaces with SwiftUI Glance cleanly.
-    controller.greet(duration: .milliseconds(2000))
-    try await Task.sleep(for: .milliseconds(25))
+    controller.greet(duration: .seconds(20))
+    try await until { controller.isOpen }
     controller.close()
     #expect(controller.isShowingAppKitGreeting && !controller.isOpen)
     controller.open()
     #expect(controller.isHostingSwiftUI && !controller.isShowingAppKitGreeting && !controller.isShowingGreeting)
-    try await Task.sleep(for: .milliseconds(25))
+    try await until { controller.isOpen }
     #expect(controller.isOpen && controller.isHostingSwiftUI)
     controller.close()
-    try await Task.sleep(for: .milliseconds(250))
+    try await until { !controller.isShowingPanel }
     #expect(!controller.isShowingPanel && !controller.isHostingSwiftUI)
 }
 
@@ -955,16 +959,16 @@ private struct StubUsageProvider: UsageProvider {
     func expect(_ height: CGFloat) { #expect(controller.heights.panel == height + notch && controller.heights.content == height + notch) }
 
     controller.open()
-    try await Task.sleep(for: .milliseconds(40))
+    try await until { controller.isOpen }
     expect(GlanceView.plainHeight)
     model.setGauges(pressing)
-    try await Task.sleep(for: .milliseconds(40))
+    try await until { controller.heights.panel == GlanceView.sentenceHeight + notch }
     expect(GlanceView.sentenceHeight)
     model.setGauges(calm)
     try await Task.sleep(for: .milliseconds(40))
     expect(GlanceView.sentenceHeight)
     controller.close()
-    try await Task.sleep(for: .milliseconds(250))
+    try await until { !controller.isShowingPanel }
     // The next time, it fits again.
     controller.open()
     expect(GlanceView.plainHeight)
@@ -1035,7 +1039,7 @@ private struct StubUsageProvider: UsageProvider {
     let controller = NotchController(model: model, openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
     controller.open()
     #expect(controller.heights.panel == GlanceView.plainHeight(for: model.visibleGauges) + notch)
-    try await Task.sleep(for: .milliseconds(400))
+    try await until { controller.heights.panel == GlanceView.sentenceHeight(for: model.visibleGauges) + notch }
     #expect(controller.heights.panel == GlanceView.sentenceHeight(for: model.visibleGauges) + notch && controller.heights.content == controller.heights.panel)
     controller.close()
 }
