@@ -53,7 +53,7 @@ def save(folder, app, binary, manifest):
         raise BenchError(f"{folder} isn't empty and isn't a kept build")
     folder.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(folder / "Headroom.app", ignore_errors=True)
-    shutil.copytree(app, folder / "Headroom.app")
+    shutil.copytree(app, folder / "Headroom.app", symlinks=True)
     shutil.copy(binary, folder / "Headroom-bench")
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     log(f"kept this build in {folder}")
