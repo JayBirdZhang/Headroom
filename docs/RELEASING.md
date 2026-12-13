@@ -20,8 +20,9 @@ Installed copies read `appcast.xml` from the latest release on GitHub. The repos
 then they find nothing and stay quiet.
 
 ## Testing updates
-`./Scripts/test-update.sh` builds two versions with an ID, a certificate and a key of their own, and has the old one
-update itself to the new one in a sandbox with made-up data. The notch opens for a moment. Your own Headroom isn't touched.
+`./Scripts/test-update.sh` has an old version update itself to a new one, after refusing one with the wrong signature.
+Sparkle's installer can't run in a sandbox, so a stand-in with the app's update code takes Headroom's place, and can't
+read a login. Nothing shows on screen. Your own Headroom isn't touched.
 
 ## With an Apple Developer ID
 `xcrun notarytool store-credentials headroom` once, then:
