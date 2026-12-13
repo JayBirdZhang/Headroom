@@ -167,19 +167,29 @@ struct Gauge: Identifiable, Equatable {
 
     var id: String
     var name: String
-    var fiveHour: Limit
-    var week: Limit
+    var fiveHour: Limit { get { main[0] } set { main[0] = newValue } }
+    var week: Limit { get { main[1] } set { main[1] = newValue } }
+    /// The two above. In an array, every view that holds a gauge copies one reference instead of each field of both.
+    private var main: [Limit]
     /// Limits that share the app but not the allowance: Claude inside Antigravity.
-    var others: [Limit] = []
+    var others: [Limit]
     /// Which models used the five hours, as far as this Mac's history knows. Empty when it doesn't.
-    var parts: [Part] = []
+    var parts: [Part]
     /// The same for the week.
-    var weekParts: [Part] = []
+    var weekParts: [Part]
     var problem: ReadingProblem?
     /// When the numbers shown were last read, for saying how old a stale reading is.
     var fetchedAt: Date?
     /// The limits its plan has. Some plans have only one of the two.
-    var windows: Set<Limit.Window> = [.fiveHour, .week]
+    var windows: Set<Limit.Window>
+
+    init(
+        id: String, name: String, fiveHour: Limit, week: Limit, others: [Limit] = [], parts: [Part] = [], weekParts: [Part] = [],
+        problem: ReadingProblem? = nil, fetchedAt: Date? = nil, windows: Set<Limit.Window> = [.fiveHour, .week]
+    ) {
+        (self.id, self.name, main, self.others) = (id, name, [fiveHour, week], others)
+        (self.parts, self.weekParts, self.problem, self.fetchedAt, self.windows) = (parts, weekParts, problem, fetchedAt, windows)
+    }
 
     var limits: [Limit] {
         var out: [Limit] = []
