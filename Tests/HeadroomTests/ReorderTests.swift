@@ -133,3 +133,38 @@ import Testing
         }
     }
 }
+
+/// The top leads, the strips never come apart, and all of it ends in the notch.
+@MainActor @Test func aWindowPoursIntoTheNotchFromItsTop() throws {
+    let window = CGRect(x: 100, y: 50, width: 560, height: 660), notch = CGRect(x: 280, y: 900, width: 185, height: 32)
+    func frames(_ time: Double) -> [CGRect] { NotchFlight.frames(220, from: window, to: notch, at: time) }
+    #expect(frames(0).reduce(CGRect.null) { $0.union($1) } == window)
+    let ended = frames(1).reduce(CGRect.null) { $0.union($1) }
+    #expect(abs(ended.minX - notch.minX) < 0.01 && abs(ended.height - notch.height) < 0.01 && abs(ended.maxY - notch.maxY) < 0.01)
+    let middle = frames(0.5)
+    #expect(middle[0].width < middle[219].width - 100)
+    for (above, below) in zip(middle, middle.dropFirst()) {
+        #expect(abs(above.minY - below.maxY) < 0.01 && below.height >= 0 && above.width <= below.width)
+    }
+}
+
+/// Red above blue stays that way.
+@MainActor @Test func thePictureGoesInUpright() throws {
+    final class Flag: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.red.setFill(); NSRect(x: 0, y: 30, width: 60, height: 30).fill()
+            NSColor.blue.setFill(); NSRect(x: 0, y: 0, width: 60, height: 30).fill()
+        }
+    }
+    let picture = try #require(NotchFlight.picture(of: Flag(frame: CGRect(x: 0, y: 0, width: 60, height: 60))))
+    let root = CALayer()
+    root.frame = CGRect(x: 0, y: 0, width: 60, height: 60)
+    NotchFlight.strips(of: picture, in: root.frame).forEach(root.addSublayer)
+    let context = try #require(CGContext(
+        data: nil, width: 60, height: 60, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    root.render(in: context)
+    let drawn = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
+    let top = try #require(drawn.colorAt(x: 30, y: 15)), bottom = try #require(drawn.colorAt(x: 30, y: 45))
+    #expect(top.redComponent > top.blueComponent && bottom.blueComponent > bottom.redComponent)
+}
