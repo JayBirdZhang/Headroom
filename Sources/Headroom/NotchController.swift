@@ -236,6 +236,7 @@ final class NotchController {
         isShown = true
         if let landing {
             state.isOpen = true
+            view.layoutSubtreeIfNeeded()
             view.land(at: landing)
         } else {
             DispatchQueue.main.async { [weak self] in

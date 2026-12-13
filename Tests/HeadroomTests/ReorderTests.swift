@@ -143,7 +143,7 @@ import Testing
     #expect(ended[0].maxY == greeting.maxY && ended[219].minY == greeting.minY)
     // As wide as the greeting between its corners, and curved at them.
     #expect(abs(ended[110].minX - greeting.minX) < 0.01 && abs(ended[110].width - greeting.width) < 0.01)
-    #expect(ended[0].width > greeting.width + 8 && ended[219].width < greeting.width - 24)
+    #expect(ended[219].width < greeting.width - 24)
     let middle = frames(0.5)
     #expect(middle[0].width < middle[150].width - 20)
     for time in [0.3, 0.5, 0.8, 1] {
@@ -153,11 +153,18 @@ import Testing
     }
 }
 
-/// It starts from the size the window landed in, and has room for the rest.
-@MainActor @Test func theGreetingBouncesWithinItsRoom() {
-    let squash = (0...800).map { GreetingPanelView.bounce(Double($0) / 1000) }
-    #expect(squash[0] == 0 && abs(squash[800]) < 0.02)
-    #expect(squash.max()! * 12 / 2 < GreetingPanelView.room && -squash.min()! * 9 < GreetingPanelView.room)
+/// The notch grows without a jump from its own size to the greeting's, then gives a little within its room.
+@MainActor @Test func theNotchOpensForTheWindowAndGives() {
+    let notch = CGSize(width: 185, height: 32)
+    let view = GreetingPanelView(gauges: [], notch: notch)
+    let sizes = (0...100).map { view.receiving(Double($0) / 100).size }
+    #expect(sizes[0] == notch && sizes[100] == view.frame.size)
+    for (now, next) in zip(sizes, sizes.dropFirst()) {
+        #expect(next.width >= now.width && next.width - now.width < 3 && next.height >= now.height && next.height - now.height < 2)
+    }
+    let gives = (0...800).map { GreetingPanelView.give(Double($0) / 1000) }
+    #expect(gives[0] == .zero && abs(gives[800].height) < 0.1)
+    #expect(gives.allSatisfy { $0.width / 2 < GreetingPanelView.room && $0.height < GreetingPanelView.room })
 }
 
 /// Red above blue stays that way.
