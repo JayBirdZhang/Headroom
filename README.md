@@ -5,7 +5,7 @@
 <h1 align="center">Headroom</h1>
 
 <p align="center">
-  <b>Your AI limits, in the notch.</b><br>
+  <b>Your AI usage, in the notch.</b><br>
   See how much of your Claude, Codex, Gemini and Antigravity limits you've used, and whether they're on track for the reset.
 </p>
 
