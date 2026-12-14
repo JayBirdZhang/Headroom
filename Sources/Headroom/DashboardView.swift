@@ -91,19 +91,20 @@ struct DashboardView: View {
 
     private func header(_ data: DashboardData?, day: DashboardData.Day?, total: Activity) -> some View {
         let hour = openDay == nil ? nil : pointedHour
-        return HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
                 RollingText(measure.text(hour.map { measure.of(total, hour: $0) } ?? measure.of(total))).font(.figure(42))
-                Text(caption(data, day: day, hour: hour)).foregroundStyle(Surface.secondary).switchesAtOnce()
+                Spacer()
+                Segments(options: Measure.allCases, chosen: $preferences.measure, name: \.name)
+                Segments(options: DashboardRange.allCases, chosen: $range, name: \.label)
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 32, height: 32).contentShape(.rect)
+                }
+                .buttonStyle(HoverButton())
+                .accessibilityLabel("Settings")
             }
-            Spacer()
-            Segments(options: Measure.allCases, chosen: $preferences.measure, name: \.name)
-            Segments(options: DashboardRange.allCases, chosen: $range, name: \.label)
-            Button(action: openSettings) {
-                Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 32, height: 32).contentShape(.rect)
-            }
-            .buttonStyle(HoverButton())
-            .accessibilityLabel("Settings")
+            // The whole width and never a second line, which would resize the window while pointing at days.
+            Text(caption(data, day: day, hour: hour)).lineLimit(1).foregroundStyle(Surface.secondary).switchesAtOnce()
         }
     }
 

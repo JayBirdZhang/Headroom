@@ -24,10 +24,10 @@ something to match. A better idea beats it: try the idea, look at it, then updat
 - **In the dashboard color mostly names a model.** A green and red mark lines added and removed. The rest is
   white and grey.
 - **One leading number per screen,** set wide like the lettering on audio gear (`Font.figure`).
-- **Words only when they help, and only once.** A five-hour limit in trouble says so under its gauge. With two or
+- **Words only when they help, and only once.** A limit's line always says when it resets, and turns coral if it won't last until then. With two or
   more apps the week is out of view, so the glance grows a sentence when one is used up or will be too soon; resting
   on a gauge shows the week and when it resets, because the pace mark already says whether it will last. With one app
-  the week is in view, so there is no top sentence and the week carries its own warning or reset time (sharing one
+  the week is in view, so there is no top sentence and each limit carries its own reset time (sharing one
   line when both say the same thing, such as "Sign in" or "Reading").
 - **A button with words is filled in,** and lights up only while it's pointed at.
 - **Buttons beside the notch.** That row is there anyway, so the panel needs no other, and the edge of the

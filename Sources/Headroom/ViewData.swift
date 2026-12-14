@@ -37,6 +37,8 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case badFormat
         case apiKeyOnly
         case unavailable
+        /// Unavailable, and the provider's status page says why.
+        case outage
     }
 
     var reason: Reason
@@ -90,6 +92,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case .badFormat: "Format changed"
         case .apiKeyOnly: "API key"
         case .unavailable: "Unavailable"
+        case .outage: "Service issue"
         }
     }
 
@@ -103,12 +106,17 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case .badFormat: "Changed"
         case .apiKeyOnly: "API key"
         case .unavailable: "Error"
+        case .outage: "Service issue"
         }
     }
 
     /// Plain-language reason and one clear next step, for that provider's row in Settings.
-    func settingsDetail(for provider: ProviderID, usesBrowser: Bool = false, now: Date = Date()) -> String {
+    func settingsDetail(for provider: ProviderID, usesBrowser: Bool = false, hasSignIn: Bool = false, now: Date = Date()) -> String {
         switch reason {
+        case .signedOut where hasSignIn:
+            if detail == "login expired" { return "Login expired" }
+            if let detail, detail.hasPrefix("HTTP ") { return "Login rejected (\(detail))" }
+            return "Signed out"
         case .signedOut:
             if provider == .gemini {
                 return usesBrowser ? "Signed out. Sign in at gemini.google.com." : "Signed out"
@@ -138,13 +146,15 @@ struct ReadingProblem: Codable, Equatable, Sendable {
                 return "Service error (\(detail)). Try again later."
             }
             return "Couldn't read limits. Try again later."
+        case .outage:
+            return "\(provider.displayName) is having problems. Try again later."
         }
     }
 
     /// Whether Settings should offer a manual Retry button right now.
     func canRetry(now: Date = Date()) -> Bool {
         switch reason {
-        case .offline, .unavailable, .badFormat, .signedOut: true
+        case .offline, .unavailable, .outage, .badFormat, .signedOut: true
         case .rateLimited: retryAt.map { $0 <= now } ?? true
         case .notInstalled, .apiKeyOnly: false
         }
@@ -198,8 +208,12 @@ struct Gauge: Identifiable, Equatable {
         return out + others
     }
     var needsSignIn: Bool { problem?.reason == .signedOut }
+    /// Settings says more and has the button; being offline or rate limited passes by itself.
     var opensSettings: Bool {
-        problem?.reason == .signedOut || problem?.reason == .notInstalled || problem?.reason == .apiKeyOnly
+        switch problem?.reason {
+        case .signedOut, .notInstalled, .apiKeyOnly, .badFormat, .unavailable, .outage: true
+        case .offline, .rateLimited, nil: false
+        }
     }
 }
 

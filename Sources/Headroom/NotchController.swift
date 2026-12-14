@@ -332,6 +332,9 @@ struct GlanceShell: View {
     /// How far the top corners curve outwards to meet the screen edge.
     static let flare: CGFloat = 8
 
+    /// What it grows from: the notch, or the top edge of a display without one, where a closed shape would show.
+    static func closed(_ notch: CGSize) -> CGSize { CGSize(width: notch.width, height: notch.height > 12 ? notch.height : 0) }
+
     /// Which gauge is at a point measured from the open panel's bottom left.
     static func gauge(atPanel point: CGPoint, count: Int, width: CGFloat = GlanceView.width) -> Int? {
         GlanceView.gauge(at: CGPoint(x: point.x - flare, y: point.y), count: count, width: width)
@@ -351,7 +354,7 @@ struct GlanceShell: View {
 
     var body: some View {
         let open = CGSize(width: state.content.width, height: state.content.height + state.notch.height)
-        let size = state.isOpen ? open : state.notch
+        let size = state.isOpen ? open : Self.closed(state.notch)
         let corner: CGFloat = !state.isOpen ? 10 : state.isGreeting ? 22 : state.content.width < GlanceView.width ? 24 : 26
         let shape = NotchShape(flare: Self.flare, radius: corner)
         Group {
@@ -392,11 +395,15 @@ struct NotchShape: Shape {
     /// The same notch silhouette in top-left-origin coordinates (`CGPath` directly, without SwiftUI).
     static func cgPath(in rect: CGRect, flare: CGFloat, radius: CGFloat) -> CGPath {
         let left = rect.minX + flare, right = rect.maxX - flare
+        // Coming out of a display's top edge it's shorter than its own corners, which then shrink to fit. They never
+        // quite vanish, so every size has the same parts and Core Animation can go from one to another.
+        let height = max(rect.height, 0.01), bottom = rect.minY + height
+        let flare = min(flare, height / 2), radius = min(radius, height - flare)
         let p = CGMutablePath()
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
         p.addQuadCurve(to: CGPoint(x: left, y: rect.minY + flare), control: CGPoint(x: left, y: rect.minY))
-        p.addArc(tangent1End: CGPoint(x: left, y: rect.maxY), tangent2End: CGPoint(x: right, y: rect.maxY), radius: radius)
-        p.addArc(tangent1End: CGPoint(x: right, y: rect.maxY), tangent2End: CGPoint(x: right, y: rect.minY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: left, y: bottom), tangent2End: CGPoint(x: right, y: bottom), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: right, y: bottom), tangent2End: CGPoint(x: right, y: rect.minY), radius: radius)
         p.addLine(to: CGPoint(x: right, y: rect.minY + flare))
         p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: right, y: rect.minY))
         p.closeSubpath()

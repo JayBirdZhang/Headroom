@@ -166,7 +166,7 @@ enum Snapshot {
                 showing: sampleGauges(now),
                 gemini: .signedIn("you@example.com"),
                 problems: [
-                    .claude: ReadingProblem(.badFormat, detail: "missing rate_limit"),
+                    .claude: ReadingProblem(.signedOut, detail: "HTTP 403"),
                     .antigravity: ReadingProblem(.unavailable, detail: "HTTP 503"),
                 ])
             writeWindow(SettingsView(model: problemModel), to: folder, "settings-problems")

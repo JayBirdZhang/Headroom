@@ -25,6 +25,17 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         }
     }
 
+    /// Its own command for signing in, for a Terminal window; nil without one, or when it isn't installed.
+    public var signInCommand: [String]? {
+        let arguments: [String]
+        switch self {
+        case .claude: arguments = ["auth", "login"]
+        case .codex: arguments = ["login"]
+        case .gemini, .antigravity: return nil
+        }
+        return cliCommand.flatMap { Paths.locateCLI($0) }.map { [$0] + arguments }
+    }
+
     /// What the user does to renew an expired login. Headroom never does it for them (ADR 0001).
     public var loginHint: String {
         switch self {
