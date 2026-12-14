@@ -10,10 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.0.1"></a>
+  <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.0.2"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
   <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
-  <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.1 MB">
+  <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.2 MB">
   <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
 </p>
 
@@ -30,7 +30,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 - **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
-- **Tiny.** 2.1 MB to download, and no CPU use while it waits.
+- **Tiny.** 2.2 MB to download, and no CPU use while it waits.
 
 <table>
   <tr>
