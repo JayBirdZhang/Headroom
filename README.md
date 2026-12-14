@@ -27,7 +27,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 ## Features
 
 - **Every limit at a glance.** Five hours first, and the week when you hover over it. With one provider you see both, and pointing shows which models used them.
-- **Only the important stuff.** Color and a short warning appear when a limit will run out early. There's an optional notification too.
+- **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
 - **Tiny.** 2.1 MB to download, and no CPU use while it waits.
@@ -160,8 +160,7 @@ No. It's what the same tokens would cost through the API. On a subscription, you
 It estimates, from the history on this Mac. The limits themselves are only one percentage.
 
 **Why did a limit stop updating?**
-The glance says why. Most often a login has expired: open Claude Code, Codex or Antigravity again and Headroom picks
-it up.
+The glance says why. Most often a login has expired: click it, then **Sign in**.
 
 **How light is it?**
 About 14 MB of memory while waiting, on an M4. Limits refresh when you open the glance, and about every 20 minutes

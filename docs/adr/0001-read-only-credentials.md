@@ -8,6 +8,8 @@ The one exception is the app's own Google sign-in for the Gemini web app (ADR 00
 
 Where a Provider exposes no readable token, Headroom runs the client itself for a single read-only call and lets it handle its own login: `agy -p /usage --output-format json` for Antigravity. Headroom never sees a Google token.
 
+When Claude's or Codex's login no longer works, Settings can open Terminal with that client's own sign-in command. It runs only when the user presses the button, and the client still writes its own login.
+
 ## Consequences
 
 - If a CLI sits unused until its login expires, that Provider's limits go stale. That is intended, not a bug to fix with a refresh flow.

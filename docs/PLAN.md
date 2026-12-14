@@ -38,6 +38,12 @@ when there's no saved choice and no `limits.json`, and never with `--demo` alone
 | Gemini app | gemini.google.com's own usage request, signed in through a Google window in the app (or with the browser's login) | not available |
 | Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
 
+When Claude's or Codex's login is missing, expired or rejected, Settings offers **Sign in**. It opens Terminal with that
+app's own command (`claude auth login`, `codex login`) and reads the limits again once it ends.
+
+When Claude's or Codex's service returns an error, their public status page is asked once, so the glance can say
+"Service issue". A used-up limit's "is back" notification is handed to macOS, which holds it until the reset.
+
 While alerts are on, Claude and Codex (when enabled) are checked about every 20 minutes in the
 background. Antigravity is only checked when the glance opens, and at most every 5 minutes: asking it
 starts Google's `agy` CLI, and its maintainers ask apps not to run it unattended.

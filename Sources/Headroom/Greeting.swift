@@ -98,6 +98,8 @@ final class GreetingPanelView: NSView {
 
     private let panelSize: CGSize
     private let notch: CGSize
+    /// The shape it opens from.
+    private var closed: CGSize { GlanceShell.closed(notch) }
     /// How many tiles each column lights, and its color.
     private let columns: [Greeting.Column]
 
@@ -180,7 +182,7 @@ final class GreetingPanelView: NSView {
         shapeMaskLayer.frame = bounds
         shapeMaskLayer.fillColor = Self.blackColor
         shapeMaskLayer.contentsScale = renderedScale
-        shapeMaskLayer.path = notchPath(width: notch.width + 2 * GlanceShell.flare, height: notch.height, radius: Self.closedRadius)
+        shapeMaskLayer.path = notchPath(width: closed.width + 2 * GlanceShell.flare, height: closed.height, radius: Self.closedRadius)
 
         backgroundLayer.frame = bounds.insetBy(dx: -Self.room, dy: -Self.room)
         backgroundLayer.backgroundColor = Self.blackColor
@@ -227,7 +229,7 @@ final class GreetingPanelView: NSView {
             return CGFloat(t * t * t * (t * (6 * t - 15) + 10))
         }
         let width = notch.width + (panelSize.width - notch.width) * smooth(0, 0.65)
-        let height = notch.height + (panelSize.height - notch.height) * smooth(0.3, 1)
+        let height = closed.height + (panelSize.height - closed.height) * smooth(0.3, 1)
         return CGRect(x: (panelSize.width - width) / 2, y: 0, width: width, height: height)
     }
 
@@ -243,7 +245,7 @@ final class GreetingPanelView: NSView {
             let at = outline.duration * Double(step) / Double(steps)
             if at < flight {
                 let size = receiving(at / flight)
-                let opened = (size.height - notch.height) / (panelSize.height - notch.height)
+                let opened = (size.height - closed.height) / (panelSize.height - closed.height)
                 return notchPath(width: size.width, height: size.height, radius: Self.closedRadius + (Self.openRadius - Self.closedRadius) * opened)
             }
             let give = step == steps ? .zero : Self.give(at - flight)
@@ -256,7 +258,7 @@ final class GreetingPanelView: NSView {
         isOpen = open
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let targetWidth = open ? panelSize.width : notch.width + 2 * GlanceShell.flare
-        let targetHeight = open ? panelSize.height : notch.height
+        let targetHeight = open ? panelSize.height : closed.height
         let targetRadius = open ? Self.openRadius : Self.closedRadius
         let targetPath = notchPath(width: targetWidth, height: targetHeight, radius: targetRadius)
 

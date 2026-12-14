@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import SwiftUI
+import UsageCore
 
 /// One short page, built from the dashboard's parts.
 struct SettingsView: View {
@@ -48,7 +49,7 @@ struct SettingsView: View {
             }
             providersSection
             section("Behavior") {
-                row("Warn me when a weekly limit will run out early", detail: "At most once a week for each limit", isOn: $preferences.sendsAlerts)
+                row("Notify me about limits", detail: "When a week will run out early, and when a used-up limit is back", isOn: $preferences.sendsAlerts)
                 line
                 row("Move the pointer out from behind the notch", isOn: $preferences.movesPointer)
                 line
@@ -182,20 +183,30 @@ struct SettingsView: View {
             detail = "Asks you to sign in to Google"
         } else if let problem = model.problems[source.provider] {
             let usesBrowser = source.provider == .gemini && model.gemini == .browser
-            detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser)
+            let hasSignIn = model.signInCommands[source.provider] != nil
+            detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser, hasSignIn: hasSignIn)
             if source.provider == .antigravity, problem.reason == .signedOut {
                 actionTitle = "Sign in"
                 action = { model.signInAntigravity() }
             } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
                 actionTitle = "Sign in"
                 action = model.signInGemini
+            } else if hasSignIn {
+                actionTitle = "Sign in"
+                action = { model.signInWithTerminal(source.provider) }
+                // For someone who has signed in already, in a terminal of their own.
+                secondaryTitle = "Retry"
+                secondaryAction = { model.refreshLimits(only: [source.provider], force: true) }
             } else if problem.reason == .badFormat {
                 actionTitle = "Report"
                 action = { showingBugReport = true }
             } else if problem.canRetry() {
                 actionTitle = "Retry"
                 action = { model.refreshLimits(only: [source.provider], force: true) }
-                if problem.canReport {
+                if problem.reason == .outage, let page = ServiceStatus.page(for: source.provider) {
+                    secondaryTitle = "Status"
+                    secondaryAction = { NSWorkspace.shared.open(page) }
+                } else if problem.canReport {
                     secondaryTitle = "Report"
                     secondaryAction = { showingBugReport = true }
                 }

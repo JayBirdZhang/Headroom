@@ -193,7 +193,8 @@ private func makeGauge(
     let paused = makeGauge(fiveHour: limit("Claude", .fiveHour, 1, resets: 0.7))
     let soon = makeGauge(id: "gemini", name: "Gemini", fiveHour: limit("Gemini", .fiveHour, 0.7, resets: 3, out: 2))
     #expect(headline(paused, soon).isEmpty)
-    #expect(paused.status(week: false, now: now) == "Back in 42 min" && soon.status(week: false, now: now) == "Runs out in 2 hr")
+    #expect(paused.status(week: false, now: now) == "Back in 42 min" && soon.status(week: false, now: now) == "Resets in 3 hr")
+    #expect(soon.warns(week: false))
 
     // Alerts still name days and hours, in the calendar's own time zone.
     let sunday = parseISODate("2026-12-13T01:00:00Z")!
@@ -216,10 +217,10 @@ private func makeGauge(
             .status(week: false, now: now)
     }
     #expect(status(0.4, resets: 60) == "Resets in 1 hr")
-    // The week says when it's back, even if it won't last.
+    // When it's back, even if it won't last.
     let week = Limit(id: "w", name: "Claude", window: .week, used: 0.8, resetsAt: now + 3 * 86400, runsOutAt: now + 86400)
     #expect(makeGauge(week: week).status(week: true, now: now) == "Resets in 3 days")
-    #expect(status(0.8, resets: 180, out: 70) == "Runs out in 1 hr")
+    #expect(status(0.8, resets: 180, out: 70) == "Resets in 3 hr")
     #expect(status(1, resets: 25) == "Back in 25 min")
     #expect(status(0, resets: nil) == "Not started")
 }
@@ -617,6 +618,52 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     }
 }
 
+/// A display without a notch opens the panel from its top edge, so the shape passes through every height.
+@MainActor @Test func theNotchShapeStaysInsideItselfAtEveryHeight() {
+    func parts(_ path: CGPath) -> [Int32] {
+        var kinds: [Int32] = []
+        path.applyWithBlock { kinds.append($0.pointee.type.rawValue) }
+        return kinds
+    }
+    let open = parts(NotchShape.cgPath(in: CGRect(x: 0, y: 0, width: 280, height: 78), flare: 8, radius: 22))
+    for radius in [10.0, 22, 24, 26] {
+        for height in stride(from: 0.0, through: 60, by: 0.5) {
+            let rect = CGRect(x: 0, y: 0, width: 201, height: height)
+            let path = NotchShape.cgPath(in: rect, flare: 8, radius: radius), box = path.boundingBoxOfPath
+            #expect(rect.insetBy(dx: -0.02, dy: -0.02).contains(box) && abs(box.height - height) < 0.02, "\(height) pt, radius \(radius)")
+            // The same parts, or the greeting can't animate from one to the other.
+            #expect(parts(path) == open, "\(height) pt, radius \(radius)")
+        }
+    }
+    #expect(GlanceShell.closed(CGSize(width: 185, height: 6)).height == 0)
+    #expect(GlanceShell.closed(CGSize(width: 185, height: 32)) == CGSize(width: 185, height: 32))
+}
+
+/// Longer captions used to wrap, and the window grew and shrank while pointing along the chart.
+@MainActor @Test func pointingAtTheDashboardNeverResizesIt() {
+    let preferences = Preferences.shared
+    preferences.isTemporary = true
+    let before = (preferences.measure, preferences.chart)
+    defer { (preferences.measure, preferences.chart) = before }
+    // Late September has the longest dates.
+    let now = parseISODate("2026-09-30T18:00:00Z")!
+    let data = Snapshot.sampleDashboard(now, range: .month, models: [.opus, .sonnet, .fable]), last = data.days.count - 1
+    func size(only: ModelFamily? = nil, pointed: Int? = nil, open: Int? = nil, hour: Int? = nil) -> CGSize {
+        NSHostingView(rootView: DashboardView(data: data, range: .constant(.month), only: only, pointedDay: pointed, openDay: open, pointedHour: hour)).fittingSize
+    }
+    for chart in [ChartStyle.line, .bars] {
+        preferences.chart = chart
+        for measure in Measure.allCases {
+            preferences.measure = measure
+            let rest = size()
+            for only: ModelFamily? in [nil, .sonnet] {
+                for day in (last - 7)...last { #expect(size(only: only, pointed: day) == rest) }
+                for hour in [nil, 0, 11, 23] { #expect(size(only: only, open: last, hour: hour) == rest) }
+            }
+        }
+    }
+}
+
 /// Waits for something to be so, as long as a slow Mac needs. Whether it is, the caller still checks.
 @MainActor func until(_ isSo: () -> Bool) async throws {
     for _ in 0..<500 where !isSo() { try await Task.sleep(for: .milliseconds(10)) }
@@ -833,7 +880,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     #expect(a == (Steps([1, 2]) + b) - Steps([1, 1]))
 }
 
-private struct StubUsageProvider: UsageProvider {
+struct StubUsageProvider: UsageProvider {
     let id: ProviderID
     var configured: Bool = true
     let onFetch: @Sendable () async throws -> ProviderSnapshot
@@ -1518,8 +1565,10 @@ private struct StubUsageProvider: UsageProvider {
     #expect(GlanceView.size(for: [claude], notchHeight: 32) == CGSize(width: 340, height: GlanceView.narrowPlainHeight))
     #expect(GlanceView.width(for: [claude], notch: CGSize(width: 200, height: 32)) == 352)
     #expect(GlanceView.width(for: [claude], notch: CGSize(width: 185, height: 6)) == 300)
-    #expect(pair[1].status(pointed: nil, now: now) == "Runs out in 2 days")
+    // It's coral when it won't last, but still says when it resets. VoiceOver can't see coral, so it hears the forecast.
+    #expect(pair[1].status(pointed: nil, now: now).hasPrefix("Resets in "))
     #expect(pair[1].warns(pointed: nil))
+    #expect(GaugeColumn.spoken(pair[1], now: now).contains("runs out in 2 days") && !GaugeColumn.spoken(pair[0], now: now).contains("runs out"))
 
     // A provider that lacks a week or lacks five hours gets only the one gauge it has.
     var fiveHourOnly = claude
@@ -1532,7 +1581,7 @@ private struct StubUsageProvider: UsageProvider {
     weekOnly.windows = [.week]
     let onlyWeek = Dial.make([weekOnly])
     #expect(onlyWeek.count == 1 && !Dial.arePair(onlyWeek) && onlyWeek[0].window == .week)
-    #expect(onlyWeek[0].status(pointed: nil, now: now) == "Runs out in 2 days" && onlyWeek[0].warns(pointed: nil))
+    #expect(onlyWeek[0].status(pointed: nil, now: now).hasPrefix("Resets in ") && onlyWeek[0].warns(pointed: nil))
 
     // Two providers use the narrow panel; three stay at 400 pt.
     let multi = Dial.make([claude, samples[1]])

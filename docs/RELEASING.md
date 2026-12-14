@@ -5,12 +5,12 @@ Run `./Scripts/setup-signing.sh`. It says what it makes and asks first. Then com
 `~/Signing keys` somewhere that isn't this Mac.
 
 ## Every time
-1. In `Resources/Info.plist`, raise `CFBundleShortVersionString` (1.0.1) and `CFBundleVersion` (always one more).
+1. In `Resources/Info.plist`, raise `CFBundleShortVersionString` (1.0.2) and `CFBundleVersion` (always one more).
    Updates go by the second. Commit.
 2. Write what's new in a file, such as `build/notes.md`.
 3. `./Scripts/make-release.sh build/notes.md`. It tests, builds for both kinds of Mac, makes the disk image, the
    update and its feed, and measures them against the last release. If something got worse it stops. When that's worth
-   it, run it again with `--reason "why"`, which is kept below.
+   it, run it again with `--reason "why"`, which is kept below. For a small release, `--no-bench` compares only sizes.
 4. Open the disk image from `build/releases/<version>` and try the app.
 5. Run the commands it printed. Nothing is public before that.
 

@@ -1,7 +1,8 @@
 import Foundation
 import UserNotifications
 
-/// One quiet notification when a limit is going to run out early. Never twice for the same week.
+/// One quiet notification when a week is going to run out early, never twice for the same week, and one when a
+/// used-up limit is back. macOS holds that one until the reset, so nothing has to run until then.
 ///
 /// Claude is checked about every 20 minutes while alerts are on. Antigravity is only checked when the
 /// glance opens: asking it means starting Google's CLI, and its maintainers ask apps not to do that
@@ -32,10 +33,12 @@ final class Alerts {
     func turnOff() {
         scheduler?.invalidate()
         scheduler = nil
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
     private func startChecking() {
-        turnOff()
+        scheduler?.invalidate()
         let scheduler = NSBackgroundActivityScheduler(identifier: "io.github.jaybirdzhang.Headroom.alerts")
         scheduler.repeats = true
         scheduler.interval = 20 * 60
@@ -60,6 +63,32 @@ final class Alerts {
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: limit.id, content: content, trigger: nil))
         }
         UserDefaults.standard.set(sent, forKey: "alertsSent")
+
+        let now = Date(), hidden = Preferences.shared.hiddenGauges
+        let back = Self.back(gauges, hidden: hidden, now: now)
+        // Reset early, or hidden since. One that couldn't be read keeps what it had.
+        let settled = gauges.filter { $0.problem == nil || hidden.contains($0.id) }.flatMap(\.limits).map(\.id)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: Set(settled).subtracting(back.map(\.0.id)).map(Self.backID))
+        for (limit, resets) in back {
+            let content = UNMutableNotificationContent()
+            content.title = "\(limit.name) is back"
+            content.body = "The \(Self.period(limit)) limit has reset."
+            // The same name replaces the last one. A minute late, so it's true when it's read.
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: resets.timeIntervalSince(now) + 60, repeats: false)
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.backID(limit.id), content: content, trigger: trigger))
+        }
+    }
+
+    nonisolated private static func backID(_ id: String) -> String { "back.\(id)" }
+
+    /// The used-up limits to announce, each with when it resets. Five hours back are no use while the week is
+    /// still used up, so only the last of them counts.
+    nonisolated static func back(_ gauges: [Gauge], hidden: Set<String> = [], now: Date = Date()) -> [(Limit, Date)] {
+        gauges.filter { !hidden.contains($0.id) && $0.problem == nil }.flatMap { gauge in
+            let usedUp = gauge.limits.compactMap { limit in limit.resetsAt.map { (limit, $0) } }.filter { $0.0.isUsedUp && $0.1 > now }
+            return usedUp.filter { one in !usedUp.contains { $0.0.name == one.0.name && $0.1 > one.1 } }
+        }
     }
 
     /// The weekly limits to warn about, each with the reset that marks this week as done. A five-hour
@@ -77,7 +106,14 @@ final class Alerts {
         let out = limit.runsOutAt.map { When.day($0, now: now, calendar: calendar) } ?? "early"
         let used = Int(((limit.used ?? 0) * 100).rounded())
         let reset = limit.resetsAt.map { " It resets \(When.hour($0, calendar: calendar))." } ?? ""
-        let period = limit.windowLabel == "Week" ? "weekly" : limit.windowLabel.lowercased()
-        return ("\(limit.name) runs out \(out)", "\(used)% of the \(period) limit is used.\(reset)")
+        return ("\(limit.name) runs out \(out)", "\(used)% of the \(period(limit)) limit is used.\(reset)")
+    }
+
+    nonisolated private static func period(_ limit: Limit) -> String {
+        switch limit.windowLabel {
+        case "Week": "weekly"
+        case "5 hours": "5-hour"
+        default: limit.windowLabel.lowercased()
+        }
     }
 }

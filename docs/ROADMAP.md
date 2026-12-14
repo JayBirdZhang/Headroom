@@ -1,24 +1,21 @@
 # Roadmap
 
-What Headroom needs before strangers can use it, and what would make it better after that. The repository stays
-private until **Before going public** is done.
+What would make Headroom better.
 
 Size is a guess at the work: S is an hour or two, M a day, L several days.
 
-## Before going public
-
-Everything planned is built. What's left is for a person: make the signing keys, try the app and the disk image, and
-see one real update work. `docs/RELEASING.md` has the steps. Codex stays a Beta until someone who has it confirms it.
-
-## Soon after
+## 1.1
 
 | # | Feature | Why | Size |
 |---|---|---|---|
-| 12 | **Cursor, GitHub Copilot and Grok** | Tinybar has working code and decision notes for all three. Copilot counts by month, so gauges need to handle windows other than five hours and a week. | M each |
+| 12 | **Cursor, GitHub Copilot and Grok** | Tinybar has working code and decision notes for all three, in this history at `6cc9029`. Copilot counts by month, so gauges need to handle windows other than five hours and a week. | M each |
 | 13 | **More than one account** | Work and personal Claude logins are common. One gauge for each, with a name you choose. | L |
-| 14 | **Better alerts** | Choose when to be told: at 80%, at 95%, when it will run out early, and when a limit is back. Five-hour limits too. | M |
-| 15 | **Service status** | When Claude or Gemini is down, say so in the glance. It saves wondering whether the limit or the service is at fault. | S |
-| 16 | **A keyboard shortcut** | Open the glance or dashboard without the pointer. Also the way in for people who can't hover. | S |
+
+## After that
+
+| # | Feature | Why | Size |
+|---|---|---|---|
+| 14 | **Better alerts** | Choose when to be told: at 80% and at 95%, for five-hour limits too. | M |
 | 17 | **Which screen** | Follow the pointer, or stay on one display. It picks the built-in screen today, which is no use with the lid closed. Full-screen apps need checking too. | M |
 | 18 | **Accessibility** | VoiceOver through the dashboard's charts, larger text, and Increase Contrast. | M |
 | 19 | **Homebrew** | `brew install --cask headroom`, once releases are notarized. | S |
@@ -51,4 +48,5 @@ see one real update work. `docs/RELEASING.md` has the steps. Codex stays a Beta 
 
 - Anything that renews another app's login (ADR 0001).
 - A server, accounts or analytics.
+- A keyboard shortcut.
 - Windows or Linux. The notch is the point.

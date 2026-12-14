@@ -1,7 +1,9 @@
 #!/bin/bash
 # Makes everything a release needs, in build/releases/<version>. See docs/RELEASING.md.
 #
-#   ./Scripts/make-release.sh notes.md [--reason "why it's slower, heavier or bigger"]
+#   ./Scripts/make-release.sh notes.md [--reason "why it's slower, heavier or bigger"] [--no-bench]
+#
+# --no-bench is for a small release: it still compares sizes, but doesn't time anything.
 #
 # The version and build number come from Resources/Info.plist. It never pushes, tags or publishes: it ends by printing
 # the commands that do. Keep build/releases, because the next release is measured against this one.
@@ -13,11 +15,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 stop() { printf 'error: %s\n' "$1" >&2; exit 1; }
 step() { printf '\n%s\n' "$1"; }
-usage() { stop 'usage: make-release.sh notes.md [--reason "why it'"'"'s slower, heavier or bigger"]'; }
-NOTES="" REASON=""
+usage() { stop 'usage: make-release.sh notes.md [--reason "why it'"'"'s slower, heavier or bigger"] [--no-bench]'; }
+NOTES="" REASON="" TIMED=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --reason) REASON=${2:-}; [ -n "$REASON" ] || usage; shift 2 ;;
+    --no-bench) TIMED=""; shift ;;
     -*) usage ;;
     *) [ -z "$NOTES" ] || usage; NOTES=$1; shift ;;
   esac
@@ -106,9 +109,15 @@ binary $(bytes "$APP/Contents/MacOS/Headroom")
 TEXT
 
 step "Measuring"
-BENCH=(--quick --only size,launch,memory,idle --save-artifacts "$OUT/bench" --out "$OUT/bench.json")
-[ ! -f "$ALL/$PREVIOUS/bench/manifest.json" ] || [ -z "$PREVIOUS" ] || BENCH+=(--compare "$ALL/$PREVIOUS/bench")
-./Scripts/bench "${BENCH[@]}" 2> "$OUT/bench.txt" || { tail -5 "$OUT/bench.txt" >&2; stop "the benchmark didn't finish."; }
+if [ -n "$TIMED" ]; then
+  BENCH=(--quick --only size,launch,memory,idle --save-artifacts "$OUT/bench" --out "$OUT/bench.json")
+  # The last one that was timed, which may not be the last release.
+  BENCHED=$(cd "$ALL" && ls -d */bench/manifest.json 2>/dev/null | cut -d/ -f1 | grep -vxF "$VERSION" | sort -V | tail -1 || true)
+  [ -z "$BENCHED" ] || BENCH+=(--compare "$ALL/$BENCHED/bench")
+  ./Scripts/bench "${BENCH[@]}" 2> "$OUT/bench.txt" || { tail -5 "$OUT/bench.txt" >&2; stop "the benchmark didn't finish."; }
+else
+  echo '{"departments": {}}' > "$OUT/bench.json"
+fi
 mb() { awk -v n="$1" 'BEGIN { printf "%.2f MB", n / 1e6 }'; }
 printf '\n%-22s %12s %12s\n' "" "${PREVIOUS:-}" "$VERSION"
 while read -r key label; do

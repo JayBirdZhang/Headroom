@@ -184,10 +184,8 @@ extension Limit {
 }
 
 extension Gauge {
-    /// The time left that matters: until a limit runs out, or until it starts over. A week seen only while
-    /// pointing says just when it's back, as the sentence and the pace mark already tell whether it will last.
-    /// One that's always in view gives its forecast like the five hours.
-    func status(week isWeek: Bool, inView: Bool = false, now: Date = Date()) -> String {
+    /// Always when it starts over. Whether it will last until then is for the color and the pace mark.
+    func status(week isWeek: Bool, now: Date = Date()) -> String {
         let limit = isWeek ? week : fiveHour
         if let problem {
             if limit.used != nil, let fetchedAt, now.timeIntervalSince(fetchedAt) >= 1800 {
@@ -197,7 +195,6 @@ extension Gauge {
         }
         guard limit.used != nil else { return "Reading" }
         if limit.isUsedUp { return limit.resetsAt.map { "Back in \(When.left(until: $0, now: now))" } ?? "Used up" }
-        if !isWeek || inView, let out = limit.runsOutAt { return "Runs out in \(When.length(out.timeIntervalSince(now)))" }
         return limit.resetsAt.map { "Resets in \(When.left(until: $0, now: now))" } ?? "Not started"
     }
 
@@ -278,7 +275,7 @@ struct Dial: Identifiable, Equatable {
 
     func isWeek(pointed: Dial.ID?) -> Bool { window.map { $0 == .week } ?? (pointed == id) }
     func showsModels(pointed: Dial.ID?) -> Bool { pointed == id && canShowModels }
-    func status(pointed: Dial.ID?, now: Date = Date()) -> String { gauge.status(week: isWeek(pointed: pointed), inView: inView, now: now) }
+    func status(pointed: Dial.ID?, now: Date = Date()) -> String { gauge.status(week: isWeek(pointed: pointed), now: now) }
     func warns(pointed: Dial.ID?) -> Bool { gauge.warns(week: isWeek(pointed: pointed), inView: inView) }
 }
 
@@ -394,12 +391,16 @@ struct GaugeColumn: View {
         .accessibilityValue(Self.spoken(dial))
     }
 
-    /// Everything the graphic shows, for VoiceOver, which can't point at it.
-    static func spoken(_ dial: Dial) -> String {
+    /// Everything the graphic shows, for VoiceOver, which can't point at it or see that it's coral.
+    static func spoken(_ dial: Dial, now: Date = Date()) -> String {
         let gauge = dial.gauge
+        func early(_ limit: Limit) -> String {
+            guard !limit.isUsedUp, let out = limit.runsOutAt else { return "" }
+            return ", runs out in \(When.length(out.timeIntervalSince(now)))"
+        }
         if let problem = gauge.problem { return problem.glanceLabel() }
-        let fiveHours = "\(gauge.fiveHour.percent) of \(gauge.fiveHour.windowLabel.lowercased()) used, \(gauge.status(week: false))"
-        let week = "\(gauge.week.percent) of \(gauge.week.windowLabel.lowercased()) used, \(gauge.status(week: true, inView: dial.inView))"
+        let fiveHours = "\(gauge.fiveHour.percent) of \(gauge.fiveHour.windowLabel.lowercased()) used, \(gauge.status(week: false, now: now))" + early(gauge.fiveHour)
+        let week = "\(gauge.week.percent) of \(gauge.week.windowLabel.lowercased()) used, \(gauge.status(week: true, now: now))" + early(gauge.week)
             + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? "")
         let models = dial.canShowModels ? ". \(Gauge.Part.summary(dial.parts))" : ""
         switch dial.window {

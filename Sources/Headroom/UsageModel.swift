@@ -28,6 +28,8 @@ final class UsageModel {
     private(set) var knownProviders: Set<ProviderID> = []
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
+    /// Signed out, with a command here that signs in.
+    private(set) var signInCommands: [ProviderID: [String]] = [:]
     @ObservationIgnored private var isSigningInGemini = false
     /// Goes up with every change of login, so a reading that started before it can be told apart.
     @ObservationIgnored private var rounds: [ProviderID: Int] = [:]
@@ -58,6 +60,9 @@ final class UsageModel {
     @ObservationIgnored private let makeProviders: (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)]
     @ObservationIgnored private let runAntigravitySignIn: @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private let hasIncident: @Sendable (ProviderID) async -> Bool
+    @ObservationIgnored private let findSignIn: (ProviderID) -> [String]?
+    @ObservationIgnored private let runInTerminal: @MainActor ([String], @escaping @MainActor () -> Void) -> Void
     @ObservationIgnored private let loadParts: @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]]
     @ObservationIgnored private let forgetGemini: () -> Void
 
@@ -67,6 +72,9 @@ final class UsageModel {
         self.makeProviders = Self.defaultProviders
         self.runAntigravitySignIn = { onURL in await AntigravityProvider.signIn(onURL: onURL) }
         self.openURL = { NSWorkspace.shared.open($0) }
+        self.hasIncident = { await ServiceStatus.hasIncident($0) }
+        self.findSignIn = { $0.signInCommand }
+        self.runInTerminal = { TerminalSignIn.run($0, onEnd: $1) }
         self.loadParts = { await DashboardLoader.parts(of: $0, source: $1) }
         self.forgetGemini = GeminiSession.forget
         if isDemo {
@@ -86,11 +94,15 @@ final class UsageModel {
         self.gemini = gemini
         self.problems = problems
         self.antigravityNeedsSignIn = problems[.antigravity]?.reason == .signedOut
+        if problems[.claude]?.reason == .signedOut { signInCommands = [.claude: ["claude"]] }
         limits = LimitCache()
         saveLimits = { _ in }
         makeProviders = { _, _ in [] }
         runAntigravitySignIn = { _ in false }
         openURL = { _ in }
+        hasIncident = { _ in false }
+        findSignIn = { _ in nil }
+        runInTerminal = { _, _ in }
         loadParts = { _, _ in [:] }
         forgetGemini = {}
         setGauges(gauges)
@@ -104,6 +116,9 @@ final class UsageModel {
         makeProviders: @escaping (LimitCache, @escaping @Sendable (GeminiAppProvider.Account) -> Void) -> [(any UsageProvider, TimeInterval)],
         runAntigravitySignIn: @escaping @Sendable (@escaping @Sendable (URL) -> Void) async -> Bool = { _ in false },
         openURL: @escaping @MainActor (URL) -> Void = { _ in },
+        hasIncident: @escaping @Sendable (ProviderID) async -> Bool = { _ in false },
+        findSignIn: @escaping (ProviderID) -> [String]? = { _ in nil },
+        runInTerminal: @escaping @MainActor ([String], @escaping @MainActor () -> Void) -> Void = { _, _ in },
         loadParts: @escaping @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]] = { _, _ in [:] },
         forgetGemini: @escaping () -> Void = {}
     ) {
@@ -115,6 +130,9 @@ final class UsageModel {
         self.makeProviders = makeProviders
         self.runAntigravitySignIn = runAntigravitySignIn
         self.openURL = openURL
+        self.hasIncident = hasIncident
+        self.findSignIn = findSignIn
+        self.runInTerminal = runInTerminal
         self.loadParts = loadParts
         self.forgetGemini = forgetGemini
         syncSignIns()
@@ -138,6 +156,9 @@ final class UsageModel {
         let known = limits.knownProviders
         if knownProviders != known { knownProviders = known }
         antigravityNeedsSignIn = limits.problems[.antigravity]?.reason == .signedOut
+        let signedOut = limits.problems.filter { $0.value.reason == .signedOut }.keys
+        let commands = Dictionary(uniqueKeysWithValues: signedOut.compactMap { id in findSignIn(id).map { (id, $0) } })
+        if signInCommands != commands { signInCommands = commands }
         gemini = !limits.usesGemini ? .off
             : limits.geminiUsesBrowser == true ? .browser
             : limits.problems[.gemini]?.reason == .signedOut ? .signedOut
@@ -276,9 +297,13 @@ final class UsageModel {
                 if let wait = notBefore[id], now < wait { continue }
             }
             fetching.insert(id)
+            let hasIncident = hasIncident
             Task {
-                let result = await Task.detached(priority: .userInitiated) { () -> Result<ProviderSnapshot, any Error> in
-                    do { return .success(try await provider.fetch()) } catch { return .failure(error) }
+                let (result, isOutage) = await Task.detached(priority: .userInitiated) { () -> (Result<ProviderSnapshot, any Error>, Bool) in
+                    do { return (.success(try await provider.fetch()), false) } catch {
+                        guard case let ProviderError.httpStatus(code) = error, code >= 500 else { return (.failure(error), false) }
+                        return (.failure(error), await hasIncident(id))
+                    }
                 }.value
                 fetching.remove(id)
                 // Read with a sign-in that has been replaced since.
@@ -293,7 +318,8 @@ final class UsageModel {
                     // No browser login, or the user said no to macOS's question. Don't ask again by ourselves.
                     limits.usesGemini = false
                 case let .failure(error):
-                    let (problem, wait) = Self.explain(error)
+                    var (problem, wait) = Self.explain(error)
+                    if isOutage { problem.reason = .outage }
                     limits.problems[id] = problem
                     notBefore[id] = Date().addingTimeInterval(wait)
                 }
@@ -334,6 +360,17 @@ final class UsageModel {
         }
         partsTask = task
         await task.value
+    }
+
+    /// Opens the provider's own sign-in in Terminal, then reads its limits again.
+    func signInWithTerminal(_ id: ProviderID) {
+        guard !isDemo, let command = signInCommands[id] else { return }
+        runInTerminal(command) { [weak self] in
+            guard let self else { return }
+            self.rounds[id, default: 0] += 1
+            self.notBefore[id] = nil
+            self.refreshLimits(only: [id], force: true)
+        }
     }
 
     /// Runs `agy login` on user request, opens the sign-in link in the default browser while also
