@@ -39,3 +39,4 @@ permissions once more, because the certificate changed. Sparkle allows the chang
 - **1.0.0.** Sparkle adds 0.9 MB to the app on one kind of Mac, and 1.9 MB when it's built for both. It's what keeps old
   copies working when a provider changes its limits. It isn't loaded until there's an update, so launch and idle
   memory stay the same.
+- **1.0.2.** The disk image grows by 0.04 MB for signing in from Settings, service status and the notification when a limit is back. Not timed, as it's a small release.
