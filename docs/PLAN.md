@@ -15,8 +15,9 @@ for Settings, or the power button to quit.
 
 **Dashboard (click the glance):** a time-range control, total cost at API prices, smooth lines (by maker,
 or by model when everything in the range comes from one maker; Line by default, or stacked Bars in Settings)
-that can show cost or tokens, a model list that filters everything, density by weekday and hour, and agent
-time, tool calls and lines changed. Point at a day to see that day; click it to see its hours.
+that can show cost or tokens, a model list, most used first, that filters everything, density by weekday and hour,
+and agent time, tool calls and lines changed. Point at a day to see that day; click it to see its hours. Click a
+square of the density grid for its tokens, cost, how often and by which models.
 
 **Settings (the gear, a short window that scrolls):** look (Rings or Meters) and chart (Line or Bars), each drawn in a card, palette, which limits to
 show, their order (drag a row, or hold ⌘ and drag a gauge in the glance) and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out

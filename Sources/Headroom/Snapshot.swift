@@ -58,6 +58,7 @@ enum Snapshot {
             let day = data?.days.lastIndex { $0.total().cost > 0 }
             write(DashboardView(data: data, range: .constant(range), pointedDay: day.map { $0 - 1 }), to: folder, "day-\(range.rawValue)")
             write(DashboardView(data: data, range: .constant(range), openDay: day, pointedHour: 14), to: folder, "hours-\(range.rawValue)")
+            write(DashboardView(data: data, range: .constant(range), heatOpen: HeatGrid.Cell(day: range == .week ? 2 : 0, hour: range == .quarter ? 23 : 14)), to: folder, "square-\(range.rawValue)")
             if range == .month, let days = data?.days, let busiest = days.indices.max(by: { days[$0].total().cost < days[$1].total().cost }) {
                 write(DashboardView(data: data, range: .constant(range), openDay: busiest), to: folder, "busiest-day")
             }
