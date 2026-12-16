@@ -560,6 +560,15 @@ struct DashboardData: Equatable {
 
     var families: [ModelFamily] { familyTotals().map(\.family) }
 
+    /// The same models, most used first by this measure. Models without a price go last when ranking by cost.
+    func ranked(by measure: Measure) -> [(family: ModelFamily, cost: Double, tokens: Double)] {
+        familyTotals().sorted { a, b in
+            if measure == .cost, a.cost != b.cost { return a.cost > b.cost }
+            if a.tokens != b.tokens { return a.tokens > b.tokens }
+            return a.family.rawValue < b.family.rawValue
+        }
+    }
+
     /// Whether there is no usage recorded anywhere in this range.
     var isEmpty: Bool {
         for day in days {
