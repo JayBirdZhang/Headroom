@@ -45,6 +45,8 @@ final class Preferences {
     /// Slides the pointer out from behind the notch when the glance opens.
     var movesPointer: Bool { didSet { store?.set(movesPointer, forKey: "movesPointer") } }
     var sendsAlerts: Bool { didSet { store?.set(sendsAlerts, forKey: "sendsAlerts") } }
+    /// Preferred display ID, or "" to follow the pointer across all connected screens.
+    var display: String { didSet { store?.set(display, forKey: "display") } }
 
     @ObservationIgnored private var store: UserDefaults?
     /// Snapshots switch everything around and must not save any of it.
@@ -61,6 +63,7 @@ final class Preferences {
         gaugeOrder = store.stringArray(forKey: "gaugeOrder") ?? []
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true
         sendsAlerts = store.bool(forKey: "sendsAlerts")
+        display = store.string(forKey: "display") ?? ""
     }
 }
 

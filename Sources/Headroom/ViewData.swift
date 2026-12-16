@@ -36,6 +36,9 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case rateLimited
         case badFormat
         case apiKeyOnly
+        case needsConsent
+        case keychainDenied
+        case noPlan
         case unavailable
         /// Unavailable, and the provider's status page says why.
         case outage
@@ -91,6 +94,10 @@ struct ReadingProblem: Codable, Equatable, Sendable {
             if let retryAt, retryAt > now { "Try in \(When.left(until: retryAt, now: now))" } else { "Try later" }
         case .badFormat: "Format changed"
         case .apiKeyOnly: "API key"
+        case .needsConsent: "Allow access"
+        case .keychainDenied: "Keychain"
+        case .noPlan:
+            detail == "unlimited" ? "Unlimited" : detail == "period ended" ? "Period ended" : "No plan"
         case .unavailable: "Unavailable"
         case .outage: "Service issue"
         }
@@ -105,6 +112,8 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         case .rateLimited: "Try later"
         case .badFormat: "Changed"
         case .apiKeyOnly: "API key"
+        case .needsConsent, .keychainDenied: "Keychain"
+        case .noPlan: detail == "unlimited" ? "Unlimited" : "No plan"
         case .unavailable: "Error"
         case .outage: "Service issue"
         }
@@ -123,6 +132,9 @@ struct ReadingProblem: Codable, Equatable, Sendable {
             }
             if provider == .antigravity { return "Signed out" }
             if provider == .codex { return "No login in Codex's auth.json. Run codex to sign in." }
+            if provider == .cursor { return "Signed out. Open Cursor or sign in at cursor.com." }
+            if provider == .copilot { return "Signed out. Run copilot login or gh auth login." }
+            if provider == .grok { return "Signed out. Run grok login to sign in." }
             if let cli = provider.cliCommand { return "Signed out. Run \(cli) to sign in." }
             return "Signed out"
         case .notInstalled:
@@ -141,6 +153,21 @@ struct ReadingProblem: Codable, Equatable, Sendable {
                 : "Response format changed. Check for a Headroom update."
         case .apiKeyOnly:
             return "An API key has no limits to show."
+        case .needsConsent:
+            return "Login is encrypted. Allow Keychain access to read limits."
+        case .keychainDenied:
+            return "Allow Keychain access for 'Cursor Safe Storage' and relaunch Headroom."
+        case .noPlan:
+            switch detail {
+            case "no copilot plan": return "This GitHub account has no Copilot plan."
+            case "subscription ended": return "This GitHub account's Copilot subscription has ended."
+            case "unsupported host": return "Unsupported enterprise host."
+            case "team account": return "Grok doesn't report usage for team accounts."
+            case "no usage limit": return "No usage limit reported for this account."
+            case "period ended": return "Usage period has ended."
+            case "unlimited": return "Unlimited plan."
+            default: return "No usage limit to show."
+            }
         case .unavailable:
             if let detail, detail.hasPrefix("HTTP ") {
                 return "Service error (\(detail)). Try again later."
@@ -156,7 +183,8 @@ struct ReadingProblem: Codable, Equatable, Sendable {
         switch reason {
         case .offline, .unavailable, .outage, .badFormat, .signedOut: true
         case .rateLimited: retryAt.map { $0 <= now } ?? true
-        case .notInstalled, .apiKeyOnly: false
+        case .notInstalled, .apiKeyOnly, .needsConsent, .keychainDenied: false
+        case .noPlan: detail == "period ended"
         }
     }
 
@@ -211,7 +239,7 @@ struct Gauge: Identifiable, Equatable {
     /// Settings says more and has the button; being offline or rate limited passes by itself.
     var opensSettings: Bool {
         switch problem?.reason {
-        case .signedOut, .notInstalled, .apiKeyOnly, .badFormat, .unavailable, .outage: true
+        case .signedOut, .notInstalled, .apiKeyOnly, .needsConsent, .keychainDenied, .noPlan, .badFormat, .unavailable, .outage: true
         case .offline, .rateLimited, nil: false
         }
     }
@@ -230,7 +258,12 @@ struct Headline: Equatable {
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "Choose what to show in Settings") }
         // Only each app's own live long limits: Claude inside Antigravity has its place in Antigravity's graphic.
-        let weeks = gauges.filter { $0.problem == nil && $0.windows.contains(.week) }.map(\.week)
+        let weeks = gauges.filter { $0.problem == nil }.flatMap { gauge in
+            [
+                gauge.windows.contains(.fiveHour) ? gauge.fiveHour : nil,
+                gauge.windows.contains(.week) ? gauge.week : nil,
+            ].compactMap { $0 }.filter { $0.window == .week }
+        }
         func subject(for limit: Limit) -> String {
             let period = limit.windowLabel == "Week" ? "week" : limit.windowLabel.lowercased()
             return "\(limit.name)'s \(period)"
@@ -248,13 +281,28 @@ struct Headline: Equatable {
 }
 
 enum When {
-    /// "today", "tomorrow", "Monday".
+    /// "today", "tomorrow", "Monday", or "on Jan 1" once a week out.
     static func day(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         switch calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day {
         case 0: "today"
         case 1: "tomorrow"
-        default: date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
+        case let d? where (2...6).contains(d):
+            date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
+        default: "on " + monthDay(date, calendar: calendar)
         }
+    }
+
+    /// "Mon 1 PM" within a week, or "on Jan 1" further out where a weekday would repeat or look soon.
+    static func reset(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day,
+           (0...6).contains(days) {
+            return hour(date, day: true, calendar: calendar)
+        }
+        return "on " + monthDay(date, calendar: calendar)
+    }
+
+    private static func monthDay(_ date: Date, calendar: Calendar) -> String {
+        date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day())
     }
 
     static func time(_ date: Date, calendar: Calendar = .current) -> String {

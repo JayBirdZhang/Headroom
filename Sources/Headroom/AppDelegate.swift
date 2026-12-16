@@ -76,15 +76,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func openFirstRun() {
         if model.isDemo { Preferences.shared.isTemporary = true } else { UserDefaults.standard.set(true, forKey: FirstRun.shown) }
         model.detectProviders()
-        firstRun = makeWindow(FirstRunView(model: model) { [weak self] in self?.finishFirstRun() }, title: "Headroom")
+        let hasNotch = NotchController.screen(preferring: nil)?.hasNotch ?? false
+        firstRun = makeWindow(FirstRunView(model: model, hasNotch: hasNotch) { [weak self] in self?.finishFirstRun() }, title: "Headroom")
         show(firstRun)
     }
 
     private func finishFirstRun() {
         guard let window = firstRun else { return }
-        guard let greeting = NotchController.greetingFrame, let flight = NotchFlight(of: window, to: greeting) else { return window.close() }
+        // Into the notch of the display it's on, unless another one is chosen.
+        let targetScreen = window.screen
+        guard let greeting = notch?.greetingFrame(for: targetScreen), let flight = NotchFlight(of: window, to: greeting) else { return window.close() }
         firstRun = nil
-        flight.start(closing: window) { [weak self] in self?.notch?.greet(landing: $0) }
+        flight.start(closing: window) { [weak self] in self?.notch?.greet(on: targetScreen, landing: $0) }
     }
 
     private func makeWindow(_ view: some View, title: String) -> NSWindow {
@@ -98,8 +101,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
+        centre(window, on: notch?.activeScreen ?? NotchController.screen)
         return window
+    }
+
+    /// A new window opens on the display the glance was on, or where the pointer is, a little above the middle like `center()`.
+    private func centre(_ window: NSWindow, on screen: NSScreen?) {
+        guard let area = screen?.visibleFrame else { return window.center() }
+        let size = window.frame.size
+        window.setFrameOrigin(CGPoint(
+            x: (area.midX - size.width / 2).rounded(), y: (area.minY + max(area.height - size.height, 0) * 2 / 3).rounded()))
     }
 
     private func show(_ window: NSWindow?) {

@@ -279,8 +279,16 @@ final class SQLiteDB {
         guard let ptr = sqlite3_column_text(stmt, col) else { return nil }
         let len = Int(sqlite3_column_bytes(stmt, col))
         switch len {
+        case 4:
+            return memcmp(ptr, "grok", 4) == 0 ? .grok : nil
+        case 5:
+            return memcmp(ptr, "codex", 5) == 0 ? .codex : nil
         case 6:
-            return memcmp(ptr, "claude", 6) == 0 ? .claude : (memcmp(ptr, "gemini", 6) == 0 ? .gemini : nil)
+            if memcmp(ptr, "claude", 6) == 0 { return .claude }
+            if memcmp(ptr, "gemini", 6) == 0 { return .gemini }
+            return memcmp(ptr, "cursor", 6) == 0 ? .cursor : nil
+        case 7:
+            return memcmp(ptr, "copilot", 7) == 0 ? .copilot : nil
         case 11:
             return memcmp(ptr, "antigravity", 11) == 0 ? .antigravity : nil
         default:
