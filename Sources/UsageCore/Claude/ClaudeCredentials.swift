@@ -98,6 +98,34 @@ public struct ClaudeCredentials: Sendable {
         return freshest([file].compactMap(\.self) + items)
     }
 
+    /// The login of one added folder (ADR 0020): its own `.credentials.json` and its own Keychain items,
+    /// never the default ones, so two gauges can't show the same login.
+    public static func load(folder: URL, home: URL = Paths.home) throws -> ClaudeCredentials {
+        guard let found = try find(folder: folder, home: home, keychain: readKeychain) else { throw ProviderError.notConfigured }
+        return found
+    }
+
+    static func find(folder: URL, home: URL, keychain: (String) throws -> Data?) throws -> ClaudeCredentials? {
+        let file = try? parse(Data(contentsOf: folder.appendingPathComponent(".credentials.json")))
+        if let file, !file.isExpired { return file }
+        let items = try spellings(of: folder, home: home).map(keychainService(spelling:)).compactMap { service in
+            try keychain(service).flatMap { try? parse($0) }
+        }
+        return freshest([file].compactMap(\.self) + items)
+    }
+
+    /// How a shell may have spelled a folder in `CLAUDE_CONFIG_DIR`. Each names a different Keychain item.
+    static func spellings(of folder: URL, home: URL = Paths.home) -> [String] {
+        let path = folder.standardizedFileURL.path
+        var result = [path, path + "/"]
+        let homePath = home.standardizedFileURL.path
+        if path.hasPrefix(homePath + "/") {
+            let short = "~" + path.dropFirst(homePath.count)
+            result += [short, short + "/"]
+        }
+        return result
+    }
+
     /// The login that stays valid longest; one with no expiry counts as never expiring.
     static func freshest(_ items: [ClaudeCredentials]) -> ClaudeCredentials? {
         items.max { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }

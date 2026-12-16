@@ -143,11 +143,14 @@ public struct ProviderSnapshot: Codable, Sendable, Hashable {
     public var extraUsage: ExtraUsageSpend?
     public var source: DataSource
     public var fetchedAt: Date
+    /// Whose login it is, when the login says so without another read: a Codex login's email.
+    public var account: String?
 
     public init(
         provider: ProviderID, plan: String?, windows: [LimitWindow],
-        extraUsage: ExtraUsageSpend? = nil, source: DataSource = .cli, fetchedAt: Date = Date())
+        extraUsage: ExtraUsageSpend? = nil, source: DataSource = .cli, fetchedAt: Date = Date(), account: String? = nil)
     {
+        self.account = account
         self.provider = provider
         self.plan = plan
         self.windows = windows

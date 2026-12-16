@@ -1,4 +1,5 @@
 import SwiftUI
+import UsageCore
 
 /// What opens when the pointer rests on the notch: the five-hour limit of each app drawn large, under a
 /// sentence when one of them needs attention. Pointing at one turns it into that app's weekly limit.
@@ -26,8 +27,16 @@ struct GlanceView: View {
 
     /// Two dials or fewer fit in a smaller panel with an icon Dashboard button beside the notch.
     static func isNarrow(_ gauges: [Gauge]) -> Bool { Dial.make(gauges).count <= 2 }
-    static func plainHeight(for gauges: [Gauge]) -> CGFloat { isNarrow(gauges) ? narrowPlainHeight : plainHeight }
-    static func sentenceHeight(for gauges: [Gauge]) -> CGFloat { isNarrow(gauges) ? narrowSentenceHeight : sentenceHeight }
+    static func plainHeight(for gauges: [Gauge]) -> CGFloat {
+        let grid = DialGrid(count: Dial.make(gauges).count)
+        // Small dials: the same space above and below as the large ones.
+        if grid.isCompact { return 12 + grid.height + DialGrid.bottom }
+        return isNarrow(gauges) ? narrowPlainHeight : plainHeight
+    }
+    static func sentenceHeight(for gauges: [Gauge]) -> CGFloat {
+        DialGrid(count: Dial.make(gauges).count).isCompact ? plainHeight(for: gauges) + sentenceHeight - plainHeight
+            : isNarrow(gauges) ? narrowSentenceHeight : sentenceHeight
+    }
 
     /// The row beside the notch, with the buttons. Displays without a notch get one as well.
     static func bar(_ notchHeight: CGFloat) -> CGFloat { max(notchHeight, 30) }
@@ -54,8 +63,10 @@ struct GlanceView: View {
     }
 
     /// The sentence is for a week that's out of view. One app's week is always in view, and says it itself.
+    /// Grouped, it looks at every account, as their weeks are out of view (ADR 0020).
     static func headline(_ gauges: [Gauge], now: Date = Date()) -> Headline {
-        gauges.count == 1 ? Headline() : Headline.make(gauges, now: now)
+        let all = gauges.flatMap(\.accounts)
+        return all.count == 1 ? Headline() : Headline.make(all, now: now)
     }
 
     /// The two buttons, measured from the panel's right edge. They sit in the bar.
@@ -88,6 +99,8 @@ struct GlanceView: View {
         let w = width ?? Self.width(for: gauges)
         let limitY = plainHeight(for: gauges)
         guard !dials.isEmpty, point.y > 0, point.y < limitY else { return nil }
+        let grid = DialGrid(count: dials.count)
+        if grid.isCompact { return grid.index(at: point, width: w).map { dials[$0] } }
         if Dial.arePair(dials) {
             let span = 2 * GaugeRow.pairPitch, left = (w - span) / 2
             guard point.x >= left, point.x < left + span else { return nil }
@@ -110,7 +123,7 @@ struct GlanceView: View {
 
     var body: some View {
         let narrow = Self.isNarrow(gauges), bar = Self.bar(notchHeight)
-        let plain = narrow ? Self.narrowPlainHeight : Self.plainHeight
+        let plain = Self.plainHeight(for: gauges)
         let hasSentence = height + notchHeight - bar > plain
         let topGap: CGFloat = narrow ? (hasSentence ? 10 : 8) : (hasSentence ? 14 : 12)
         VStack(spacing: 0) {
@@ -211,7 +224,8 @@ extension Gauge {
 
     /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, OpenAI's, or Google's.
     @MainActor var accent: UInt32 {
-        Preferences.shared.palette.hex(id == "claude" ? .opus : id == "codex" ? .gpt : .neon)
+        let app = Account.app(of: id)
+        return Preferences.shared.palette.hex(app == "claude" ? .opus : app == "codex" ? .gpt : .neon)
     }
 }
 
@@ -298,8 +312,25 @@ struct GaugeRow: View {
 
     var body: some View {
         let dials = Dial.make(gauges)
+        let grid = DialGrid(count: dials.count)
         if Dial.arePair(dials) {
             pair(dials)
+        } else if grid.isCompact {
+            // Small dials in even rows (ADR 0020). ⌘-dragging works in one row only.
+            VStack(spacing: DialGrid.rowGap) {
+                ForEach(grid.ranges, id: \.lowerBound) { range in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(dials[range]) { dial in
+                            GaugeColumn(dial: dial, layout: layout, isFilled: isFilled, pointed: pointed, isCompact: true)
+                                .frame(width: DialGrid.pitch, height: DialGrid.rowHeight, alignment: .top)
+                                .contentShape(.rect)
+                                .onHover { point($0 && !dial.inView ? dial.id : nil) }
+                                .reorders(dial.gauge.id, .horizontal, grid.rows.count == 1 ? drag : { nil })
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
         } else {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(dials) { dial in
@@ -336,7 +367,7 @@ struct GaugeRow: View {
                 }
             }
             VStack(spacing: 1) {
-                Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                GaugeName(gauge: gauge)
                 if let active {
                     PartsSummary(parts: active.parts)
                         .frame(height: 14)
@@ -368,27 +399,38 @@ struct GaugeColumn: View {
     var layout: GlanceLayout
     var isFilled: Bool
     var pointed: Dial.ID?
+    /// Four dials or more (ADR 0020).
+    var isCompact = false
 
     var body: some View {
         let gauge = dial.gauge
         let showingModels = dial.showsModels(pointed: pointed)
         VStack(spacing: 0) {
-            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [])
+            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [], isCompact: isCompact)
             VStack(spacing: 1) {
-                Text(gauge.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                GaugeName(gauge: gauge, isCompact: isCompact)
                 if showingModels {
                     PartsSummary(parts: dial.parts).frame(height: 14).switchesAtOnce()
                 } else {
-                    Text(dial.status(pointed: pointed)).font(.system(size: 11)).foregroundStyle(dial.warns(pointed: pointed) ? Surface.warning : Surface.secondary)
-                        .frame(height: 14)
+                    Text(Self.shortened(dial.status(pointed: pointed), isCompact))
+                        .font(.system(size: isCompact ? 10 : 11)).foregroundStyle(dial.warns(pointed: pointed) ? Surface.warning : Surface.secondary)
+                        .minimumScaleFactor(isCompact ? 0.8 : 1)
+                        .frame(height: isCompact ? 13 : 14)
                 }
             }
-            .padding(.top, 8)
+            .padding(.top, isCompact ? 6 : 8)
+            .padding(.horizontal, isCompact ? 2 : 0)
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.name)
+        .accessibilityLabel(gauge.more > 0 ? "\(gauge.name), and \(gauge.more) more" : gauge.name)
         .accessibilityValue(Self.spoken(dial))
+    }
+
+    /// A small dial says when, without "Resets in": its graphic already says which limit.
+    static func shortened(_ status: String, _ isCompact: Bool) -> String {
+        guard isCompact, status.hasPrefix("Resets in ") else { return status }
+        return String(status.dropFirst("Resets in ".count))
     }
 
     /// Everything the graphic shows, for VoiceOver, which can't point at it or see that it's coral.
@@ -407,6 +449,21 @@ struct GaugeColumn: View {
         case .fiveHour: return fiveHours + models
         case .week: return week + models
         case nil: return "\(fiveHours). \(week)"
+        }
+    }
+}
+
+/// A gauge's name, with "+1" when it stands for more accounts than the one it shows (ADR 0020).
+struct GaugeName: View {
+    var gauge: Gauge
+    var isCompact = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(gauge.name).font(.system(size: isCompact ? 11 : 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
+            if gauge.more > 0 {
+                Text("+\(gauge.more)").font(.system(size: isCompact ? 10 : 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
+            }
         }
     }
 }
@@ -446,9 +503,11 @@ struct GaugeGraphic: View {
     var isFilled: Bool
     var isWeek = false
     var modelParts: [Gauge.Part] = []
+    var isCompact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let size: CGFloat = 104
+    static let size: CGFloat = 104, compactSize: CGFloat = 78
+    private var size: CGFloat { isCompact ? Self.compactSize : Self.size }
 
     private var limit: Limit { isWeek ? gauge.week : gauge.fiveHour }
     private var bands: [(Color, Double)] {
@@ -463,7 +522,7 @@ struct GaugeGraphic: View {
             case .meters: meter
             }
         }
-        .frame(width: 110, height: Self.size)
+        .frame(width: isCompact ? DialGrid.pitch - 4 : 110, height: size)
         .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
         .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.16), value: modelParts)
     }
@@ -473,24 +532,24 @@ struct GaugeGraphic: View {
         return Peak(segment: claude.lit(of: count) - 1, color: Color(hex: Preferences.shared.palette.hex(.opus)))
     }
 
-    private var window: some View { Text(limit.windowLabel).font(.system(size: 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
+    private var window: some View { Text(limit.windowLabel).font(.system(size: isCompact ? 10 : 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
         let lit = limit.lit(of: RingTicks.count)
         return RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, bands: bands, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
-            .frame(width: Self.size)
-            .overlay { VStack(spacing: 1) { percent(16); window } }
+            .frame(width: size)
+            .overlay { VStack(spacing: isCompact ? 0 : 1) { percent(isCompact ? 14 : 16); window } }
     }
 
     private var meter: some View {
         let lit = limit.lit(of: MeterBlocks.count)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) { percent(17); window }
+        return VStack(alignment: .leading, spacing: isCompact ? 4 : 6) {
+            HStack(alignment: .firstTextBaseline, spacing: isCompact ? 4 : 5) { percent(isCompact ? 14 : 17); window }
                 .fixedSize()
                 // Room to spill over, so the blocks don't move for a wide number.
-                .frame(width: 100, height: 20, alignment: .leading)
+                .frame(width: isCompact ? 76 : 100, height: isCompact ? 17 : 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
             MeterBlocks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, bands: bands, peak: peak(of: MeterBlocks.count))

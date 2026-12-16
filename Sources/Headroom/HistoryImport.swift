@@ -16,13 +16,24 @@ enum HistoryImport {
                     print("\(p.filesDone)/\(p.filesTotal)")
                     fflush(stdout)
                 }
-                _ = try await store.ingestAll(progress: report)
+                _ = try await store.ingestAll(accounts: accounts(in: CommandLine.arguments), progress: report)
                 exit(0)
             } catch {
                 exit(1)
             }
         }
         dispatchMain()
+    }
+
+    /// The child's arguments, with the added logins whose history it reads too (ADR 0020).
+    static func arguments(for accounts: [Account]) -> [String] {
+        guard !accounts.isEmpty, let json = try? JSONEncoder().encode(accounts) else { return [flag] }
+        return [flag, "--accounts", String(decoding: json, as: UTF8.self)]
+    }
+
+    static func accounts(in arguments: [String]) -> [Account] {
+        guard let i = arguments.firstIndex(of: "--accounts"), arguments.indices.contains(i + 1) else { return [] }
+        return (try? JSONDecoder().decode([Account].self, from: Data(arguments[i + 1].utf8))) ?? []
     }
 
     static func run(

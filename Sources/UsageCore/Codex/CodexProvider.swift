@@ -34,7 +34,8 @@ public struct CodexProvider: UsageProvider {
         }
         guard !creds.isExpired else { throw ProviderError.loginExpired }
         let usage = try await CodexUsageAPI.fetchUsage(creds, session: session)
-        let snapshot = CodexUsageAPI.snapshot(from: usage)
+        var snapshot = CodexUsageAPI.snapshot(from: usage)
+        snapshot.account = creds.email
         guard !snapshot.windows.isEmpty else {
             throw ProviderError.unexpectedFormat("missing windows")
         }
