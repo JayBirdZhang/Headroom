@@ -1652,7 +1652,12 @@ struct StubUsageProvider: UsageProvider {
     #expect(GlanceView.target(at: CGPoint(x: 53, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .settings)
 }
 
-@MainActor @Test func oneProviderPartsFormatAndEstimateOnlyForSingleProvider() async {
+@MainActor @Test func oneProviderPartsFormatAndEstimateOnlyForSingleProvider() async throws {
+    // Added logins in Preferences would turn the model split off.
+    try await withSettings(checkOneProviderParts)
+}
+
+@MainActor private func checkOneProviderParts() async {
     #expect(Gauge.Part.summary([.init(family: .opus, share: 1)]) == "All Opus")
     #expect(Gauge.Part.summary([.init(family: .sonnet, share: 0.28), .init(family: .opus, share: 0.62), .init(family: .fable, share: 0.10)]) == "Opus 62% · Sonnet 28% · Fable 10%")
     #expect(Gauge.Part.summary([.init(family: .opus, share: 0.99), .init(family: .fable, share: 0.01)]) == "All Opus")
