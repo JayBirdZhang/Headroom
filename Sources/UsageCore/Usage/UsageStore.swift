@@ -95,10 +95,15 @@ public actor UsageStore {
     @discardableResult
     public func ingestAll(
         only: Set<String>? = nil,
+        accounts: [Account] = [],
         progress: (@Sendable (IngestProgress) -> Void)? = nil) throws -> IngestResult
     {
-        try ingestAll(
-            only: only, claudeRoots: Self.claudeRoots, codexRoots: Self.codexRoots,
+        // Added logins' folders too (ADR 0020).
+        func roots(_ provider: ProviderID, _ first: [URL]) -> [URL] {
+            Paths.unique(first + accounts.filter { $0.provider == provider }.flatMap(\.logRoots))
+        }
+        return try ingestAll(
+            only: only, claudeRoots: roots(.claude, Self.claudeRoots), codexRoots: roots(.codex, Self.codexRoots),
             antigravityRoots: Self.antigravityRoots, progress: progress)
     }
 

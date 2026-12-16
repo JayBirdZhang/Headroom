@@ -106,7 +106,8 @@ final class NotchController {
     func grab(at point: CGPoint) -> Bool {
         settle()
         let gauges = model.visibleGauges, width = state.content.width
-        guard isShown, !state.isGreeting, gauges.count > 1, let gauge = GlanceShell.gauge(atPanel: point, gauges: gauges, width: width),
+        // Small dials in two rows are reordered in Settings.
+        guard isShown, !state.isGreeting, gauges.count > 1, DialGrid(count: Dial.make(gauges).count).rows.count == 1, let gauge = GlanceShell.gauge(atPanel: point, gauges: gauges, width: width),
               let from = gauges.firstIndex(where: { $0.id == gauge.id }) else { return false }
         let column = (width - 2 * GlanceView.padding) / CGFloat(gauges.count)
         state.drag = Reorder(gauges.map(\.id), lengths: gauges.map { _ in column }, from: from)

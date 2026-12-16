@@ -192,6 +192,8 @@ struct Gauge: Identifiable, Equatable {
     var fetchedAt: Date?
     /// The limits its plan has. Some plans have only one of the two.
     var windows: Set<Limit.Window>
+    /// Grouped, every account of its app, this one among them (ADR 0020). Empty otherwise.
+    var members: [Gauge] = []
 
     init(
         id: String, name: String, fiveHour: Limit, week: Limit, others: [Limit] = [], parts: [Part] = [], weekParts: [Part] = [],

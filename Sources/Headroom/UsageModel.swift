@@ -17,7 +17,7 @@ final class UsageModel {
             let ib = order.firstIndex(of: b.id) ?? Int.max
             return ia < ib
         }
-        return Array(ordered.prefix(LimitCache.maxVisibleGauges))
+        return LimitCache.fitting(ordered, grouped: prefs.groupsAccounts)
     }
     private(set) var dashboard: DashboardData?
     /// 0...1 while the first import reads all the history there is.
@@ -25,14 +25,16 @@ final class UsageModel {
     private(set) var isReadingHistory = false
     private(set) var gemini = GeminiState.off
     private(set) var problems: [ProviderID: ReadingProblem] = [:]
+    /// The same for added logins, by gauge id (ADR 0020).
+    private(set) var accountProblems: [String: ReadingProblem] = [:]
     private(set) var knownProviders: Set<ProviderID> = []
     private(set) var antigravityNeedsSignIn = false
     private(set) var isSigningInAntigravity = false
     /// Signed out, with a command here that signs in.
     private(set) var signInCommands: [ProviderID: [String]] = [:]
     @ObservationIgnored private var isSigningInGemini = false
-    /// Goes up with every change of login, so a reading that started before it can be told apart.
-    @ObservationIgnored private var rounds: [ProviderID: Int] = [:]
+    /// Goes up with every change of login, so a reading that started before it can be told apart. By gauge id.
+    @ObservationIgnored private var rounds: [String: Int] = [:]
     /// In-memory only: never logged, never saved, cleared as soon as sign-in ends.
     private(set) var antigravitySignInURL: URL?
     var range = DashboardRange(rawValue: UserDefaults.standard.integer(forKey: "range")) ?? .month {
@@ -48,8 +50,9 @@ final class UsageModel {
 
     @ObservationIgnored let isDemo: Bool
     @ObservationIgnored private var limits: LimitCache
-    @ObservationIgnored private var fetching: Set<ProviderID> = []
-    @ObservationIgnored private var notBefore: [ProviderID: Date] = [:]
+    /// By gauge id: a provider's first login by its own, an added one by the account's.
+    @ObservationIgnored private var fetching: Set<String> = []
+    @ObservationIgnored private var notBefore: [String: Date] = [:]
     /// Off in tests: an import reads this Mac's real logs.
     @ObservationIgnored private var readsHistory = true
     @ObservationIgnored private var importing: Task<Void, Never>?
@@ -65,6 +68,7 @@ final class UsageModel {
     @ObservationIgnored private let runInTerminal: @MainActor ([String], @escaping @MainActor () -> Void) -> Void
     @ObservationIgnored private let loadParts: @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]]
     @ObservationIgnored private let forgetGemini: () -> Void
+    @ObservationIgnored private let makeAccountProvider: (Account) -> (any UsageProvider)?
 
     init(isDemo: Bool) {
         self.isDemo = isDemo
@@ -77,6 +81,7 @@ final class UsageModel {
         self.runInTerminal = { TerminalSignIn.run($0, onEnd: $1) }
         self.loadParts = { await DashboardLoader.parts(of: $0, source: $1) }
         self.forgetGemini = GeminiSession.forget
+        self.makeAccountProvider = { $0.makeProvider() }
         if isDemo {
             limits = LimitCache()
             setGauges(Snapshot.sampleGauges(Date()))
@@ -105,6 +110,7 @@ final class UsageModel {
         runInTerminal = { _, _ in }
         loadParts = { _, _ in [:] }
         forgetGemini = {}
+        makeAccountProvider = { _ in nil }
         setGauges(gauges)
     }
 
@@ -120,12 +126,14 @@ final class UsageModel {
         findSignIn: @escaping (ProviderID) -> [String]? = { _ in nil },
         runInTerminal: @escaping @MainActor ([String], @escaping @MainActor () -> Void) -> Void = { _, _ in },
         loadParts: @escaping @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]] = { _, _ in [:] },
-        forgetGemini: @escaping () -> Void = {}
+        forgetGemini: @escaping () -> Void = {},
+        makeAccountProvider: @escaping (Account) -> (any UsageProvider)? = { _ in nil }
     ) {
         self.isDemo = false
         self.readsHistory = false
         self.limits = limits
-        self.notBefore = notBefore
+        self.notBefore = Dictionary(uniqueKeysWithValues: notBefore.map { ($0.key.rawValue, $0.value) })
+        self.makeAccountProvider = makeAccountProvider
         self.saveLimits = saveLimits
         self.makeProviders = makeProviders
         self.runAntigravitySignIn = runAntigravitySignIn
@@ -159,6 +167,8 @@ final class UsageModel {
         let signedOut = limits.problems.filter { $0.value.reason == .signedOut }.keys
         let commands = Dictionary(uniqueKeysWithValues: signedOut.compactMap { id in findSignIn(id).map { (id, $0) } })
         if signInCommands != commands { signInCommands = commands }
+        let accountProblems = limits.accounts.compactMapValues(\.problem)
+        if self.accountProblems != accountProblems { self.accountProblems = accountProblems }
         gemini = !limits.usesGemini ? .off
             : limits.geminiUsesBrowser == true ? .browser
             : limits.problems[.gemini]?.reason == .signedOut ? .signedOut
@@ -167,7 +177,9 @@ final class UsageModel {
 
     private func currentGauges(now: Date = Date()) -> [Gauge] {
         let prefs = Preferences.shared
-        return limits.gauges(now: now, hidden: prefs.hiddenGauges, shown: prefs.shownGauges, order: prefs.gaugeOrder)
+        return limits.gauges(
+            now: now, hidden: prefs.hiddenGauges, shown: prefs.shownGauges, order: prefs.gaugeOrder,
+            accounts: prefs.accounts, names: prefs.gaugeNames)
     }
 
     func setGauges(_ next: [Gauge]) {
@@ -177,7 +189,8 @@ final class UsageModel {
     // MARK: Providers & Settings
 
     var orderedSources: [LimitCache.Source] {
-        LimitCache.orderedSources(order: Preferences.shared.gaugeOrder)
+        let prefs = Preferences.shared
+        return LimitCache.orderedSources(order: prefs.gaugeOrder, accounts: prefs.accounts).map { limits.named($0, names: prefs.gaugeNames) }
     }
 
     /// Providers found on this Mac (now or previously) or explicitly enabled.
@@ -190,14 +203,16 @@ final class UsageModel {
         orderedSources.filter { !isSourceInPrimaryList($0) }
     }
 
+    /// Apps, not accounts: the glance shows the first 3.
     var enabledSourceCount: Int {
-        orderedSources.count(where: isProviderEnabled)
+        Set(orderedSources.filter(isProviderEnabled).map(\.provider)).count
     }
 
     func isSourceInPrimaryList(_ source: LimitCache.Source) -> Bool {
         if isDemo {
             return gauges.contains { $0.id == source.id } || (source.provider == .gemini && gemini != .off)
         }
+        if source.account != nil { return true }
         if source.provider == .gemini { return gemini != .off }
         return knownProviders.contains(source.provider) || Preferences.shared.shownGauges.contains(source.id)
     }
@@ -207,6 +222,7 @@ final class UsageModel {
         if isDemo {
             return isSourceInPrimaryList(source) && !prefs.hiddenGauges.contains(source.id)
         }
+        if source.account != nil { return !prefs.hiddenGauges.contains(source.id) }
         if source.provider == .gemini { return gemini != .off && !prefs.hiddenGauges.contains(source.id) }
         if prefs.hiddenGauges.contains(source.id) { return false }
         if prefs.shownGauges.contains(source.id) { return true }
@@ -280,23 +296,24 @@ final class UsageModel {
         guard !isDemo else { return }
         let rounds = rounds
         let providers = makeProviders(limits) { account in
-            Task { @MainActor in if self.rounds[.gemini] == rounds[.gemini] { self.limits.geminiAccount = account } }
+            Task { @MainActor in if self.rounds["gemini"] == rounds["gemini"] { self.limits.geminiAccount = account } }
         }
         detectProviders(using: providers)
         setGauges(currentGauges())
         if visibleGauges.count == 1, limits.parts == nil, partsTask == nil {
             Task { await estimateParts() }
         }
-        let visibleIDs = Set(visibleGauges.map(\.id))
+        // Every account of a group is read, as the sentence and alerts look at each one.
+        let visibleIDs = Set(visibleGauges.flatMap(\.accounts).map(\.id))
         let now = Date()
-        for (provider, maxAge) in providers where !fetching.contains(provider.id) && only?.contains(provider.id) != false {
+        for (key, provider, maxAge) in jobs(providers) where !fetching.contains(key) && only?.contains(provider.id) != false {
             let id = provider.id
             if !force {
-                guard visibleIDs.contains(id.rawValue) else { continue }
-                if let last = limits.snapshots[id]?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
-                if let wait = notBefore[id], now < wait { continue }
+                guard visibleIDs.contains(key) else { continue }
+                if let last = limits.snapshot(key)?.fetchedAt, now.timeIntervalSince(last) < maxAge { continue }
+                if let wait = notBefore[key], now < wait { continue }
             }
-            fetching.insert(id)
+            fetching.insert(key)
             let hasIncident = hasIncident
             Task {
                 let (result, isOutage) = await Task.detached(priority: .userInitiated) { () -> (Result<ProviderSnapshot, any Error>, Bool) in
@@ -305,23 +322,23 @@ final class UsageModel {
                         return (.failure(error), await hasIncident(id))
                     }
                 }.value
-                fetching.remove(id)
+                fetching.remove(key)
                 // Read with a sign-in that has been replaced since.
-                if self.rounds[id] != rounds[id] { return refreshLimits(only: [id], force: id == .antigravity) }
+                if self.rounds[key] != rounds[key] { return refreshLimits(only: [id], force: id == .antigravity) }
+                // Removed while it was being read.
+                if ProviderID(rawValue: key) == nil, !Preferences.shared.accounts.contains(where: { $0.id == key }) { return }
                 switch result {
                 case let .success(snapshot):
-                    limits.snapshots[id] = snapshot
-                    limits.everFound.insert(id)
-                    limits.problems[id] = nil
-                    notBefore[id] = nil
-                case .failure(ProviderError.notConfigured) where id == .gemini:
+                    limits.record(key, snapshot: snapshot)
+                    notBefore[key] = nil
+                case .failure(ProviderError.notConfigured) where key == ProviderID.gemini.rawValue:
                     // No browser login, or the user said no to macOS's question. Don't ask again by ourselves.
                     limits.usesGemini = false
                 case let .failure(error):
                     var (problem, wait) = Self.explain(error)
                     if isOutage { problem.reason = .outage }
-                    limits.problems[id] = problem
-                    notBefore[id] = Date().addingTimeInterval(wait)
+                    limits.record(key, problem: problem)
+                    notBefore[key] = Date().addingTimeInterval(wait)
                 }
                 syncSignIns()
                 saveLimits(limits)
@@ -330,6 +347,16 @@ final class UsageModel {
                 await estimateParts()
             }
         }
+    }
+
+    /// What to read, by gauge id: each provider's first login, then the added ones (ADR 0020).
+    private func jobs(_ providers: [(any UsageProvider, TimeInterval)]) -> [(String, any UsageProvider, TimeInterval)] {
+        let first = providers.map { ($0.0.id.rawValue, $0.0, $0.1) }
+        let ages = Dictionary(providers.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+        let added = Preferences.shared.accounts.compactMap { account in
+            makeAccountProvider(account).map { (account.id, $0, ages[account.provider] ?? 60) }
+        }
+        return first + added
     }
 
     /// Estimates per-model shares only when a single provider is visible, off the main thread.
@@ -347,6 +374,7 @@ final class UsageModel {
                 let visible = visibleGauges
                 guard visible.count == 1,
                       let source = LimitCache.sources.first(where: { $0.id == visible[0].id }),
+                      !Preferences.shared.accounts.contains(where: { $0.provider == source.provider }),
                       let snapshot = limits.snapshots[source.provider]
                 else { break }
                 let load = loadParts
@@ -367,10 +395,80 @@ final class UsageModel {
         guard !isDemo, let command = signInCommands[id] else { return }
         runInTerminal(command) { [weak self] in
             guard let self else { return }
-            self.rounds[id, default: 0] += 1
-            self.notBefore[id] = nil
+            self.rounds[id.rawValue, default: 0] += 1
+            self.notBefore[id.rawValue] = nil
             self.refreshLimits(only: [id], force: true)
         }
+    }
+
+    // MARK: Accounts (ADR 0020)
+
+    /// An added login's problem, or a first login's.
+    func problem(_ source: LimitCache.Source) -> ReadingProblem? {
+        source.account == nil ? problems[source.provider] : accountProblems[source.id]
+    }
+
+    /// The CLI's own sign-in for this login, pointed at its folder. Only once it needs one.
+    func signInCommand(_ source: LimitCache.Source) -> [String]? {
+        guard let account = source.account else { return signInCommands[source.provider] }
+        guard accountProblems[source.id]?.reason == .signedOut, let command = findSignIn(source.provider) else { return nil }
+        return account.signInCommand(command)
+    }
+
+    func signInWithTerminal(_ source: LimitCache.Source) {
+        guard source.account != nil else { return signInWithTerminal(source.provider) }
+        guard !isDemo, let command = signInCommand(source) else { return }
+        runInTerminal(command) { [weak self] in
+            guard let self else { return }
+            self.rounds[source.id, default: 0] += 1
+            self.notBefore[source.id] = nil
+            self.refreshLimits(only: [source.provider], force: true)
+        }
+    }
+
+    /// Whether a provider has more than one login, which is when account controls show.
+    func hasAccounts(_ provider: ProviderID) -> Bool {
+        Preferences.shared.accounts.contains { $0.provider == provider }
+    }
+
+    var hasAnyAccounts: Bool { !Preferences.shared.accounts.isEmpty }
+
+    /// Adds another login's folder. Returns why not, for a folder that's already read.
+    @discardableResult
+    func addAccount(_ provider: ProviderID, folder: URL) -> String? {
+        guard Account.supports(provider) else { return "\(provider.displayName) can't have a second login." }
+        let prefs = Preferences.shared
+        let taken = Account.defaultFolders(for: provider) + prefs.accounts.filter { $0.provider == provider }.map(\.folderURL)
+        if taken.contains(where: { Account.sameFolder($0, folder) }) { return "Headroom already reads that folder." }
+        let account = Account(id: Account.nextID(for: provider, after: prefs.accounts), provider: provider, folder: folder.standardizedFileURL.path)
+        prefs.accounts.append(account)
+        prefs.hiddenGauges.remove(account.id)
+        guard !isDemo else { return nil }
+        setGauges(currentGauges())
+        refreshLimits(only: [provider], force: true)
+        return nil
+    }
+
+    func removeAccount(_ id: String) {
+        let prefs = Preferences.shared
+        prefs.accounts.removeAll { $0.id == id }
+        prefs.gaugeNames[id] = nil
+        prefs.gaugeOrder.removeAll { $0 == id }
+        prefs.hiddenGauges.remove(id)
+        prefs.shownGauges.remove(id)
+        guard !isDemo else { return }
+        limits.keepAccounts(Set(prefs.accounts.map(\.id)))
+        notBefore[id] = nil
+        syncSignIns()
+        saveLimits(limits)
+        setGauges(currentGauges())
+    }
+
+    /// An empty name goes back to the default one.
+    func rename(_ id: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        Preferences.shared.gaugeNames[id] = trimmed.isEmpty ? nil : String(trimmed.prefix(40))
+        setGauges(isDemo ? gauges.map { var g = $0; if g.id == id, !trimmed.isEmpty { g.name = trimmed }; return g } : currentGauges())
     }
 
     /// Runs `agy login` on user request, opens the sign-in link in the default browser while also
@@ -394,9 +492,9 @@ final class UsageModel {
                 }
             }
             guard ok, let self else { return }
-            self.rounds[.antigravity, default: 0] += 1
+            self.rounds["antigravity", default: 0] += 1
             self.limits.problems[.antigravity] = nil
-            self.notBefore[.antigravity] = nil
+            self.notBefore["antigravity"] = nil
             self.syncSignIns()
             self.saveLimits(self.limits)
             self.setGauges(self.currentGauges())
@@ -430,7 +528,7 @@ final class UsageModel {
 
     private func setGemini(on: Bool, usesBrowser: Bool = false, email: String? = nil, snapshot: ProviderSnapshot? = nil) {
         guard !isDemo else { return }
-        rounds[.gemini, default: 0] += 1
+        rounds["gemini", default: 0] += 1
         if snapshot == nil { forgetGemini() }
         limits.usesGemini = on
         limits.geminiUsesBrowser = usesBrowser
@@ -438,7 +536,7 @@ final class UsageModel {
         limits.snapshots[.gemini] = snapshot
         limits.problems[.gemini] = nil
         limits.geminiAccount = nil
-        notBefore[.gemini] = nil
+        notBefore["gemini"] = nil
         syncSignIns()
         saveLimits(limits)
         setGauges(currentGauges())
@@ -534,6 +632,14 @@ struct LimitCache: Codable {
         var provider: ProviderID
         var name: String
         var isBeta = false
+        /// An added login (ADR 0020). Nil for a provider's first.
+        var account: Account?
+    }
+
+    /// What was last read for an added login.
+    struct AccountReading: Codable, Equatable {
+        var snapshot: ProviderSnapshot?
+        var problem: ReadingProblem?
     }
 
     /// The 400pt glance fits 3 full 110pt gauges cleanly without shrinking rings or clipping reset times.
@@ -559,11 +665,13 @@ struct LimitCache: Codable {
     var geminiEmail: String?
     /// Optional so that a file from an older version still loads.
     var parts: [String: [Gauge.Part]]?
+    /// Added logins, by gauge id (ADR 0020). The first login of each provider stays in `snapshots` and `problems`.
+    var accounts: [String: AccountReading] = [:]
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case snapshots, problems, detected, everFound, usesGemini, geminiAccount, geminiUsesBrowser, geminiEmail
+        case snapshots, problems, detected, everFound, usesGemini, geminiAccount, geminiUsesBrowser, geminiEmail, accounts
     }
 
     init(from decoder: Decoder) throws {
@@ -576,6 +684,44 @@ struct LimitCache: Codable {
         geminiAccount = try c.decodeIfPresent(GeminiAppProvider.Account.self, forKey: .geminiAccount)
         geminiUsesBrowser = try c.decodeIfPresent(Bool.self, forKey: .geminiUsesBrowser)
         geminiEmail = try c.decodeIfPresent(String.self, forKey: .geminiEmail)
+        accounts = try c.decodeIfPresent([String: AccountReading].self, forKey: .accounts) ?? [:]
+    }
+
+    /// The last reading of a gauge: a provider's first login by its own id, an added one by its account id.
+    func snapshot(_ id: String) -> ProviderSnapshot? {
+        ProviderID(rawValue: id).map { snapshots[$0] } ?? accounts[id]?.snapshot
+    }
+
+    func problem(_ id: String) -> ReadingProblem? {
+        ProviderID(rawValue: id).map { problems[$0] } ?? accounts[id]?.problem
+    }
+
+    mutating func record(_ id: String, snapshot: ProviderSnapshot) {
+        if let provider = ProviderID(rawValue: id) {
+            snapshots[provider] = snapshot
+            everFound.insert(provider)
+            problems[provider] = nil
+        } else {
+            accounts[id] = AccountReading(snapshot: snapshot)
+        }
+    }
+
+    mutating func record(_ id: String, problem: ReadingProblem?) {
+        if let provider = ProviderID(rawValue: id) { problems[provider] = problem } else { accounts[id, default: AccountReading()].problem = problem }
+    }
+
+    /// Forgets what was read for logins no longer added.
+    mutating func keepAccounts(_ ids: Set<String>) { accounts = accounts.filter { ids.contains($0.key) } }
+
+    /// The name it shows: the one the user gave it, else an added login's own (ADR 0020).
+    func named(_ source: Source, names: [String: String]) -> Source {
+        var source = source
+        if let given = names[source.id]?.trimmingCharacters(in: .whitespaces), !given.isEmpty {
+            source.name = given
+        } else if let account = source.account {
+            source.name = account.defaultName(email: snapshot(source.id)?.account)
+        }
+        return source
     }
 
     var knownProviders: Set<ProviderID> {
@@ -584,21 +730,29 @@ struct LimitCache: Codable {
         return known
     }
 
-    static func orderedSources(order: [String]) -> [Source] {
+    static func orderedSources(order: [String], accounts: [Account] = []) -> [Source] {
+        // Added logins follow their provider's, unless they've been given a place.
+        var all = sources
+        for account in accounts where all.contains(where: { $0.provider == account.provider }) {
+            let after = all.lastIndex { $0.provider == account.provider }!
+            let name = account.defaultName()
+            all.insert(Source(id: account.id, provider: account.provider, name: name, isBeta: all[after].isBeta, account: account), at: after + 1)
+        }
         var result: [Source] = []
         var seen: Set<String> = []
         for id in order {
-            if let source = sources.first(where: { $0.id == id }), seen.insert(id).inserted {
+            if let source = all.first(where: { $0.id == id }), seen.insert(id).inserted {
                 result.append(source)
             }
         }
-        for source in sources where seen.insert(source.id).inserted {
+        for source in all where seen.insert(source.id).inserted {
             result.append(source)
         }
         return result
     }
 
     func isEnabled(_ source: Source, hidden: Set<String> = [], shown: Set<String> = []) -> Bool {
+        if source.account != nil { return !hidden.contains(source.id) }
         if source.provider == .gemini { return usesGemini && !hidden.contains(source.id) }
         if hidden.contains(source.id) { return false }
         if shown.contains(source.id) { return true }
@@ -618,15 +772,21 @@ struct LimitCache: Codable {
         try? JSONEncoder().encode(self).write(to: Self.url, options: .atomic)
     }
 
-    func gauges(now: Date = Date(), hidden: Set<String> = [], shown: Set<String> = [], order: [String] = []) -> [Gauge] {
+    func gauges(
+        now: Date = Date(), hidden: Set<String> = [], shown: Set<String> = [], order: [String] = [],
+        accounts: [Account] = [], names: [String: String] = [:]
+    ) -> [Gauge] {
+        // History doesn't say which login used it, so a provider with two shows no model split.
+        let shared = Set(accounts.map(\.provider))
         // Only providers found on this Mac (now or before) or explicitly chosen in Settings.
-        Self.orderedSources(order: order)
+        return Self.orderedSources(order: order, accounts: accounts)
             .filter { isEnabled($0, hidden: hidden, shown: shown) }
-            .map { gauge($0, now: now) }
+            .map { gauge(named($0, names: names), now: now, hasParts: !shared.contains($0.provider)) }
     }
 
-    private func gauge(_ source: Source, now: Date) -> Gauge {
-        let snapshot = snapshots[source.provider]
+    private func gauge(_ source: Source, now: Date, hasParts: Bool = true) -> Gauge {
+        let snapshot = snapshot(source.id)
+        let modelParts = hasParts ? parts : nil
         let mainWindows = (snapshot?.windows ?? [])
             .filter { !$0.isModelSpecific }
             .inOrder { ($0.durationSeconds ?? .max) < ($1.durationSeconds ?? .max) }
@@ -656,9 +816,9 @@ struct LimitCache: Codable {
         }
         var gauge = Gauge(
             id: source.id, name: source.name, fiveHour: primary, week: secondary,
-            parts: primary.resetsAt != nil ? (parts?[primary.id] ?? []) : [],
-            weekParts: secondary.resetsAt != nil ? (parts?[secondary.id] ?? []) : [],
-            problem: problems[source.provider], fetchedAt: snapshot?.fetchedAt, windows: present)
+            parts: primary.resetsAt != nil ? (modelParts?[primary.id] ?? []) : [],
+            weekParts: secondary.resetsAt != nil ? (modelParts?[secondary.id] ?? []) : [],
+            problem: problem(source.id), fetchedAt: snapshot?.fetchedAt, windows: present)
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             func named(_ windowID: String, _ kind: Limit.Window) -> Limit {
