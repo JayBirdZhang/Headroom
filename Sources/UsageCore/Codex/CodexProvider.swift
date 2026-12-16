@@ -34,9 +34,7 @@ public struct CodexProvider: UsageProvider {
         }
         guard !creds.isExpired else { throw ProviderError.loginExpired }
         let usage = try await CodexUsageAPI.fetchUsage(creds, session: session)
-        var snapshot = CodexUsageAPI.snapshot(from: usage)
-        // Only an added login is named by its email (ADR 0020).
-        if authFile != nil { snapshot.account = creds.email }
+        let snapshot = CodexUsageAPI.snapshot(from: usage)
         guard !snapshot.windows.isEmpty else {
             throw ProviderError.unexpectedFormat("missing windows")
         }

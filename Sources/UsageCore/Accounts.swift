@@ -33,16 +33,15 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
     /// The gauge id's provider part: "claude" for both "claude" and "claude-2".
     public static func app(of gaugeID: String) -> String { String(gaugeID.prefix { $0 != "-" }) }
 
-    /// A name from what's already known: the login's email, or the folder's own name when it says more
-    /// than the provider's ("~/.claude-work" → "Claude (Work)"). Otherwise "Claude 2".
-    public func defaultName(email: String? = nil) -> String {
-        if let email = email?.trimmingCharacters(in: .whitespaces), !email.isEmpty { return email }
+    /// A short name from the folder's own name when it says more than the provider's
+    /// ("~/.claude-work" → "Claude Work"). Otherwise "Claude 2". Never an email: too long for a dial.
+    public var defaultName: String {
         var rest = Substring(folderURL.lastPathComponent)
         while rest.first == "." { rest = rest.dropFirst() }
         if rest.lowercased().hasPrefix(provider.rawValue) { rest = rest.dropFirst(provider.rawValue.count) }
         let word = rest.trimmingCharacters(in: CharacterSet(charactersIn: "-_. "))
-        guard word.contains(where: \.isLetter), word.count <= 20 else { return "\(provider.displayName) \(number)" }
-        return "\(provider.displayName) (\(word.prefix(1).uppercased() + word.dropFirst()))"
+        guard word.contains(where: \.isLetter), word.count <= 8, !word.contains("@") else { return "\(provider.displayName) \(number)" }
+        return "\(provider.displayName) \(word.prefix(1).uppercased() + word.dropFirst())"
     }
 
     /// The CLI's own sign-in, pointed at this folder: a `NAME=value` word first, then the command.

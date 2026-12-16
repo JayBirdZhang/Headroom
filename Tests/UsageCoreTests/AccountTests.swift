@@ -52,35 +52,16 @@ private func claudeLogin(_ token: String, expiresIn: TimeInterval) -> Data {
     #expect(ClaudeCredentials.spellings(of: URL(fileURLWithPath: "/Volumes/x/claude"), home: home) == ["/Volumes/x/claude", "/Volumes/x/claude/"])
 }
 
-private func jwt(_ payload: String) -> String {
-    let body = Data(payload.utf8).base64EncodedString()
-        .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    return "eyJhbGciOiJub25lIn0.\(body).sig"
-}
-
-@Test func codexEmailComesFromTheIDTokenAlreadyInTheFile() throws {
-    #expect(CodexCredentials.emailFromJWT(jwt(#"{"email":"me@example.com"}"#)) == "me@example.com")
-    #expect(CodexCredentials.emailFromJWT(jwt(#"{"https://api.openai.com/profile":{"email":"p@example.com"}}"#)) == "p@example.com")
-    #expect(CodexCredentials.emailFromJWT(jwt(#"{"email":"not an email"}"#)) == nil)
-    #expect(CodexCredentials.emailFromJWT("garbage") == nil)
-
-    let file = #"{"tokens":{"access_token":"at","id_token":"\#(jwt(#"{"email":"work@example.com","https://api.openai.com/auth":{"chatgpt_account_id":"acct"}}"#))"}}"#
-    let creds = try CodexCredentials.parse(Data(file.utf8))
-    #expect(creds.email == "work@example.com")
-    #expect(creds.accountId == "acct")
-    let noToken = try CodexCredentials.parse(Data(#"{"tokens":{"access_token":"at"}}"#.utf8))
-    #expect(noToken.email == nil)
-}
-
 @Test func accountsGetIDsNamesAndSignInsOfTheirOwn() {
     let work = Account(id: "claude-2", provider: .claude, folder: "/Users/me/.claude-work")
     #expect(work.number == 2)
-    #expect(work.defaultName() == "Claude (Work)")
-    #expect(work.defaultName(email: "me@example.com") == "me@example.com")
-    #expect(Account(id: "claude-3", provider: .claude, folder: "/Users/me/.claude2").defaultName() == "Claude 3")
-    #expect(Account(id: "claude-2", provider: .claude, folder: "/Users/me/claude").defaultName() == "Claude 2")
-    #expect(Account(id: "codex-2", provider: .codex, folder: "/Users/me/.codex_personal").defaultName() == "Codex (Personal)")
-    #expect(Account(id: "codex-4", provider: .codex, folder: "/Users/me/Work Login").defaultName() == "Codex (Work Login)")
+    #expect(work.defaultName == "Claude Work")
+    #expect(Account(id: "claude-3", provider: .claude, folder: "/Users/me/.claude2").defaultName == "Claude 3")
+    #expect(Account(id: "claude-2", provider: .claude, folder: "/Users/me/claude").defaultName == "Claude 2")
+    #expect(Account(id: "codex-2", provider: .codex, folder: "/Users/me/.codex_personal").defaultName == "Codex Personal")
+    // Short, and never an email.
+    #expect(Account(id: "codex-4", provider: .codex, folder: "/Users/me/Work Login Folder").defaultName == "Codex 4")
+    #expect(Account(id: "codex-5", provider: .codex, folder: "/Users/me/a@b.co").defaultName == "Codex 5")
 
     #expect(Account.nextID(for: .claude, after: []) == "claude-2")
     #expect(Account.nextID(for: .claude, after: [work, Account(id: "codex-5", provider: .codex, folder: "/x")]) == "claude-3")
@@ -121,11 +102,8 @@ private func jwt(_ payload: String) -> String {
     #expect(!ClaudeProvider(folder: folder.appendingPathComponent("gone")).isConfigured())
 }
 
-@Test func aSnapshotFromAnOlderVersionHasNoAccount() throws {
-    let old = #"{"provider":"codex","windows":[],"source":"cli","fetchedAt":0}"#
+@Test func anEmailSavedByATestBuildIsDroppedOnTheNextSave() throws {
+    let old = #"{"provider":"codex","windows":[],"source":"cli","fetchedAt":0,"account":"me@example.com"}"#
     let snapshot = try JSONDecoder().decode(ProviderSnapshot.self, from: Data(old.utf8))
-    #expect(snapshot.account == nil)
-    var withAccount = snapshot
-    withAccount.account = "me@example.com"
-    #expect(try JSONDecoder().decode(ProviderSnapshot.self, from: JSONEncoder().encode(withAccount)).account == "me@example.com")
+    #expect(!String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self).contains("@"))
 }
