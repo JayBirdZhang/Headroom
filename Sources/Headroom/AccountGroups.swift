@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import UsageCore
 
 /// Accounts in the glance (ADR 0020): which dials show, grouped or not, and where they stand.

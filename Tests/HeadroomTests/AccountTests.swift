@@ -16,8 +16,8 @@ private func window(_ used: Double, week: Bool = false) -> LimitWindow {
         resetsAt: then + (week ? 86400 : 3600), durationSeconds: week ? 604800 : 18000)
 }
 
-private func snapshot(_ provider: ProviderID, _ fiveHour: Double, _ week: Double, account: String? = nil) -> ProviderSnapshot {
-    ProviderSnapshot(provider: provider, plan: nil, windows: [window(fiveHour), window(week, week: true)], fetchedAt: then, account: account)
+private func snapshot(_ provider: ProviderID, _ fiveHour: Double, _ week: Double) -> ProviderSnapshot {
+    ProviderSnapshot(provider: provider, plan: nil, windows: [window(fiveHour), window(week, week: true)], fetchedAt: then)
 }
 
 private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double?, problem: ReadingProblem? = nil) -> Gauge {
@@ -51,7 +51,7 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     cache.everFound = [.claude, .codex]
     cache.record("claude", snapshot: snapshot(.claude, 10, 20))
     cache.record("claude-2", snapshot: snapshot(.claude, 60, 30))
-    cache.record("codex-2", snapshot: snapshot(.codex, 5, 5, account: "b@example.com"))
+    cache.record("codex-2", snapshot: snapshot(.codex, 5, 5))
     cache.record("codex", problem: ReadingProblem(.offline))
     cache.parts = ["claude.session": [Gauge.Part(family: .opus, share: 1)]]
     #expect(cache.snapshots[.claude]?.windows.first?.usedPercent == 10)
@@ -59,9 +59,9 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
 
     let gauges = cache.gauges(now: then, accounts: [work, codex], names: ["claude": "Claude (Home)"])
     #expect(gauges.map(\.id) == ["claude", "claude-2", "codex", "codex-2"])
-    #expect(gauges.map(\.name) == ["Claude (Home)", "Claude (Work)", "Codex", "b@example.com"])
+    #expect(gauges.map(\.name) == ["Claude (Home)", "Claude Work", "Codex", "Codex B"])
     #expect(gauges[1].fiveHour.used == 0.6)
-    #expect(gauges[1].fiveHour.name == "Claude (Work)")
+    #expect(gauges[1].fiveHour.name == "Claude Work")
     #expect(gauges[1].fiveHour.id == "claude-2.session")
     #expect(gauges[2].problem?.reason == .offline)
     #expect(gauges[3].problem == nil)
@@ -83,29 +83,39 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(saved.problems[.claude] == nil)
 }
 
-@Test func aGroupShowsEachWindowsFullestAccount() {
+@Test func aGroupShowsTheTotalOfItsLogins() {
+    var full = gauge("claude-2", "Personal", fiveHour: 1, week: 0.6)
+    full.fiveHour.pace = 0.5
+    full.fiveHour.resetsAt = then + 600
     let gauges = [
-        gauge("claude", "Work", fiveHour: 0.62, week: 0.31),
-        gauge("claude-2", "Personal", fiveHour: 0.18, week: 0.72),
+        gauge("claude", "Work", fiveHour: 0, week: 0.2),
+        full,
         gauge("claude-3", "Broken", fiveHour: nil, week: nil, problem: ReadingProblem(.offline)),
         gauge("codex", "Codex", fiveHour: 0.05, week: 0.12),
     ]
     let grouped = LimitCache.group(gauges)
     #expect(grouped.map(\.id) == ["claude", "codex"])
     let claude = grouped[0]
-    #expect(claude.more == 2)
+    #expect(claude.name == "Claude")
+    #expect(claude.count == 3)
     #expect(claude.members.map(\.id) == ["claude", "claude-2", "claude-3"])
-    #expect(claude.fiveHour.used == 0.62)
-    #expect(claude.week.used == 0.72)
-    #expect(claude.name(week: false) == "Work")
-    #expect(claude.name(week: true) == "Personal")
+    // Half of each limit is left between the two that could be read, and one that's out doesn't turn it coral.
+    #expect(claude.fiveHour.used == 0.5)
+    #expect(abs((claude.week.used ?? 0) - 0.4) < 1e-9)
+    #expect(!claude.fiveHour.needsAttention)
+    #expect(claude.fiveHour.pace == 0.5)
+    // Some of it comes back with the first reset.
+    #expect(claude.fiveHour.resetsAt == then + 600)
     #expect(claude.problem == nil)
-    #expect(grouped[1].more == 0)
+    #expect(grouped[1].count == 0)
     #expect(grouped[1].members.isEmpty)
 
-    // A tie goes to the first; one that couldn't be read comes last.
-    let tie = LimitCache.group([gauge("codex", "A", fiveHour: 0.5, week: 0.5), gauge("codex-2", "B", fiveHour: 0.5, week: 0.5)])
-    #expect(tie[0].name == "A")
+    // Runs out early only when every login does.
+    var a = gauge("codex", "A", fiveHour: 0.5, week: 0.5), b = gauge("codex-2", "B", fiveHour: 0.5, week: 0.5)
+    a.week.runsOutAt = then + 100
+    #expect(LimitCache.group([a, b])[0].week.runsOutAt == nil)
+    b.week.runsOutAt = then + 200
+    #expect(LimitCache.group([a, b])[0].week.runsOutAt == then + 200)
     let allBroken = LimitCache.group([
         gauge("codex", "A", fiveHour: nil, week: nil, problem: ReadingProblem(.offline)),
         gauge("codex-2", "B", fiveHour: nil, week: nil, problem: ReadingProblem(.signedOut)),
@@ -113,13 +123,12 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(allBroken[0].problem?.reason == .offline)
 }
 
-@Test func theGlanceShowsTheFirstThreeAppsAndAtMostEightDials() {
+@Test func theGlanceShowsEveryDialUpToEight() {
     func ids(_ list: [String], grouped: Bool = false) -> [String] {
         LimitCache.fitting(list.map { gauge($0, $0, fiveHour: 0.1, week: 0.1) }, grouped: grouped).map(\.id)
     }
-    // As before for one login each.
-    #expect(ids(["claude", "codex", "gemini", "antigravity"]) == ["claude", "codex", "gemini"])
-    #expect(ids(["claude", "claude-2", "codex", "codex-2", "antigravity", "gemini"]) == ["claude", "claude-2", "codex", "codex-2", "antigravity"])
+    #expect(ids(["claude", "codex", "gemini", "antigravity"]) == ["claude", "codex", "gemini", "antigravity"])
+    #expect(ids(["claude", "claude-2", "codex", "codex-2", "antigravity", "gemini"]).count == 6)
     #expect(ids(["claude", "claude-2", "codex", "codex-2", "antigravity"], grouped: true) == ["claude", "codex", "antigravity"])
     let many = ["claude", "claude-2", "claude-3", "claude-4", "codex", "codex-2", "codex-3", "antigravity", "codex-4"]
     #expect(ids(many).count == LimitCache.maxDials)
@@ -246,11 +255,11 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
         #expect(model.gauges.last?.fiveHour.used == 0.55)
         #expect(model.accountProblems.isEmpty)
 
-        // Grouped, both are still read and the dial shows the fuller five hours.
+        // Grouped, both are still read and the dial shows their total.
         prefs.groupsAccounts = true
         #expect(model.visibleGauges.map(\.id) == ["claude"])
-        #expect(model.visibleGauges[0].fiveHour.used == 0.55)
-        #expect(model.visibleGauges[0].more == 1)
+        #expect(abs((model.visibleGauges[0].fiveHour.used ?? 0) - 0.325) < 1e-9)
+        #expect(model.visibleGauges[0].count == 2)
         prefs.groupsAccounts = false
 
         model.rename("claude-2", to: "  Claude (Work)  ")

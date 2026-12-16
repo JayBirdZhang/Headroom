@@ -309,10 +309,10 @@ enum Snapshot {
             Account(id: "codex-3", provider: .codex, folder: NSHomeDirectory() + "/.codex-side"),
         ]
         let gauges = [
-            account(samples[0], "claude", "Claude (Work)", fiveHour: 0.62, week: 0.31, resetIn: 2 * 3600, pace: 0.6),
-            account(samples[0], "claude-2", "Claude (Home)", fiveHour: 0.18, week: 0.72, resetIn: 4 * 3600, pace: 0.2),
+            account(samples[0], "claude", "Claude", fiveHour: 0.62, week: 0.31, resetIn: 2 * 3600, pace: 0.6),
+            account(samples[0], "claude-2", "Claude Home", fiveHour: 0.18, week: 0.72, resetIn: 4 * 3600, pace: 0.2),
             account(samples[0], "codex", "Codex", fiveHour: 0.05, week: 0.12, resetIn: 3 * 3600 + 1200, pace: 0.35),
-            account(samples[0], "codex-2", "you@work.com", fiveHour: 0.81, week: 0.44, resetIn: 50 * 60, pace: 0.83),
+            account(samples[0], "codex-2", "Codex Work", fiveHour: 0.81, week: 0.44, resetIn: 50 * 60, pace: 0.83),
             samples[2],
             account(samples[0], "codex-3", "Codex 3", fiveHour: 0.33, week: 0.2, resetIn: 90 * 60, pace: 0.7),
         ]

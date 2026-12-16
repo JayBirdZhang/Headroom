@@ -140,6 +140,24 @@ struct SettingsView: View {
                 row("Group accounts", detail: "One dial per app, with all its logins together", isOn: $preferences.groupsAccounts)
             }
 
+            // Another Claude or Codex login, in a folder of its own (ADR 0020).
+            let addable = found.filter { $0.account == nil && Account.supports($0.provider) }
+            if !addable.isEmpty {
+                line
+                HStack(spacing: 8) {
+                    Text("Another login")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Surface.secondary)
+                    Spacer(minLength: 4)
+                    HStack(spacing: 6) {
+                        ForEach(addable) { source in
+                            RowActionButton(title: "+ \(source.provider.displayName)", isEnabled: true) { addLogin(source.provider) }
+                        }
+                    }
+                }
+                .frame(height: 36)
+            }
+
             if !others.isEmpty {
                 if !found.isEmpty { line.padding(.bottom, 4) }
                 HStack(spacing: 8) {
@@ -245,32 +263,29 @@ struct SettingsView: View {
             actionTitle: actionTitle, actionEnabled: actionEnabled, action: action,
             secondaryTitle: secondaryTitle, secondaryAction: secondaryAction,
             reorder: found.count > 1 ? { drag(source, $0) } : nil, moves: moves(source, in: found),
-            menu: model.hasAccounts(source.provider) ? accountMenu(source) : [],
-            quietMenu: Account.supports(source.provider) ? [addLogin(source.provider)] : [], isOn: on)
+            menu: model.hasAccounts(source.provider) ? accountMenu(source) : [], isOn: on)
     }
 
-    /// Rename, add another, remove: only once an app has a second login (ADR 0020).
+    /// Rename and remove: only once an app has a second login (ADR 0020).
     private func accountMenu(_ source: LimitCache.Source) -> [SwitchRow.Move] {
-        var items = [SwitchRow.Move(name: "Rename…") { newName = source.name; renaming = source }, addLogin(source.provider)]
+        var items = [SwitchRow.Move(name: "Rename…") { newName = source.name; renaming = source }]
         if source.account != nil { items.append(SwitchRow.Move(name: "Remove") { model.removeAccount(source.id) }) }
         return items
     }
 
-    /// The way in for a second login, out of sight until it's wanted: the row's right-click menu.
-    private func addLogin(_ provider: ProviderID) -> SwitchRow.Move {
-        SwitchRow.Move(name: "Add Another \(provider.displayName) Login…") {
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            panel.canCreateDirectories = true
-            panel.showsHiddenFiles = true
-            panel.directoryURL = Paths.home
-            panel.prompt = "Add"
-            panel.message = "Choose the folder \(Account.folderVariables[provider] ?? "") points to for that login, or make a new one."
-            panel.begin { response in
-                guard response == .OK, let folder = panel.url else { return }
-                problem = model.addAccount(provider, folder: folder)
-            }
+    /// Asks for the folder another login keeps its files in.
+    private func addLogin(_ provider: ProviderID) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.showsHiddenFiles = true
+        panel.directoryURL = Paths.home
+        panel.prompt = "Add"
+        panel.message = "Choose the folder \(Account.folderVariables[provider] ?? "") points to for that login, or make a new one."
+        panel.begin { response in
+            guard response == .OK, let folder = panel.url else { return }
+            problem = model.addAccount(provider, folder: folder)
         }
     }
 
@@ -381,8 +396,6 @@ private struct SwitchRow: View {
     var moves: [Move] = []
     /// A "⋯" button's menu.
     var menu: [Move] = []
-    /// Only on a right click.
-    var quietMenu: [Move] = []
     @Binding var isOn: Bool
 
     var height: CGFloat { detail == nil ? 36 : 48 }
@@ -444,13 +457,6 @@ private struct SwitchRow: View {
                 .accessibilityActions { ForEach(moves) { Button($0.name, action: $0.run) } }
         }
         .frame(height: height)
-        .rightClickMenu(menu.isEmpty ? quietMenu : menu)
-    }
-}
-
-private extension View {
-    @ViewBuilder func rightClickMenu(_ items: [SwitchRow.Move]) -> some View {
-        if items.isEmpty { self } else { contextMenu { ForEach(items) { Button($0.name, action: $0.run) } } }
     }
 }
 

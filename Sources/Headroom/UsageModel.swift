@@ -741,7 +741,7 @@ struct LimitCache: Codable {
         if let given = names[source.id]?.trimmingCharacters(in: .whitespaces), !given.isEmpty {
             source.name = given
         } else if let account = source.account {
-            source.name = account.defaultName(email: snapshot(source.id)?.account)
+            source.name = account.defaultName
         }
         return source
     }
@@ -757,7 +757,7 @@ struct LimitCache: Codable {
         var all = sources
         for account in accounts where all.contains(where: { $0.provider == account.provider }) {
             let after = all.lastIndex { $0.provider == account.provider }!
-            let name = account.defaultName()
+            let name = account.defaultName
             all.insert(Source(id: account.id, provider: account.provider, name: name, isBeta: all[after].isBeta, account: account), at: after + 1)
         }
         var result: [Source] = []

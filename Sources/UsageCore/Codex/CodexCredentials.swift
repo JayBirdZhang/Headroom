@@ -8,8 +8,6 @@ public struct CodexCredentials: Sendable, Equatable {
     public var accessToken: String
     public var accountId: String?
     public var expiresAt: Date?
-    /// The `id_token`'s email, already in the file. Shown as an added account's name (ADR 0020).
-    public var email: String? = nil
 
     private struct CachedCheck: Sendable {
         var mtimeSec: Int
@@ -125,8 +123,7 @@ public struct CodexCredentials: Sendable, Equatable {
             ?? trimmedNonEmpty(idToken).flatMap(accountIdFromJWT)
         let safeAccount = resolvedAccount.flatMap { HTTP.isHeaderSafe($0) ? $0 : nil }
         let expiresAt = expiryFromJWT(rawAccess)
-        let email = trimmedNonEmpty(idToken).flatMap(emailFromJWT)
-        return CodexCredentials(accessToken: rawAccess, accountId: safeAccount, expiresAt: expiresAt, email: email)
+        return CodexCredentials(accessToken: rawAccess, accountId: safeAccount, expiresAt: expiresAt)
     }
 
     private static func readOptionalString(_ s: inout JSONScanner, into out: inout String?, depth: Int) -> Bool {
@@ -175,29 +172,6 @@ public struct CodexCredentials: Sendable, Equatable {
         }
         guard ok else { return nil }
         return trimmedNonEmpty(nested) ?? trimmedNonEmpty(topLevel)
-    }
-
-    /// OpenID's `email`, or the one under `https://api.openai.com/profile`.
-    static func emailFromJWT(_ jwt: String) -> String? {
-        guard let data = jwtPayloadData(jwt) else { return nil }
-        var topLevel: String?
-        var profile: String?
-        let ok: Bool = data.withUnsafeBytes { buf in
-            guard var scanner = JSONScanner(buf) else { return false }
-            return scanner.scanObject(depth: 0) { key, s in
-                if s.equals(key, ascii: "email") { return readOptionalString(&s, into: &topLevel, depth: 1) }
-                if s.equals(key, ascii: "https://api.openai.com/profile") {
-                    guard s.peek() == 0x7B else { return s.skipValue(depth: 1) }
-                    return s.scanObject(depth: 1) { pk, ps in
-                        if ps.equals(pk, ascii: "email") { return readOptionalString(&ps, into: &profile, depth: 2) }
-                        return ps.skipValue(depth: 2)
-                    }
-                }
-                return s.skipValue(depth: 1)
-            }
-        }
-        guard ok, let email = trimmedNonEmpty(topLevel) ?? trimmedNonEmpty(profile), email.contains("@"), email.count <= 254 else { return nil }
-        return email
     }
 
     private static func expiryFromJWT(_ jwt: String) -> Date? {
