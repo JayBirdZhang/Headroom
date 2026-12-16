@@ -44,4 +44,4 @@ Cursor, Copilot and Grok can use the same model: an account is a provider plus a
 
 ## Adding one
 
-Someone with one account sees nothing new. The way in is quiet: right-click Claude or Codex in Settings and choose **Add Another Login…**. Once a provider has two accounts, their rows get a menu for rename, remove and adding another, and Settings shows the Group switch.
+Someone with one account sees nothing new. The way in is quiet: right-click Claude or Codex in Settings and choose **Add Another Claude Login…** (or Codex). Once a provider has two accounts, their rows get a menu for rename, remove and adding another, and Settings shows the Group switch.

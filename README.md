@@ -28,6 +28,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 
 - **Every limit at a glance.** Five hours first, and the week when you hover over it. With one provider you see both, and pointing shows which models used them.
 - **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
+- **More than one login.** Work and personal Claude, or two Codex logins: a dial each, or one per app.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
 - **Tiny.** 2.2 MB to download, and no CPU use while it waits.
@@ -48,6 +49,14 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
   <tr>
     <td align="center">A warning when you need one</td>
     <td align="center">Meters instead of rings</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/glance-accounts.png" alt="Five smaller dials in two rows: two Claude logins, two Codex logins and Antigravity"></td>
+    <td width="50%"><img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each named for its fullest login with +1 or +2"></td>
+  </tr>
+  <tr>
+    <td align="center">More than one login: a dial each</td>
+    <td align="center">Or grouped, one per app</td>
   </tr>
 </table>
 
@@ -104,6 +113,7 @@ It keeps itself up to date after that. You can turn that off in Settings.
 |---|---|
 | See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
 | Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
+| Add another Claude or Codex login | Right-click Claude or Codex in Settings |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
 
@@ -132,7 +142,9 @@ open /Applications/Headroom.app
 | **Gemini app** | A Google sign-in, if you turn it on | Not available |
 | **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
 
-Sign in to those apps as usual and Headroom finds them. Codex is a Beta because it has only been tested with made-up
+Sign in to those apps as usual and Headroom finds them. For a second Claude or Codex login, right-click it in
+Settings and choose its folder, the one `CLAUDE_CONFIG_DIR` or `CODEX_HOME` points to. Headroom reads that folder's
+login and history the same way. Codex is a Beta because it has only been tested with made-up
 data. If you use it, [say how it goes](#faq).
 
 > [!IMPORTANT]

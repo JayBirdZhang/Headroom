@@ -9,7 +9,7 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 | # | Feature | Why | Size |
 |---|---|---|---|
 | 12 | **Cursor, GitHub Copilot and Grok** | Tinybar has working code and decision notes for all three, in this history at `6cc9029`. Copilot counts by month, so gauges need to handle windows other than five hours and a week. | M each |
-| 13 | **More than one account** | Work and personal Claude logins are common. One gauge for each, with a name you choose. | L |
+| 13 | **More than one account** | Done for Claude and Codex (ADR 0020). Gemini and Antigravity keep one login. | L |
 
 ## After that
 
