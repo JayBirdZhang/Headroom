@@ -348,7 +348,7 @@ private func size(_ url: URL) throws -> Int {
 
         let store = try UsageStore(path: url)
         let db = try SQLiteDB(path: url.path)
-        #expect(try pragma("user_version", db) == 2)
+        #expect(try pragma("user_version", db) == 3)
         #expect(try pragma("auto_vacuum", db) == 2)
         #expect(try pragma("freelist_count", db) == 0)
         #expect(try db.queryOne("PRAGMA integrity_check") { SQLiteDB.columnText($0, 0) } == "ok")
@@ -460,7 +460,7 @@ private func size(_ url: URL) throws -> Int {
         #expect(try await store.daily(since: "0000").count == 40)
         #expect(try pragma("user_version", reader) == 1)  // Still in its own moment.
         try reader.exec("COMMIT")
-        #expect(try pragma("user_version", reader) == 2)
+        #expect(try pragma("user_version", reader) == 3)
     }
 }
 
@@ -470,7 +470,7 @@ private func size(_ url: URL) throws -> Int {
         do {
             _ = try UsageStore(path: url)
             let db = try SQLiteDB(path: url.path)
-            #expect(try pragma("auto_vacuum", db) == 2 && pragma("user_version", db) == 2)
+            #expect(try pragma("auto_vacuum", db) == 2 && pragma("user_version", db) == 3)
             // As left by a move whose rebuild found the database busy.
             try db.exec("PRAGMA auto_vacuum = NONE; VACUUM")
             #expect(try pragma("auto_vacuum", db) == 0)
@@ -594,5 +594,62 @@ private extension UsageStore {
         // Every id in use has a name.
         #expect(try count("daily_stat WHERE key NOT IN (SELECT id FROM str_dict WHERE kind = 2) OR model NOT IN (SELECT id FROM str_dict WHERE kind = 1)", db) == 0)
         #expect(try count("file_cursor WHERE dir NOT IN (SELECT id FROM str_dict WHERE kind = 4)", db) == 0)
+    }
+}
+
+@Test func version2UpgradesCleanlyToVersion3KeepingExistingData() async throws {
+    try await withTempDir { dir in
+        let url = dir.appendingPathComponent("usage.sqlite")
+        do {
+            let db = try SQLiteDB(path: url.path)
+            try db.exec("""
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+            CREATE TABLE str_dict (id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, val TEXT NOT NULL, UNIQUE (kind, val));
+            CREATE TABLE daily_usage (
+                day INTEGER NOT NULL, provider INTEGER NOT NULL, model INTEGER NOT NULL,
+                input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+                cache_write INTEGER NOT NULL DEFAULT 0, cache_write_1h INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, provider, model)
+            ) WITHOUT ROWID;
+            CREATE TABLE daily_long_context (
+                day INTEGER NOT NULL, provider INTEGER NOT NULL, model INTEGER NOT NULL, band INTEGER NOT NULL,
+                input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
+                cache_write INTEGER NOT NULL DEFAULT 0, cache_write_1h INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, provider, model, band)
+            ) WITHOUT ROWID;
+            CREATE TABLE daily_stat (
+                day INTEGER NOT NULL, provider INTEGER NOT NULL, model INTEGER NOT NULL, key INTEGER NOT NULL, value INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day, provider, model, key)
+            ) WITHOUT ROWID;
+            CREATE TABLE file_cursor (
+                dir INTEGER NOT NULL, name TEXT NOT NULL, inode INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, offset INTEGER NOT NULL, state BLOB,
+                PRIMARY KEY (dir, name)
+            ) WITHOUT ROWID;
+            CREATE TABLE claude_message (id BLOB PRIMARY KEY, day INTEGER NOT NULL, data BLOB NOT NULL) WITHOUT ROWID;
+            CREATE TABLE claude_advisor (
+                message_id BLOB NOT NULL, position INTEGER NOT NULL, day INTEGER NOT NULL, model INTEGER NOT NULL,
+                input INTEGER NOT NULL, output INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, cache_read INTEGER NOT NULL,
+                PRIMARY KEY (message_id, position)
+            ) WITHOUT ROWID;
+            CREATE TABLE claude_event (id BLOB PRIMARY KEY, day INTEGER NOT NULL) WITHOUT ROWID;
+            """ + UsageStore.antigravityHistorySchema + "\nPRAGMA user_version = 2;")
+            let day = try #require(DayKey.dayNumber(for: "2026-11-15"))
+            try db.exec("INSERT INTO str_dict VALUES (1, 1, 'claude-opus-5-5'), (2, 2, 'tokens.hour.10')")
+            try db.run("INSERT INTO daily_usage VALUES (?, ?, 1, 120, 30, 0, 0, 50)", [.int(day), .int(ProviderID.claude.code)])
+            try db.run("INSERT INTO daily_stat VALUES (?, ?, 1, 2, 150)", [.int(day), .int(ProviderID.claude.code)])
+        }
+
+        let store = try UsageStore(path: url)
+        let db = try SQLiteDB(path: url.path)
+        #expect(try pragma("user_version", db) == 3)
+        for table in ["grok_cursor", "grok_record", "grok_key", "grok_child"] {
+            let exists = try db.queryOne("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", bind: { SQLiteDB.bindText($0, 1, table) }) { _ in true }
+            #expect(exists == true, "Missing table \(table) after v2->v3 upgrade")
+        }
+        let rows = try await store.daily(since: "0000")
+        #expect(rows.count == 1)
+        #expect(rows[0].provider == .claude && rows[0].model == "claude-opus-5-5" && rows[0].tokens.input == 120)
+        let stats = try await store.stats(since: "0000")
+        #expect(stats.count == 1 && stats[0].value == 150)
     }
 }

@@ -64,9 +64,6 @@ public enum ServiceStatus {
             if listed.contains(where: { $0.name.contains("Copilot") && badStatuses.contains($0.status) }) {
                 return true
             }
-            if listed.isEmpty, let impact = incident.impact, ["minor", "major", "critical"].contains(impact) {
-                return true
-            }
         }
         return false
     }

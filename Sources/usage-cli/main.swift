@@ -28,8 +28,12 @@ func printWindows(_ s: ProviderSnapshot) {
 
 func printLimits() async {
     let only = args.first { $0.hasPrefix("--provider=") }.map { String($0.dropFirst(11)) }
+    let optedIn = args.contains("--opted-in")
     // Gemini makes macOS ask for the browser's key, so it runs only when named.
-    let providers: [any UsageProvider] = [ClaudeProvider(), CodexProvider(), AntigravityProvider()] + (only == "gemini" ? [GeminiAppProvider()] : [])
+    let providers: [any UsageProvider] = [
+        ClaudeProvider(), CodexProvider(), AntigravityProvider(),
+        CursorProvider(isOptedIn: { optedIn }), CopilotProvider(isOptedIn: { optedIn }), GrokProvider(),
+    ] + (only == "gemini" ? [GeminiAppProvider()] : [])
     for provider in providers where only == nil || provider.id.rawValue == only {
         do {
             let s = try await provider.fetch()
@@ -96,5 +100,5 @@ case "limits": await printLimits()
 case "ingest": try await ingest()
 case "usage": try await usage()
 case "stats": try await stats()
-default: print("usage: usage-cli [limits [--provider=<id>]|ingest|usage|stats] [db-path]")
+default: print("usage: usage-cli [limits [--provider=<id>] [--opted-in]|ingest|usage|stats] [db-path]")
 }

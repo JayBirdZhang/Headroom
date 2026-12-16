@@ -109,13 +109,13 @@ public actor UsageStore {
     {
         try ingestAll(
             only: only, claudeRoots: Self.claudeRoots, codexRoots: Self.codexRoots,
-            antigravityRoots: Self.antigravityRoots, progress: progress)
+            antigravityRoots: Self.antigravityRoots, grokRoots: Self.grokRoots, progress: progress)
     }
 
     @discardableResult
     func ingestAll(
         only: Set<String>?, claudeRoots: [URL], codexRoots: [URL] = [], antigravityRoots: [URL],
-        progress: (@Sendable (IngestProgress) -> Void)? = nil
+        grokRoots: [URL] = [], progress: (@Sendable (IngestProgress) -> Void)? = nil
     ) throws -> IngestResult {
         var total = try ingestAntigravity(roots: antigravityRoots, only: only, progress: progress)
         let claude = try ingestClaude(roots: claudeRoots, only: only, progress: progress)
@@ -127,6 +127,12 @@ public actor UsageStore {
             total.filesScanned += codex.filesScanned
             total.bytesRead += codex.bytesRead
             total.recordsAdded += codex.recordsAdded
+        }
+        if !grokRoots.isEmpty {
+            let grok = try ingestGrok(roots: grokRoots, only: only, progress: progress)
+            total.filesScanned += grok.filesScanned
+            total.bytesRead += grok.bytesRead
+            total.recordsAdded += grok.recordsAdded
         }
         try pruneClaudeMessagesDaily()
         return total
@@ -917,8 +923,15 @@ public actor UsageStore {
                 "SELECT day, provider, model, input, output, cache_write, cache_write_1h, cache_read FROM daily_usage",
                 since: since, provider: provider, models: models
             ) { stmt, order in rows.append((order, Self.tokens(stmt, from: 3))) }
+            let grokCosts = (provider == nil || provider == .grok) && rows.contains(where: { $0.order.provider == .grok })
+                ? try grokReportedCosts(since: since)
+                : [:]
             return Self.sorted(rows, since: since) { day, order, tokens in
-                DailyUsage(day: day, provider: order.provider, model: models.names[order.model], tokens: tokens, long: long[order] ?? [:])
+                let model = models.names[order.model]
+                let cost = order.provider == .grok ? grokCosts[GrokDay(day: day, model: model)] : nil
+                return DailyUsage(
+                    day: day, provider: order.provider, model: model, tokens: tokens, long: long[order] ?? [:],
+                    reportedCost: cost?.known, hasUnpricedTokens: cost?.partial ?? false)
             }
         }
     }

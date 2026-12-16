@@ -258,7 +258,12 @@ struct Headline: Equatable {
     static func make(_ gauges: [Gauge], now: Date = Date()) -> Headline {
         if gauges.isEmpty { return Headline(rest: "Choose what to show in Settings") }
         // Only each app's own live long limits: Claude inside Antigravity has its place in Antigravity's graphic.
-        let weeks = gauges.filter { $0.problem == nil && $0.windows.contains(.week) }.map(\.week)
+        let weeks = gauges.filter { $0.problem == nil }.flatMap { gauge in
+            [
+                gauge.windows.contains(.fiveHour) ? gauge.fiveHour : nil,
+                gauge.windows.contains(.week) ? gauge.week : nil,
+            ].compactMap { $0 }.filter { $0.window == .week }
+        }
         func subject(for limit: Limit) -> String {
             let period = limit.windowLabel == "Week" ? "week" : limit.windowLabel.lowercased()
             return "\(limit.name)'s \(period)"
@@ -276,13 +281,28 @@ struct Headline: Equatable {
 }
 
 enum When {
-    /// "today", "tomorrow", "Monday".
+    /// "today", "tomorrow", "Monday", or "on Jan 1" once a week out.
     static func day(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         switch calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day {
         case 0: "today"
         case 1: "tomorrow"
-        default: date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
+        case let d? where (2...6).contains(d):
+            date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
+        default: "on " + monthDay(date, calendar: calendar)
         }
+    }
+
+    /// "Mon 1 PM" within a week, or "on Jan 1" further out where a weekday would repeat or look soon.
+    static func reset(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day,
+           (0...6).contains(days) {
+            return hour(date, day: true, calendar: calendar)
+        }
+        return "on " + monthDay(date, calendar: calendar)
+    }
+
+    private static func monthDay(_ date: Date, calendar: Calendar) -> String {
+        date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day())
     }
 
     static func time(_ date: Date, calendar: Calendar = .current) -> String {
