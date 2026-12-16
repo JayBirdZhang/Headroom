@@ -3,10 +3,15 @@ import UsageCore
 
 /// Accounts in the glance (ADR 0020): which dials show, grouped or not, and where they stand.
 extension Gauge {
-    /// How near a limit it is: the most used of its limits. One that couldn't be read comes last.
-    var closeness: Double {
-        guard problem == nil else { return -1 }
-        return [Limit.Window.fiveHour, .week].filter(windows.contains).map { ($0 == .week ? week : fiveHour).used ?? 0 }.max() ?? 0
+    /// How much of a limit is used, for picking the account nearest it. One that couldn't be read comes last.
+    func use(of window: Limit.Window) -> Double {
+        guard problem == nil, windows.contains(window) else { return -1 }
+        return (window == .week ? week : fiveHour).used ?? 0
+    }
+
+    /// The name to show with a limit: a group's names the account whose limit it shows.
+    func name(week isWeek: Bool) -> String {
+        members.isEmpty ? name : isWeek ? week.name : fiveHour.name
     }
 
     /// The other accounts in its group, for "+1".
@@ -34,8 +39,9 @@ extension LimitCache {
         return Array((grouped ? group(kept) : kept).prefix(maxDials))
     }
 
-    /// One gauge per app. With more than one account, it's the one nearest a limit, under the app's id,
-    /// holding them all. The first wins a tie.
+    /// One gauge per app, under the app's id, holding all its accounts. With more than one, its five hours
+    /// are those of the account that has used most of them, and its week the same, so the dial is never
+    /// emptier than any account it stands for. Each limit keeps its account's name. The first wins a tie.
     static func group(_ gauges: [Gauge]) -> [Gauge] {
         var apps: [String] = []
         var members: [String: [Gauge]] = [:]
@@ -47,10 +53,19 @@ extension LimitCache {
         return apps.map { app in
             let all = members[app]!
             guard all.count > 1 else { return all[0] }
-            var nearest = all.dropFirst().reduce(all[0]) { $1.closeness > $0.closeness ? $1 : $0 }
-            nearest.id = app
-            nearest.members = all
-            return nearest
+            func nearest(_ window: Limit.Window) -> Gauge {
+                all.dropFirst().reduce(all[0]) { $1.use(of: window) > $0.use(of: window) ? $1 : $0 }
+            }
+            var shown = nearest(.fiveHour)
+            let week = nearest(.week)
+            if week.id != shown.id {
+                shown.week = week.week
+                shown.weekParts = week.weekParts
+                if week.windows.contains(.week) { shown.windows.insert(.week) }
+            }
+            shown.id = app
+            shown.members = all
+            return shown
         }
     }
 }

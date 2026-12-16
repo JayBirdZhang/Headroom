@@ -367,7 +367,17 @@ struct GaugeRow: View {
                 }
             }
             VStack(spacing: 1) {
-                GaugeName(gauge: gauge)
+                if gauge.name(week: false) == gauge.name(week: true) {
+                    GaugeName(name: gauge.name, more: gauge.more)
+                } else {
+                    // Grouped, the five hours and the week can be two accounts' (ADR 0020).
+                    HStack(spacing: 0) {
+                        ForEach(dials) { dial in
+                            GaugeName(name: gauge.name(week: dial.window == .week), more: dial.window == .week ? gauge.more - 1 : 0)
+                                .frame(width: colWidth)
+                        }
+                    }
+                }
                 if let active {
                     PartsSummary(parts: active.parts)
                         .frame(height: 14)
@@ -408,7 +418,7 @@ struct GaugeColumn: View {
         VStack(spacing: 0) {
             GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [], isCompact: isCompact)
             VStack(spacing: 1) {
-                GaugeName(gauge: gauge, isCompact: isCompact)
+                GaugeName(name: gauge.name(week: dial.isWeek(pointed: pointed)), more: gauge.more, isCompact: isCompact)
                 if showingModels {
                     PartsSummary(parts: dial.parts).frame(height: 14).switchesAtOnce()
                 } else {
@@ -423,7 +433,7 @@ struct GaugeColumn: View {
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.more > 0 ? "\(gauge.name), and \(gauge.more) more" : gauge.name)
+        .accessibilityLabel(gauge.more > 0 ? "\(gauge.name(week: dial.isWeek(pointed: pointed))), and \(gauge.more) more" : gauge.name)
         .accessibilityValue(Self.spoken(dial))
     }
 
@@ -455,14 +465,15 @@ struct GaugeColumn: View {
 
 /// A gauge's name, with "+1" when it stands for more accounts than the one it shows (ADR 0020).
 struct GaugeName: View {
-    var gauge: Gauge
+    var name: String
+    var more = 0
     var isCompact = false
 
     var body: some View {
         HStack(spacing: 3) {
-            Text(gauge.name).font(.system(size: isCompact ? 11 : 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
-            if gauge.more > 0 {
-                Text("+\(gauge.more)").font(.system(size: isCompact ? 10 : 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
+            Text(name).font(.system(size: isCompact ? 11 : 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
+            if more > 0 {
+                Text("+\(more)").font(.system(size: isCompact ? 10 : 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
             }
         }
     }

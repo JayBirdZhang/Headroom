@@ -29,7 +29,7 @@ The default name comes only from what's already read: a Codex login's email (fro
 
 ## Grouped or separate
 
-Separate is the default: one dial per account. Grouped shows one dial per app, for the account closest to its limit (the highest use among its windows), labelled with that account's name and "+1". Every account is still read, the warning sentence and notifications still look at each one, and the dashboard lists them all.
+Separate is the default: one dial per account. Grouped shows one dial per app. Its five hours are those of the account that has used most of its five hours, and pointing at it shows the week of the account that has used most of its week. So the dial is never emptier than any account behind it. It's labelled with that account's name and "+1". Every account is still read, the warning sentence and notifications still look at each one, and the dashboard lists them all.
 
 ## A glance that stays small
 
