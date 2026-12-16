@@ -79,7 +79,7 @@ enum DashboardLoader {
         // Track hourly token totals per (dayIndex, provider) and models that already have hours,
         // avoiding withEveryHour's full-array copy and nested dictionaries.
         let dayCount = data.days.count
-        let slotStride = 4 // claude=0, antigravity=1, gemini=2, codex=3
+        let slotStride = 7 // ProviderID.allCases.count
         @inline(__always)
         func providerSlot(_ p: ProviderID) -> Int {
             switch p {
@@ -87,6 +87,9 @@ enum DashboardLoader {
             case .antigravity: 1
             case .gemini: 2
             case .codex: 3
+            case .cursor: 4
+            case .copilot: 5
+            case .grok: 6
             }
         }
         var busyMatrix = HourMatrix()
@@ -108,17 +111,23 @@ enum DashboardLoader {
 
         for row in usage {
             guard let i = dayIndex(for: row.day), !row.tokens.isZero else { continue }
-            let pk = PriceKey(provider: row.provider, model: row.model)
-            let modelPrice: ModelPrice?
-            if let cached = priceCache[pk] {
-                modelPrice = cached
+            let cost: Double?
+            if row.provider == .grok {
+                cost = row.reportedCost
+                if row.hasUnpricedTokens || cost == nil { data.hasUnpriced = true }
             } else {
-                let resolved = prices.price(provider: row.provider, model: row.model)
-                priceCache[pk] = resolved
-                modelPrice = resolved
+                let pk = PriceKey(provider: row.provider, model: row.model)
+                let modelPrice: ModelPrice?
+                if let cached = priceCache[pk] {
+                    modelPrice = cached
+                } else {
+                    let resolved = prices.price(provider: row.provider, model: row.model)
+                    priceCache[pk] = resolved
+                    modelPrice = resolved
+                }
+                cost = modelPrice?.cost(row.tokens, long: row.long)
+                if cost == nil { data.hasUnpriced = true }
             }
-            let cost = modelPrice?.cost(row.tokens, long: row.long)
-            if cost == nil { data.hasUnpriced = true }
             let fam = family(for: row.model)
             data.days[i].models[fam, default: Activity()]
                 .addUsage(cost: cost ?? 0, tokens: Double(row.tokens.total))
@@ -181,7 +190,7 @@ enum DashboardLoader {
         of snapshot: ProviderSnapshot, source: LimitCache.Source,
         now: Date = Date(), calendar: Calendar = .current
     ) async -> [String: [Gauge.Part]] {
-        guard source.provider != .gemini else { return [:] }
+        guard source.provider != .gemini, source.provider != .cursor, source.provider != .copilot else { return [:] }
         let windows = snapshot.windows.filter { !$0.isModelSpecific }
         guard let first = windows.compactMap({ Self.range(of: $0, now: now)?.lowerBound }).min(),
               let store = openStore()

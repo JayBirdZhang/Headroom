@@ -5,6 +5,9 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     case codex
     case gemini
     case antigravity
+    case cursor
+    case copilot
+    case grok
 
     public var displayName: String {
         switch self {
@@ -12,6 +15,9 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         case .codex: "Codex"
         case .gemini: "Gemini"
         case .antigravity: "Antigravity"
+        case .cursor: "Cursor"
+        case .copilot: "Copilot"
+        case .grok: "Grok"
         }
     }
 
@@ -20,8 +26,10 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         switch self {
         case .claude: "claude"
         case .codex: "codex"
-        case .gemini: nil
+        case .gemini, .cursor: nil
         case .antigravity: "agy"
+        case .copilot: "copilot"
+        case .grok: "grok"
         }
     }
 
@@ -30,8 +38,8 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         let arguments: [String]
         switch self {
         case .claude: arguments = ["auth", "login"]
-        case .codex: arguments = ["login"]
-        case .gemini, .antigravity: return nil
+        case .codex, .copilot, .grok: arguments = ["login"]
+        case .gemini, .antigravity, .cursor: return nil
         }
         return cliCommand.flatMap { Paths.locateCLI($0) }.map { [$0] + arguments }
     }
@@ -41,6 +49,9 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         switch self {
         case .claude, .codex, .antigravity: "run `\(cliCommand!)` once to refresh"
         case .gemini: "sign in at gemini.google.com"
+        case .cursor: "open Cursor or sign in at cursor.com"
+        case .copilot: "run `copilot login` or `gh auth login`"
+        case .grok: "run `grok` once to refresh, or `grok login`"
         }
     }
 
@@ -81,6 +92,14 @@ public struct LimitWindow: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var kind: WindowKind { WindowKind(durationSeconds: durationSeconds) }
+
+    /// The calendar month ending at a Reset, since months differ in length.
+    public static func monthSeconds(endingAt reset: Date?) -> Int? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let reset, let start = calendar.date(byAdding: .month, value: -1, to: reset) else { return nil }
+        return Int(reset.timeIntervalSince(start))
+    }
 
     /// What the UI shows: the share of the window still available, 100 → 0.
     public var remainingPercent: Double { min(max(100 - usedPercent, 0), 100) }
@@ -162,6 +181,12 @@ public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
     case notConfigured
     /// An API-key-only login has no subscription usage limits to show.
     case apiKeyOnly
+    /// Encrypted Cursor login needs explicit user consent before accessing Keychain.
+    case keychainConsentRequired
+    /// Keychain access was denied or unavailable.
+    case keychainDenied
+    /// Account has no active subscription or finite limit to show (tag is safe-to-publish).
+    case noPlan(String)
     /// The login expired or was revoked. Headroom never refreshes it (ADR 0001).
     case loginExpired
     /// The server rejected the login with HTTP 401 or 403.
@@ -190,6 +215,19 @@ public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
         case .notInstalled: "Not installed"
         case .notConfigured: "Not signed in"
         case .apiKeyOnly: "API key has no limits to show"
+        case .keychainConsentRequired: "Cursor's login is encrypted. Turn Cursor on in Settings to allow Keychain access."
+        case .keychainDenied: "Allow Keychain access for 'Cursor Safe Storage' and relaunch Headroom."
+        case let .noPlan(tag):
+            switch tag {
+            case "no copilot plan": "This GitHub account has no Copilot plan"
+            case "subscription ended": "This GitHub account's Copilot subscription has ended"
+            case "unsupported host": "Unsupported enterprise host"
+            case "no usage limit": "No usage limit reported"
+            case "team account": "Team account usage isn't reported"
+            case "period ended": "Usage period has ended"
+            case "unlimited": "Unlimited plan"
+            default: tag
+            }
         case .loginExpired: "Login expired"
         case let .unauthorized(status): "Login rejected (HTTP \(status))"
         case .rateLimited: "Rate limited by provider"

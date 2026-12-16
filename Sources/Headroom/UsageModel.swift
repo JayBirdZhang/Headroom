@@ -143,7 +143,17 @@ final class UsageModel {
         _ limits: LimitCache,
         onGeminiAccount: @escaping @Sendable (GeminiAppProvider.Account) -> Void
     ) -> [(any UsageProvider, TimeInterval)] {
-        var providers: [(any UsageProvider, TimeInterval)] = [(ClaudeProvider(), 60), (CodexProvider(), 60), (AntigravityProvider(), 300)]
+        let shown = Preferences.shared.shownGauges
+        let cursorOptedIn = shown.contains("cursor")
+        let copilotOptedIn = shown.contains("copilot")
+        var providers: [(any UsageProvider, TimeInterval)] = [
+            (ClaudeProvider(), 60),
+            (CodexProvider(), 60),
+            (AntigravityProvider(), 300),
+            (CursorProvider(isOptedIn: { cursorOptedIn }), 60),
+            (CopilotProvider(isOptedIn: { copilotOptedIn }), 60),
+            (GrokProvider(), 60),
+        ]
         if limits.usesGemini {
             let gemini: any UsageProvider = limits.geminiUsesBrowser == true ? GeminiAppProvider(known: limits.geminiAccount, found: onGeminiAccount) : GeminiSessionProvider()
             providers.append((gemini, 120))
@@ -254,10 +264,15 @@ final class UsageModel {
         detectProviders(using: providers)
     }
 
-    private func detectProviders(using providers: [(any UsageProvider, TimeInterval)]) {
+    private func detectProviders(
+        using providers: [(any UsageProvider, TimeInterval)],
+        only: Set<ProviderID>? = nil,
+        skipFoundCursor: Bool = false
+    ) {
         let oldDetected = limits.detected
         let oldEverFound = limits.everFound
-        for (provider, _) in providers where provider.id != .gemini {
+        for (provider, _) in providers where provider.id != .gemini && only?.contains(provider.id) != false {
+            if skipFoundCursor && provider.id == .cursor && limits.detected.contains(.cursor) { continue }
             if provider.isConfigured() {
                 limits.detected.insert(provider.id)
                 limits.everFound.insert(provider.id)
@@ -282,7 +297,7 @@ final class UsageModel {
         let providers = makeProviders(limits) { account in
             Task { @MainActor in if self.rounds[.gemini] == rounds[.gemini] { self.limits.geminiAccount = account } }
         }
-        detectProviders(using: providers)
+        detectProviders(using: providers, only: only, skipFoundCursor: only == nil)
         setGauges(currentGauges())
         if visibleGauges.count == 1, limits.parts == nil, partsTask == nil {
             Task { await estimateParts() }
@@ -373,6 +388,18 @@ final class UsageModel {
         }
     }
 
+    /// Grants consent to read Cursor's Keychain key and refreshes its limits right away.
+    func allowCursorKeychain() {
+        guard !isDemo else { return }
+        Preferences.shared.hiddenGauges.remove("cursor")
+        Preferences.shared.shownGauges.insert("cursor")
+        notBefore[.cursor] = nil
+        limits.problems[.cursor] = nil
+        syncSignIns()
+        setGauges(currentGauges())
+        refreshLimits(only: [.cursor], force: true)
+    }
+
     /// Runs `agy login` on user request, opens the sign-in link in the default browser while also
     /// holding it in memory for "Copy link", and refreshes Antigravity immediately on success.
     func signInAntigravity() {
@@ -454,6 +481,12 @@ final class UsageModel {
             return (ReadingProblem(.signedOut, detail: "no login"), 60)
         case .apiKeyOnly:
             return (ReadingProblem(.apiKeyOnly, detail: "API key only"), 300)
+        case .keychainConsentRequired:
+            return (ReadingProblem(.needsConsent, detail: "encrypted login"), 300)
+        case .keychainDenied:
+            return (ReadingProblem(.keychainDenied, detail: "Cursor Safe Storage"), 300)
+        case let .noPlan(tag):
+            return (ReadingProblem(.noPlan, detail: tag), 300)
         case .loginExpired:
             return (ReadingProblem(.signedOut, detail: "login expired"), 60)
         case let .unauthorized(status):
@@ -544,6 +577,9 @@ struct LimitCache: Codable {
         Source(id: "codex", provider: .codex, name: "Codex", isBeta: true),
         Source(id: "gemini", provider: .gemini, name: "Gemini"),
         Source(id: "antigravity", provider: .antigravity, name: "Antigravity"),
+        Source(id: "cursor", provider: .cursor, name: "Cursor", isBeta: true),
+        Source(id: "copilot", provider: .copilot, name: "Copilot", isBeta: true),
+        Source(id: "grok", provider: .grok, name: "Grok", isBeta: true),
     ]
 
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
@@ -635,11 +671,11 @@ struct LimitCache: Codable {
         let secondary: Limit
         let present: Set<Limit.Window>
         if mainWindows.count >= 2, let snapshot {
-            primary = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now)
-            secondary = Self.limit(snapshot, window: mainWindows[1], name: source.name, id: "\(source.id).\(mainWindows[1].id)", now: now)
+            primary = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now, mainWindowCount: mainWindows.count)
+            secondary = Self.limit(snapshot, window: mainWindows[1], name: source.name, id: "\(source.id).\(mainWindows[1].id)", now: now, mainWindowCount: mainWindows.count)
             present = [.fiveHour, .week]
         } else if mainWindows.count == 1, let snapshot {
-            let only = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now)
+            let only = Self.limit(snapshot, window: mainWindows[0], name: source.name, id: "\(source.id).\(mainWindows[0].id)", now: now, mainWindowCount: 1)
             if only.window == .week {
                 primary = Limit(id: "\(source.id).session", name: source.name, window: .fiveHour)
                 secondary = only
@@ -674,10 +710,20 @@ struct LimitCache: Codable {
         return gauge
     }
 
-    private static func limit(_ snapshot: ProviderSnapshot, window: LimitWindow, name: String, id limitID: String, now: Date) -> Limit {
-        let isLong = (window.durationSeconds ?? 0) >= 86400 || window.kind == .weekly
+    private static func limit(
+        _ snapshot: ProviderSnapshot, window: LimitWindow, name: String, id limitID: String, now: Date, mainWindowCount: Int = 1
+    ) -> Limit {
+        let isMonthly = window.id == "monthly" || snapshot.provider == .copilot
+        let isLong = (window.durationSeconds ?? 0) >= 86400 || window.kind == .weekly || isMonthly || snapshot.provider == .grok
         let kind: Limit.Window = isLong ? .week : .fiveHour
-        let label = When.windowLabel(durationSeconds: window.durationSeconds)
+        let fitsCalendarMonth = window.durationSeconds.map { (28 * 86400 - 3600)...(31 * 86400 + 3600) ~= $0 } ?? true
+        let label: String = if snapshot.provider == .copilot && mainWindowCount >= 2 {
+            window.title
+        } else if isMonthly && fitsCalendarMonth {
+            "Month"
+        } else {
+            When.windowLabel(durationSeconds: window.durationSeconds)
+        }
         var limit = Limit(id: limitID, name: name, window: kind, label: label)
         // A short window only starts with the next message, so once the old one is over nothing is
         // used. A multi-day window's old number is simply wrong, so show none until the next reading.

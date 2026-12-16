@@ -276,7 +276,7 @@ private func assistantJSON(
     let mode = try writer.queryOne("PRAGMA journal_mode") { SQLiteDB.columnText($0, 0) }
     let version = try writer.queryOne("PRAGMA user_version") { SQLiteDB.columnInt($0, 0) }
     #expect(mode?.lowercased() == "wal")
-    #expect(version == 2)
+    #expect(version == 3)
 }
 
 // MARK: - 3. MessageStats & ClaudeLogParser.Session fast JSON parity

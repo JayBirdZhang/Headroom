@@ -49,7 +49,8 @@ private final class NotedDefaults: UserDefaults {
     preferences.gaugeOrder = ["codex"]
     preferences.movesPointer = false
     preferences.sendsAlerts = true
-    #expect(store.keys.count == 9)
+    preferences.display = "builtin"
+    #expect(store.keys.count == 10)
     #expect(store.keys.isSubset(of: FirstRun.traces))
 }
 
@@ -60,7 +61,7 @@ private final class NotedDefaults: UserDefaults {
     #expect(found("claude", "codex").detail.contains("macOS may ask"))
     #expect(!found("codex", "antigravity").detail.contains("macOS"))
     #expect(found().title == "Nothing found yet")
-    for name in ["Claude Code", "Codex", "Antigravity"] { #expect(found().detail.contains(name)) }
+    for name in ["Claude Code", "Codex", "Antigravity", "Cursor", "Copilot", "Grok"] { #expect(found().detail.contains(name)) }
     #expect(FirstRunView.place(hasNotch: true).contains("notch"))
     #expect(!FirstRunView.place(hasNotch: false).contains("notch"))
 }

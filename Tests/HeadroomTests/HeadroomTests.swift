@@ -145,6 +145,10 @@ private func makeGauge(
 @MainActor @Test func theWeekTakesItsSuppliersColor() {
     let palette = Preferences.shared.palette
     #expect(Snapshot.sampleGauges(Date()).map(\.accent) == [palette.hex(.opus), palette.hex(.neon), palette.hex(.neon)])
+    #expect(makeGauge(id: "cursor", name: "Cursor").accent == palette.hex(.sonnet))
+    #expect(makeGauge(id: "copilot", name: "Copilot").accent == palette.hex(.carbon))
+    #expect(makeGauge(id: "grok", name: "Grok").accent == palette.hex(.grok))
+    #expect(makeGauge(id: "codex", name: "Codex").accent == palette.hex(.gpt))
 }
 
 @Test func modelNamesFindTheirColour() {
@@ -158,6 +162,7 @@ private func makeGauge(
     #expect(ModelFamily(model: "codex-mini-latest") == .gpt)
     #expect(ModelFamily(model: "o3") == .gpt)
     #expect(ModelFamily(model: "o4-mini") == .gpt)
+    #expect(ModelFamily(model: "grok-4.7-build-fast") == .grok)
     #expect(ModelFamily(model: "mystery-model") == .other)
 }
 
@@ -199,6 +204,11 @@ private func makeGauge(
     // Alerts still name days and hours, in the calendar's own time zone.
     let sunday = parseISODate("2026-12-13T01:00:00Z")!
     #expect(When.day(sunday, now: now, calendar: cal) == sunday.formatted(Date.FormatStyle(calendar: cal, timeZone: cal.timeZone).weekday(.wide)))
+    let nextMonth = parseISODate("2027-01-01T12:00:00Z")!
+    let expectedMonthDay = nextMonth.formatted(Date.FormatStyle(calendar: cal, timeZone: cal.timeZone).month(.abbreviated).day())
+    #expect(When.day(nextMonth, now: now, calendar: cal) == "on \(expectedMonthDay)")
+    #expect(When.reset(sunday, now: now, calendar: cal) == When.hour(sunday, day: true, calendar: cal))
+    #expect(When.reset(nextMonth, now: now, calendar: cal) == "on \(expectedMonthDay)")
     let half = parseISODate("2026-12-11T14:35:00Z")!
     #expect(When.hour(half, day: false, calendar: gmt("Asia/Kolkata")) != When.hour(half, day: false, calendar: cal))
 }
@@ -1292,7 +1302,7 @@ struct StubUsageProvider: UsageProvider {
     })
     model.detectProviders()
     #expect(model.foundSources.map(\.id) == ["claude"])
-    #expect(model.otherSources.map(\.id) == ["codex", "gemini", "antigravity"])
+    #expect(model.otherSources.map(\.id) == ["codex", "gemini", "antigravity", "cursor", "copilot", "grok"])
     #expect(model.visibleGauges.map(\.id) == ["claude"])
 
     // Simulate user getting signed out later: no longer detected, but still in everFound.
@@ -1355,10 +1365,11 @@ struct StubUsageProvider: UsageProvider {
     #expect(When.windowLabel(durationSeconds: 3600) == "1 hour")
     #expect(When.windowLabel(durationSeconds: nil) == "Limit")
 
-    // Codex is marked Beta in Settings sources.
-    let codexSource = try #require(LimitCache.sources.first { $0.provider == .codex })
-    #expect(codexSource.isBeta)
-    #expect(LimitCache.sources.filter { $0.provider != .codex }.allSatisfy { !$0.isBeta })
+    // Codex, Cursor, Copilot and Grok are marked Beta in Settings sources.
+    let betaProviders: Set<ProviderID> = [.codex, .cursor, .copilot, .grok]
+    for source in LimitCache.sources {
+        #expect(source.isBeta == betaProviders.contains(source.provider), "\(source.id)")
+    }
 
     // 1. 30-day-only Codex plan: shows 30 days immediately via Gauge.windows == [.week], never "Reading", warns truthfully.
     var monthly = LimitCache()
@@ -1652,55 +1663,63 @@ struct StubUsageProvider: UsageProvider {
     #expect(GlanceView.target(at: CGPoint(x: 53, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .settings)
 }
 
-@MainActor @Test func oneProviderPartsFormatAndEstimateOnlyForSingleProvider() async {
-    #expect(Gauge.Part.summary([.init(family: .opus, share: 1)]) == "All Opus")
-    #expect(Gauge.Part.summary([.init(family: .sonnet, share: 0.28), .init(family: .opus, share: 0.62), .init(family: .fable, share: 0.10)]) == "Opus 62% · Sonnet 28% · Fable 10%")
-    #expect(Gauge.Part.summary([.init(family: .opus, share: 0.99), .init(family: .fable, share: 0.01)]) == "All Opus")
-    #expect(Gauge.Part.summary([]) == "")
+@MainActor @Test func oneProviderPartsFormatAndEstimateOnlyForSingleProvider() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder)
+        (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder) = ([], [], [])
+        defer { (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder) = saved }
 
-    // Cost-weighted parts estimation from hourly stats.
-    let cal = gmt()
-    let now = parseISODate("2026-12-11T12:00:00Z")!
-    let session = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: now + 3600, durationSeconds: 5 * 3600)
-    let rows = [
-        usage("2026-12-11", "claude-opus-5-5", input: 1_000_000),   // $5
-        usage("2026-12-11", "claude-sonnet-5-5", input: 1_000_000), // $3
-    ]
-    let stats = [
-        stat("2026-12-11", "\(StatKey.hourTokensPrefix)10", 1_000_000, model: "claude-opus-5-5"),
-        stat("2026-12-11", "\(StatKey.hourTokensPrefix)11", 1_000_000, model: "claude-sonnet-5-5"),
-    ]
-    let parts = DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: now, calendar: cal)
-    #expect(parts.count == 2)
-    #expect(parts[0].family == .opus && abs(parts[0].share - 5.0 / 8.0) < 0.01)
-    #expect(parts[1].family == .sonnet && abs(parts[1].share - 3.0 / 8.0) < 0.01)
+        #expect(Gauge.Part.summary([.init(family: .opus, share: 1)]) == "All Opus")
+        #expect(Gauge.Part.summary([.init(family: .sonnet, share: 0.28), .init(family: .opus, share: 0.62), .init(family: .fable, share: 0.10)]) == "Opus 62% · Sonnet 28% · Fable 10%")
+        #expect(Gauge.Part.summary([.init(family: .opus, share: 0.99), .init(family: .fable, share: 0.01)]) == "All Opus")
+        #expect(Gauge.Part.summary([]) == "")
 
-    // UsageModel.estimateParts skips work when two or more providers are visible, and runs when only one is.
-    let liveSession = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: Date() + 3600, durationSeconds: 5 * 3600)
-    actor Counter { var calls = 0; func bump() { calls += 1 } }
-    let counter = Counter()
+        // Cost-weighted parts estimation from hourly stats.
+        let cal = gmt()
+        let now = parseISODate("2026-12-11T12:00:00Z")!
+        let session = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: now + 3600, durationSeconds: 5 * 3600)
+        let rows = [
+            usage("2026-12-11", "claude-opus-5-5", input: 1_000_000),   // $5
+            usage("2026-12-11", "claude-sonnet-5-5", input: 1_000_000), // $3
+        ]
+        let stats = [
+            stat("2026-12-11", "\(StatKey.hourTokensPrefix)10", 1_000_000, model: "claude-opus-5-5"),
+            stat("2026-12-11", "\(StatKey.hourTokensPrefix)11", 1_000_000, model: "claude-sonnet-5-5"),
+        ]
+        let parts = DashboardLoader.parts(rows, stats: stats, prices: prices, window: session, now: now, calendar: cal)
+        #expect(parts.count == 2)
+        #expect(parts[0].family == .opus && abs(parts[0].share - 5.0 / 8.0) < 0.01)
+        #expect(parts[1].family == .sonnet && abs(parts[1].share - 3.0 / 8.0) < 0.01)
 
-    var twoCache = LimitCache()
-    twoCache.detected = [.claude, .antigravity]
-    twoCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
-    twoCache.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [liveSession], fetchedAt: Date())
-    let twoModel = UsageModel(
-        limits: twoCache,
-        makeProviders: { _, _ in [] },
-        loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
-    await twoModel.estimateParts()
-    #expect(await counter.calls == 0)
+        // UsageModel.estimateParts skips work when two or more providers are visible, and runs when only one is.
+        let liveSession = LimitWindow(id: "session", title: "5-hour", usedPercent: 50, resetsAt: Date() + 3600, durationSeconds: 5 * 3600)
+        actor Counter { var calls = 0; func bump() { calls += 1 } }
+        let counter = Counter()
 
-    var oneCache = LimitCache()
-    oneCache.detected = [.claude]
-    oneCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
-    let oneModel = UsageModel(
-        limits: oneCache,
-        makeProviders: { _, _ in [] },
-        loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
-    await oneModel.estimateParts()
-    #expect(await counter.calls == 1)
-    #expect(oneModel.visibleGauges.first?.parts == parts)
+        var twoCache = LimitCache()
+        twoCache.detected = [.claude, .antigravity]
+        twoCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+        twoCache.snapshots[.antigravity] = ProviderSnapshot(provider: .antigravity, plan: nil, windows: [liveSession], fetchedAt: Date())
+        let twoModel = UsageModel(
+            limits: twoCache,
+            makeProviders: { _, _ in [] },
+            loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
+        await twoModel.estimateParts()
+        #expect(await counter.calls == 0)
+
+        var oneCache = LimitCache()
+        oneCache.detected = [.claude]
+        oneCache.snapshots[.claude] = ProviderSnapshot(provider: .claude, plan: nil, windows: [liveSession], fetchedAt: Date())
+        let oneModel = UsageModel(
+            limits: oneCache,
+            makeProviders: { _, _ in [] },
+            loadParts: { _, _ in await counter.bump(); return ["claude.session": parts] })
+        await oneModel.estimateParts()
+        #expect(await counter.calls == 1)
+        #expect(oneModel.visibleGauges.first?.parts == parts)
+    }
 }
 
 @MainActor @Test func greetingFollowsOneProviderRuleAndMatchesAppKitPixels() throws {
@@ -1769,4 +1788,101 @@ struct StubUsageProvider: UsageProvider {
 
     let empty = HeatGrid.Matrix(days: [DashboardData.Day(date: day, weekday: 0)], only: nil)
     #expect(empty.singleFamily == nil)
+}
+
+@MainActor @Test func monthlyProvidersHeadlineAlertsAndGrokCostsWorkCleanly() async throws {
+    let cal = gmt()
+    let now = parseISODate("2026-12-12T12:00:00Z")!
+    let monthEnd = parseISODate("2027-01-01T00:00:00Z")!
+    let monthLen = 31 * 86400
+
+    // 1. Copilot Paid -> "Month", .week semantics, calendar-month alert text.
+    var cache = LimitCache()
+    cache.snapshots[.copilot] = ProviderSnapshot(
+        provider: .copilot, plan: "Pro",
+        windows: [LimitWindow(id: "premium", title: "Premium", usedPercent: 75, resetsAt: monthEnd, durationSeconds: monthLen)],
+        fetchedAt: monthEnd - 15 * 86400)
+    // Re-evaluate near middle of month where pace is ~51%, used is 75%, runsOut before monthEnd.
+    let copilotGauge = try #require(cache.gauges(now: now, shown: ["copilot"]).first)
+    #expect(copilotGauge.windows == [.week])
+    #expect(copilotGauge.week.windowLabel == "Month")
+    let copilotAlert = try #require(Alerts.due([copilotGauge], sent: [:]).first)
+    let copilotText = Alerts.text(for: copilotAlert.0, now: now, calendar: cal)
+    #expect(copilotText.title.contains("runs out on "))
+    #expect(copilotText.body.contains("75% of the monthly limit is used. It resets on "))
+
+    // 2. Copilot Free -> two monthly windows ("Chat" + "Completions"), both keep .week semantics for Alerts and Headline.
+    cache.snapshots[.copilot] = ProviderSnapshot(
+        provider: .copilot, plan: "Free",
+        windows: [
+            LimitWindow(id: "chat", title: "Chat", usedPercent: 80, resetsAt: monthEnd, durationSeconds: monthLen),
+            LimitWindow(id: "completions", title: "Completions", usedPercent: 20, resetsAt: monthEnd, durationSeconds: monthLen),
+        ],
+        fetchedAt: now)
+    let freeGauge = try #require(cache.gauges(now: now, shown: ["copilot"]).first)
+    #expect(freeGauge.windows == [.fiveHour, .week])
+    #expect(freeGauge.fiveHour.windowLabel == "Chat" && freeGauge.fiveHour.window == .week)
+    #expect(freeGauge.week.windowLabel == "Completions" && freeGauge.week.window == .week)
+    #expect(Alerts.due([freeGauge], sent: [:]).map(\.0.id) == ["copilot.chat"])
+    let freeHeadline = Headline.make([freeGauge], now: now)
+    #expect(freeHeadline.subject == "Copilot's chat")
+
+    // 3. Cursor -> "Month" main window, ignoring Auto / API models for main gauge slots.
+    cache.snapshots[.cursor] = ProviderSnapshot(
+        provider: .cursor, plan: "Pro",
+        windows: [
+            LimitWindow(id: "monthly", title: "Billing cycle", usedPercent: 40, resetsAt: monthEnd, durationSeconds: 30 * 86400),
+            LimitWindow(id: "monthly-auto", title: "Auto", usedPercent: 10, resetsAt: monthEnd, durationSeconds: 30 * 86400, isModelSpecific: true),
+        ],
+        fetchedAt: now)
+    let cursorGauge = try #require(cache.gauges(now: now, shown: ["cursor"]).first)
+    #expect(cursorGauge.windows == [.week] && cursorGauge.week.windowLabel == "Month")
+
+    // 3b. Unbounded Grok "credits" window (durationSeconds == nil) keeps long-window (.week) semantics.
+    cache.snapshots[.grok] = ProviderSnapshot(
+        provider: .grok, plan: "SuperGrok",
+        windows: [LimitWindow(id: "credits", title: "Credits", usedPercent: 55, resetsAt: nil, durationSeconds: nil)],
+        fetchedAt: now)
+    let grokGauge = try #require(cache.gauges(now: now, shown: ["grok"]).first { $0.id == "grok" })
+    #expect(grokGauge.windows == [.week] && grokGauge.week.windowLabel == "Limit")
+
+    // 4. Grok reported costs in PriceTable and DashboardLoader.
+    let grokRow = DailyUsage(
+        day: "2026-12-11", provider: .grok, model: "grok-4.7-build-fast",
+        tokens: TokenCounts(input: 1000, output: 200), reportedCost: 0.42, hasUnpricedTokens: false)
+    #expect(prices.cost(grokRow) == 0.42)
+    let built = DashboardLoader.build(usage: [grokRow], stats: [], prices: prices, range: .week, now: now, calendar: cal)
+    #expect(!built.hasUnpriced)
+    #expect(abs((built.days.first { DayKey.string(for: $0.date, calendar: cal) == "2026-12-11" }?.models[.grok]?.cost ?? 0) - 0.42) < 0.0001)
+
+    let partialGrok = DailyUsage(
+        day: "2026-12-11", provider: .grok, model: "grok-4.7-build-fast",
+        tokens: TokenCounts(input: 1000, output: 200), reportedCost: 0.10, hasUnpricedTokens: true)
+    #expect(DashboardLoader.build(usage: [partialGrok], stats: [], prices: prices, range: .week, now: now, calendar: cal).hasUnpriced)
+
+    // 5. allowCursorKeychain opts Cursor in, clears Consent problem, and triggers a forced refresh.
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.shownGauges, prefs.hiddenGauges)
+        (prefs.shownGauges, prefs.hiddenGauges) = ([], [])
+        defer { (prefs.shownGauges, prefs.hiddenGauges) = saved }
+        var consentCache = LimitCache()
+        consentCache.detected = [.cursor]
+        consentCache.problems[.cursor] = ReadingProblem(.needsConsent, detail: "encrypted login")
+        final class FetchFlag: @unchecked Sendable { var called = false }
+        let fetched = FetchFlag()
+        let model = UsageModel(limits: consentCache, makeProviders: { _, _ in
+            let opted = Preferences.shared.shownGauges.contains("cursor")
+            return [(StubUsageProvider(id: .cursor, configured: true) {
+                if opted { fetched.called = true }
+                throw ProviderError.loginExpired
+            }, 60)]
+        })
+        model.allowCursorKeychain()
+        #expect(Preferences.shared.shownGauges.contains("cursor"))
+        #expect(model.problems[.cursor] == nil)
+        for _ in 0..<200 where !fetched.called { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(fetched.called)
+    }
 }

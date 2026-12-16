@@ -5,11 +5,12 @@
 (Rings by default, or Meters in Settings), with the time left until it resets (or how old a stale
 reading is after 30 minutes) and a small mark where steady use would be. Lit segments are white, and
 for the secondary window in the supplier's color. Pointing at one turns it into its secondary limit
-when it has one (weekly, 30-day, etc.); Antigravity's also lights one segment at the level of Claude's
+when it has one (weekly, 30-day, monthly, etc.); Antigravity's also lights one segment at the level of Claude's
 separate allowance. With only one app, its two limits stand side by side (or just the one its plan has),
 and pointing at either colors its lit segments by model with an estimate from this Mac's history. When
 two dials or fewer are shown, the panel narrows around the notch and the Dashboard button becomes an icon.
-Only providers found on this Mac show by default. A sentence appears on top only when a hidden weekly limit
+By default, Headroom watches every connected display and opens where your pointer is (or you can pin one display in Settings, falling back in clamshell mode).
+Only providers found on this Mac show by default. A sentence appears on top only when a hidden weekly or monthly limit
 is used up or will run out early, and red only means that. Click anywhere for the dashboard, the gear
 for Settings, or the power button to quit.
 
@@ -20,7 +21,7 @@ and agent time, tool calls and lines changed. Point at a day to see that day; cl
 square of the density grid for its tokens, cost, how often and by which models.
 
 **Settings (the gear, a short window that scrolls):** look (Rings or Meters) and chart (Line or Bars), each drawn in a card, palette, which limits to
-show, their order (drag a row, or hold ⌘ and drag a gauge in the glance) and sign-ins (with clear next steps when a reading fails), alerts, moving the pointer out
+show, their order (drag a row, or hold ⌘ and drag a gauge in the glance), sign-ins and Keychain consent (with **Allow** or clear next steps when a reading fails), alerts, display choice (when multiple displays exist or one is pinned), moving the pointer out
 from behind the notch, open at login, updates, and reporting a bug (pre-filled GitHub issue or Google Form, shown
 and editable before opening the browser).
 
@@ -38,15 +39,18 @@ when there's no saved choice and no `limits.json`, and never with `--demo` alone
 | Codex (Beta) | Codex CLI's `~/.codex/auth.json`, ChatGPT's usage endpoint | `~/.codex/sessions` and `archived_sessions` |
 | Gemini app | gemini.google.com's own usage request, signed in through a Google window in the app (or with the browser's login) | not available |
 | Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
+| Cursor (Beta) | Cursor's `state.vscdb` (`Cursor Safe Storage` Keychain or browser cookie when opted in), `cursor.com/api/usage-summary` | not available |
+| Copilot (Beta) | Copilot CLI `config.json`, editor plugins, or `gh` (when opted in), `copilot_internal/user` | not available |
+| Grok (Beta) | Grok CLI's `~/.grok/auth.json` (read-only, never refreshed), `cli-chat-proxy.grok.com/v1/billing` & `settings` | `~/.grok/sessions` (uses reported costs) |
 
-When Claude's or Codex's login is missing, expired or rejected, Settings offers **Sign in**. It opens Terminal with that
-app's own command (`claude auth login`, `codex login`) and reads the limits again once it ends.
+When Claude's, Codex's, Copilot's or Grok's login is missing, expired or rejected, Settings offers **Sign in**. It opens Terminal with that
+app's own command (`claude auth login`, `codex login`, `copilot login`, `grok login`) and reads the limits again once it ends.
 
-When Claude's or Codex's service returns an error, their public status page is asked once, so the glance can say
+When Claude's, Codex's, Cursor's, Copilot's or Grok's service returns an error, their public status page is asked once, so the glance can say
 "Service issue". A used-up limit's "is back" notification is handed to macOS, which holds it until the reset.
 
-While alerts are on, Claude and Codex (when enabled) are checked about every 20 minutes in the
-background. Antigravity is only checked when the glance opens, and at most every 5 minutes: asking it
+While alerts are on, Claude, Codex and Grok (when enabled) are checked about every 20 minutes in the
+background (pure file tokens, no subprocesses or Keychain prompts). Antigravity is only checked when the glance opens, and at most every 5 minutes: asking it
 starts Google's `agy` CLI, and its maintainers ask apps not to run it unattended.
 
 ## Cost rules
@@ -56,3 +60,4 @@ starts Google's `agy` CLI, and its maintainers ask apps not to run it unattended
   `model`. They are not in the top-level counts, so they are added under that model.
 - Claude models used through Antigravity are priced from Anthropic's table.
 - Codex models are priced from OpenAI's table.
+- Grok turns use Grok's own reported `costUsdTicks` from session logs rather than estimating from price tables.

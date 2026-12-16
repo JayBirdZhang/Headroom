@@ -10,13 +10,22 @@ public struct DailyUsage: Sendable, Hashable {
     public var tokens: TokenCounts
     /// The part of `tokens` from long requests, by Context Band, for Long-context Prices.
     public var long: [Int64: TokenCounts]
+    /// Cost recorded directly by the client (`costUsdTicks` for Grok), when models.dev prices don't apply.
+    public var reportedCost: Double?
+    /// True when some tokens in this row lacked a reported cost.
+    public var hasUnpricedTokens: Bool
 
-    public init(day: String, provider: ProviderID, model: String, tokens: TokenCounts, long: [Int64: TokenCounts] = [:]) {
+    public init(
+        day: String, provider: ProviderID, model: String, tokens: TokenCounts,
+        long: [Int64: TokenCounts] = [:], reportedCost: Double? = nil, hasUnpricedTokens: Bool = false
+    ) {
         self.day = day
         self.provider = provider
         self.model = model
         self.tokens = tokens
         self.long = long
+        self.reportedCost = reportedCost
+        self.hasUnpricedTokens = hasUnpricedTokens
     }
 }
 
@@ -89,7 +98,8 @@ public actor UsageStore {
     public static var claudeRoots: [URL] { Paths.claudeLogRoots() }
     public static var codexRoots: [URL] { Paths.codexLogRoots() }
     public static var antigravityRoots: [URL] { AntigravityHistory.conversationsRoots() }
-    public static var logRoots: [URL] { claudeRoots + codexRoots + antigravityRoots }
+    public static var grokRoots: [URL] { Paths.grokLogRoots() }
+    public static var logRoots: [URL] { claudeRoots + codexRoots + antigravityRoots + grokRoots }
 
     /// Ingests every source. With `only`, just those log paths are checked instead of walking every root.
     @discardableResult
@@ -99,13 +109,13 @@ public actor UsageStore {
     {
         try ingestAll(
             only: only, claudeRoots: Self.claudeRoots, codexRoots: Self.codexRoots,
-            antigravityRoots: Self.antigravityRoots, progress: progress)
+            antigravityRoots: Self.antigravityRoots, grokRoots: Self.grokRoots, progress: progress)
     }
 
     @discardableResult
     func ingestAll(
         only: Set<String>?, claudeRoots: [URL], codexRoots: [URL] = [], antigravityRoots: [URL],
-        progress: (@Sendable (IngestProgress) -> Void)? = nil
+        grokRoots: [URL] = [], progress: (@Sendable (IngestProgress) -> Void)? = nil
     ) throws -> IngestResult {
         var total = try ingestAntigravity(roots: antigravityRoots, only: only, progress: progress)
         let claude = try ingestClaude(roots: claudeRoots, only: only, progress: progress)
@@ -117,6 +127,12 @@ public actor UsageStore {
             total.filesScanned += codex.filesScanned
             total.bytesRead += codex.bytesRead
             total.recordsAdded += codex.recordsAdded
+        }
+        if !grokRoots.isEmpty {
+            let grok = try ingestGrok(roots: grokRoots, only: only, progress: progress)
+            total.filesScanned += grok.filesScanned
+            total.bytesRead += grok.bytesRead
+            total.recordsAdded += grok.recordsAdded
         }
         try pruneClaudeMessagesDaily()
         return total
@@ -907,8 +923,15 @@ public actor UsageStore {
                 "SELECT day, provider, model, input, output, cache_write, cache_write_1h, cache_read FROM daily_usage",
                 since: since, provider: provider, models: models
             ) { stmt, order in rows.append((order, Self.tokens(stmt, from: 3))) }
+            let grokCosts = (provider == nil || provider == .grok) && rows.contains(where: { $0.order.provider == .grok })
+                ? try grokReportedCosts(since: since)
+                : [:]
             return Self.sorted(rows, since: since) { day, order, tokens in
-                DailyUsage(day: day, provider: order.provider, model: models.names[order.model], tokens: tokens, long: long[order] ?? [:])
+                let model = models.names[order.model]
+                let cost = order.provider == .grok ? grokCosts[GrokDay(day: day, model: model)] : nil
+                return DailyUsage(
+                    day: day, provider: order.provider, model: model, tokens: tokens, long: long[order] ?? [:],
+                    reportedCost: cost?.known, hasUnpricedTokens: cost?.partial ?? false)
             }
         }
     }
@@ -947,10 +970,13 @@ public actor UsageStore {
             case .antigravity: 0
             case .claude: 1
             case .codex: 2
-            case .gemini: 3
+            case .copilot: 3
+            case .cursor: 4
+            case .gemini: 5
+            case .grok: 6
             }
             self.day = day
-            places = place << 62 | UInt64(model) << 31
+            places = place << 60 | UInt64(model) << 30
         }
 
         func with(key: Int) -> RowOrder {
@@ -961,19 +987,22 @@ public actor UsageStore {
 
         /// Whether only the key differs.
         func isInGroup(of other: RowOrder) -> Bool {
-            day == other.day && places >> 31 == other.places >> 31
+            day == other.day && places >> 30 == other.places >> 30
         }
 
         var provider: ProviderID {
-            switch places >> 62 {
+            switch places >> 60 {
             case 0: .antigravity
             case 1: .claude
             case 2: .codex
-            default: .gemini
+            case 3: .copilot
+            case 4: .cursor
+            case 5: .gemini
+            default: .grok
             }
         }
-        var model: Int { Int(places >> 31 & 0x7FFF_FFFF) }
-        var key: Int { Int(places & 0x7FFF_FFFF) }
+        var model: Int { Int(places >> 30 & 0x3FFF_FFFF) }
+        var key: Int { Int(places & 0x3FFF_FFFF) }
 
         static func < (a: RowOrder, b: RowOrder) -> Bool {
             a.day == b.day ? a.places < b.places : a.day < b.day

@@ -67,7 +67,7 @@ struct HeatGrid: View, Equatable {
             var cells = [Entry]()
             cells.reserveCapacity(7 * 24)
             var peak = 1.0
-            var familyMask: UInt8 = 0
+            var familyMask: UInt16 = 0
             for index in 0..<(7 * 24) {
                 let base = index * familyCount
                 var sum = 0.0

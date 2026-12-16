@@ -1,14 +1,15 @@
 import Foundation
 import SQLite3
 
-/// The database's layout (version 2) and the move from version 1, which kept days, Providers, models
-/// and ids as text and a message's stats as JSON.
+/// The database's layout (version 3) and the move from earlier versions (version 1 kept days,
+/// Providers, models and ids as text and a message's stats as JSON; version 2 added the table set
+/// before Grok).
 ///
 /// Days are numbers (`DayKey.dayNumber`), Providers are `ProviderID.code`, models and counters are ids
 /// in `str_dict`, message ids are `CompactID`s, and `data` and `state` are `MessageData` and a compact
 /// `ClaudeLogParser.Session`.
 enum HistorySchema {
-    private static let version: Int64 = 2
+    private static let version: Int64 = 3
 
     private static let tables = """
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -69,7 +70,7 @@ enum HistorySchema {
     ) WITHOUT ROWID;
     CREATE TABLE claude_event (id BLOB PRIMARY KEY, day INTEGER NOT NULL) WITHOUT ROWID;
 
-    """ + UsageStore.antigravityHistorySchema
+    """ + UsageStore.antigravityHistorySchema + "\n" + UsageStore.grokHistorySchema
 
     /// Makes or updates the tables. Takes no write lock when they're already current.
     static func prepare(_ db: SQLiteDB, names: StringTable) throws {
@@ -80,7 +81,9 @@ enum HistorySchema {
                 // Another process may have got here first.
                 let current = try userVersion(db)
                 guard current < version else { return }
-                if try current == 1 || hasTable("daily_usage", db) {
+                if current == 2 {
+                    try db.exec(UsageStore.grokHistorySchema)
+                } else if try current == 1 || hasTable("daily_usage", db) {
                     try migrate(db, names: names)
                     migrated = true
                 } else {
@@ -326,6 +329,9 @@ extension ProviderID {
         case .antigravity: 1
         case .gemini: 2
         case .codex: 3
+        case .cursor: 4
+        case .copilot: 5
+        case .grok: 6
         }
     }
 
@@ -335,6 +341,9 @@ extension ProviderID {
         case 1: self = .antigravity
         case 2: self = .gemini
         case 3: self = .codex
+        case 4: self = .cursor
+        case 5: self = .copilot
+        case 6: self = .grok
         default: return nil
         }
     }

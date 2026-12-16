@@ -4,20 +4,32 @@ import SwiftUI
 
 /// Watches the notch and opens the glance under it.
 ///
-/// Closed, this is one empty window the size of the notch with a tracking area, so macOS tells us
-/// when the pointer arrives and nothing runs in between. The SwiftUI views exist only while open.
+/// Closed, this is one empty window per watched display, the size of its notch, with a tracking area, so macOS
+/// tells us when the pointer arrives and nothing runs in between. The SwiftUI views exist only while open.
 @MainActor
 final class NotchController {
-    private let panel = NotchPanel()
+    /// One closed sensor per watched display, by display ID.
+    private var panels: [String: NotchPanel] = [:]
+    /// The display the glance or greeting is on, while either shows.
+    private var activeScreenID: String?
+    /// The display the pointer is waiting on to open the glance.
+    private var pendingScreenID: String?
+    /// What the shown panel holds below the notch, so it can follow its display when that moves.
+    private var shownSize = CGSize.zero
     private let model: UsageModel
     private let state = GlanceState()
     private let presentsPanel: Bool
+    private let openDashboard: () -> Void
+    private let openSettings: () -> Void
+    private let quit: () -> Void
+    private let menu: () -> NSMenu
     private var pending: Task<Void, Never>?
     private var isShown = false
     private var hasSwiftUIHost = false
     private var greetingView: GreetingPanelView?
     private var session = 0
     private var drops = 0
+    nonisolated(unsafe) private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     /// Called once the notch is back to its own size.
     var onClosed: () -> Void = {}
 
@@ -36,20 +48,43 @@ final class NotchController {
     ) {
         self.model = model
         self.presentsPanel = present
-        panel.sensor.onEnter = { [weak self] in self?.pointerEntered() }
-        panel.sensor.onExit = { [weak self] in self?.pointerLeft() }
+        self.openDashboard = openDashboard
+        self.openSettings = openSettings
+        self.quit = quit
+        self.menu = menu
+        let screens = NotificationCenter.default, spaces = NSWorkspace.shared.notificationCenter
+        observers = [
+            (screens, screens.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncScreens() }
+            }),
+            (spaces, spaces.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.spaceChanged() }
+            }),
+        ]
+        syncScreens()
+        watchDisplayChoice()
+    }
+
+    deinit {
+        for (centre, observer) in observers { centre.removeObserver(observer) }
+    }
+
+    private func makePanel(for id: String) -> NotchPanel {
+        let panel = NotchPanel()
+        panel.sensor.onEnter = { [weak self] in self?.pointerEntered(on: id) }
+        panel.sensor.onExit = { [weak self] in self?.pointerLeft(from: id) }
         panel.sensor.onMove = { [weak self] point in
-            guard let self, isShown, !state.isGreeting else { return }
+            guard let self, isShown, activeScreenID == id, !state.isGreeting else { return }
             let hover = target(at: point)
             if state.hover != hover {
                 state.hover = hover
-                panel.sensor.toolTip = tooltip(for: hover)
+                activePanel?.sensor.toolTip = tooltip(for: hover)
             }
             let pointed = GlanceShell.pointed(atPanel: point, gauges: model.visibleGauges, width: state.content.width)
             if state.pointed != pointed { state.pointed = pointed }
         }
         panel.sensor.onClick = { [weak self] point in
-            guard let self, isShown else { return }
+            guard let self, isShown, activeScreenID == id else { return }
             let target = state.isGreeting ? .dashboard : target(at: point)
             close()
             switch target {
@@ -58,22 +93,97 @@ final class NotchController {
             case .dashboard, .none: openDashboard()
             }
         }
-        panel.sensor.onGrab = { [weak self] in self?.grab(at: $0) == true }
+        panel.sensor.onGrab = { [weak self] point in
+            guard let self, activeScreenID == id else { return false }
+            return grab(at: point)
+        }
         panel.sensor.onDrag = { [weak self] in self?.state.drag?.move(by: $0) }
         panel.sensor.onDrop = { [weak self] in self?.drop() }
         panel.sensor.makeMenu = menu
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.placeClosed() } }
-        placeClosed()
-        if present { panel.orderFrontRegardless() }
+        return panel
     }
+
+    private var activePanel: NotchPanel? { activeScreenID.flatMap { panels[$0] } }
+
+    /// The watched display's panel, made now if the display arrived before macOS said so.
+    private func panel(for id: String, on screen: NSScreen) -> NotchPanel {
+        if let panel = panels[id] { return panel }
+        let panel = makePanel(for: id)
+        panels[id] = panel
+        placeClosed(panel, on: screen)
+        if presentsPanel { panel.orderFrontRegardless() }
+        return panel
+    }
+
+    // MARK: Displays
+
+    /// Puts a sensor on each watched display and takes it off the rest. What's open on a display that's gone
+    /// (the lid closed, a monitor unplugged) or no longer watched closes at once, so it's never left behind.
+    private func syncScreens() {
+        let live = DisplaySelection.live()
+        let watched = Set(DisplaySelection.watchedScreens(preference: Preferences.shared.display, screens: live.map { $0.descriptor }).map(\.id))
+        if isShown, let id = activeScreenID {
+            if watched.contains(id), let screen = live.first(where: { $0.descriptor.id == id })?.screen, screen.notchSize == state.notch {
+                place(shownSize, notch: state.notch, on: screen)
+            } else {
+                finishCloseImmediately()
+            }
+        }
+        for (id, panel) in panels where !watched.contains(id) {
+            if pendingScreenID == id { cancelPending() }
+            panel.orderOut(nil)
+            panels[id] = nil
+        }
+        for (descriptor, screen) in live where watched.contains(descriptor.id) {
+            if let panel = panels[descriptor.id] {
+                if !(isShown && descriptor.id == activeScreenID) { placeClosed(panel, on: screen) }
+            } else {
+                _ = panel(for: descriptor.id, on: screen)
+            }
+        }
+    }
+
+    /// Choosing another display in Settings moves the sensors, without a timer.
+    private func watchDisplayChoice() {
+        withObservationTracking { _ = Preferences.shared.display } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.syncScreens()
+                self?.watchDisplayChoice()
+            }
+        }
+    }
+
+    /// Going to another Space, a full-screen app's among them, leaves the glance behind unless the pointer's on it,
+    /// and brings the sensors along.
+    private func spaceChanged() {
+        if isShown, state.isOpen, !state.isGreeting, let panel = activePanel, !panel.frame.contains(NSEvent.mouseLocation) { close() }
+        guard presentsPanel else { return }
+        for panel in panels.values { panel.orderFrontRegardless() }
+    }
+
+    /// A connected display by ID.
+    private static func live(_ id: String) -> NSScreen? {
+        DisplaySelection.live().first { $0.descriptor.id == id }?.screen
+    }
+
+    /// The chosen display, then a window's own, then the pointer's.
+    private static func pick(preferring windowScreen: NSScreen? = nil) -> (id: String, screen: NSScreen)? {
+        let live = DisplaySelection.live()
+        let windowScreenID = windowScreen.flatMap { window in live.first { $0.screen == window }?.descriptor.id }
+        guard let chosen = DisplaySelection.initialScreen(
+            preference: Preferences.shared.display, screens: live.map { $0.descriptor }, pointer: NSEvent.mouseLocation, windowScreenID: windowScreenID),
+            let screen = live.first(where: { $0.descriptor.id == chosen.id })?.screen else { return nil }
+        return (chosen.id, screen)
+    }
+
+    // MARK: Pointer
 
     /// The views never get the mouse, so this decides what a point in the panel means.
     private func target(at point: CGPoint) -> GlanceHover {
         let gauges = model.visibleGauges
+        let frame = activePanel?.frame ?? .zero
         let target = GlanceView.target(
-            at: CGPoint(x: panel.frame.width - GlanceShell.flare - point.x, y: panel.frame.height - point.y),
+            at: CGPoint(x: frame.width - GlanceShell.flare - point.x, y: frame.height - point.y),
             width: state.content.width, notchHeight: state.notch.height, isNarrow: GlanceView.isNarrow(gauges))
         // Choosing, signing in or setting up happens in Settings, so that's where an empty glance or a gauge asking for it leads.
         if gauges.isEmpty, target == .none { return .settings }
@@ -90,13 +200,37 @@ final class NotchController {
         }
     }
 
-    private func pointerEntered() {
+    private func cancelPending() {
         pending?.cancel()
-        guard !state.isOpen || state.isGreeting else { return }
+        pendingScreenID = nil
+    }
+
+    private func pointerEntered(on id: String) {
+        cancelPending()
+        if isShown, let active = activeScreenID, active != id {
+            // Open on another display: that one goes at once, and this one opens.
+            finishCloseImmediately()
+        } else {
+            guard !state.isOpen || state.isGreeting else { return }
+        }
+        pendingScreenID = id
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.dwell)
             guard !Task.isCancelled else { return }
-            self?.open()
+            self?.open(on: id)
+        }
+    }
+
+    private func pointerLeft(from id: String) {
+        if isShown, id == activeScreenID {
+            cancelPending()
+            pending = Task { [weak self] in
+                try? await Task.sleep(for: Self.linger)
+                guard !Task.isCancelled else { return }
+                self?.close()
+            }
+        } else if pendingScreenID == id {
+            cancelPending()
         }
     }
 
@@ -131,31 +265,41 @@ final class NotchController {
         model.moveProvider(drag.ids[drag.from], to: drag.ids[drag.target])
     }
 
-    private func pointerLeft() {
-        pending?.cancel()
-        guard isShown else { return }
-        pending = Task { [weak self] in
-            try? await Task.sleep(for: Self.linger)
-            guard !Task.isCancelled else { return }
-            self?.close()
-        }
-    }
+    // MARK: Showing
 
-    var window: NSWindow? { panel }
+    /// The panel that's open, or else the one on the display the glance would open on.
+    var window: NSWindow? { activePanel ?? Self.pick().flatMap { panels[$0.id] } ?? panels.values.first }
+    /// The display the glance is on, or else where it would open.
+    var activeScreen: NSScreen? { activeScreenID.flatMap(Self.live) ?? Self.screen }
     var isShowingPanel: Bool { isShown }
     var isShowingGreeting: Bool { state.isGreeting }
     var isShowingAppKitGreeting: Bool { greetingView != nil }
     var isHostingSwiftUI: Bool { hasSwiftUIHost }
     var isOpen: Bool { state.isOpen }
     /// The panel and what's drawn in it, which have to agree.
-    var heights: (panel: CGFloat, content: CGFloat) { (panel.frame.height, state.content.height + state.notch.height) }
+    var heights: (panel: CGFloat, content: CGFloat) { (window?.frame.height ?? 0, state.content.height + state.notch.height) }
 
-    func open() {
-        guard let screen = Self.screen else { return }
+    func open() { open(on: nil) }
+
+    /// On a display by ID, or with none where it already shows, or else where `screen` says.
+    private func open(on requested: String?) {
+        let found: (id: String, screen: NSScreen)?
+        if let requested {
+            found = panels[requested] == nil ? nil : Self.live(requested).map { (id: requested, screen: $0) }
+        } else if isShown, let active = activeScreenID, let screen = Self.live(active) {
+            found = (active, screen)
+        } else {
+            found = Self.pick()
+        }
+        guard let chosen = found else { return }
+        let (id, screen) = chosen
+        if isShown, activeScreenID != id { finishCloseImmediately() }
         let notch = screen.notchSize
-        pending?.cancel()
+        cancelPending()
         session &+= 1
         let token = session
+        activeScreenID = id
+        let panel = self.panel(for: id, on: screen)
         // First, because it also brings the saved readings up to date, and they decide the size.
         model.refreshLimits()
         model.collectHistoryIfStale()
@@ -174,7 +318,7 @@ final class NotchController {
             isShown = true
         } else {
             state.isGreeting = false
-            showSwiftUI(size, notch: notch, on: screen)
+            showSwiftUI(size, notch: notch, on: screen, in: panel)
         }
         // One turn of the run loop, so the first frame is the closed shape (or greeting) and the opening animates.
         DispatchQueue.main.async { [weak self] in
@@ -190,13 +334,15 @@ final class NotchController {
     }
 
     private func place(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
-        panel.setFrame(screen.topCentre(CGSize(width: content.width + 2 * GlanceShell.flare, height: content.height + notch.height)), display: false)
+        shownSize = content
+        activePanel?.setFrame(
+            screen.topCentre(CGSize(width: content.width + 2 * GlanceShell.flare, height: content.height + notch.height)), display: false)
     }
 
     /// A reading that arrives while the glance is open can bring the first warning. The panel grows for
     /// it, but never shrinks under the pointer.
     private func makeRoomForSentence(_ token: Int) {
-        guard session == token, state.isOpen, let screen = Self.screen else { return }
+        guard session == token, state.isOpen, let id = activeScreenID, let screen = Self.live(id) else { return }
         let size = withObservationTracking { GlanceView.size(for: model.visibleGauges, notch: state.notch) } onChange: { [weak self] in
             Task { @MainActor in self?.makeRoomForSentence(token) }
         }
@@ -205,7 +351,7 @@ final class NotchController {
         state.content = size
     }
 
-    private func showSwiftUI(_ content: CGSize, notch: CGSize, on screen: NSScreen) {
+    private func showSwiftUI(_ content: CGSize, notch: CGSize, on screen: NSScreen, in panel: NotchPanel) {
         state.notch = notch
         state.content = content
         place(content, notch: notch, on: screen)
@@ -218,13 +364,16 @@ final class NotchController {
     }
 
     /// Drops out of the notch for a moment, so it's clear that the app is running and where it lives.
-    /// With a time, a window is on its way to become the greeting, and lands then.
-    func greet(landing: CFTimeInterval? = nil, duration: Duration = .milliseconds(2200)) {
-        guard !isShown, let screen = Self.screen else { return }
+    /// With a time, a window is on its way to become the greeting, and lands then, on its own display if it's watched.
+    func greet(on preferredScreen: NSScreen? = nil, landing: CFTimeInterval? = nil, duration: Duration = .milliseconds(2200)) {
+        guard !isShown, let found = Self.pick(preferring: preferredScreen) else { return }
+        let (id, screen) = found
         let notch = screen.notchSize
-        pending?.cancel()
+        cancelPending()
         session &+= 1
         let token = session
+        activeScreenID = id
+        let panel = self.panel(for: id, on: screen)
         state.isGreeting = true
         state.notch = notch
         state.content = Greeting.size
@@ -275,42 +424,70 @@ final class NotchController {
     }
 
     func close() {
-        pending?.cancel()
+        cancelPending()
         settle()
         session &+= 1
         state.isOpen = false
         state.hover = .none
         state.pointed = nil
-        panel.sensor.toolTip = nil
+        activePanel?.sensor.toolTip = nil
         greetingView?.setOpen(false, animated: true)
         pending = Task { [weak self] in
             try? await Task.sleep(for: Self.closing)
-            guard !Task.isCancelled, let self else { return }
-            isShown = false
-            hasSwiftUIHost = false
-            greetingView = nil
-            state.isGreeting = false
-            panel.sensor.show(nil)
-            placeClosed()
-            malloc_zone_pressure_relief(nil, 0)
-            onClosed()
+            guard !Task.isCancelled else { return }
+            self?.tearDown()
         }
     }
 
-    private func placeClosed() {
-        guard !isShown, let screen = Self.screen else { return }
+    /// Back in the notch at once, without the animation: its display went, or the pointer went to another one.
+    private func finishCloseImmediately() {
+        guard isShown else { return }
+        cancelPending()
+        settle()
+        session &+= 1
+        state.isOpen = false
+        state.hover = .none
+        state.pointed = nil
+        tearDown()
+    }
+
+    private func tearDown() {
+        isShown = false
+        hasSwiftUIHost = false
+        greetingView = nil
+        state.isGreeting = false
+        if let id = activeScreenID, let panel = panels[id] {
+            panel.sensor.toolTip = nil
+            panel.sensor.show(nil)
+            if let screen = Self.live(id) { placeClosed(panel, on: screen) }
+        }
+        activeScreenID = nil
+        malloc_zone_pressure_relief(nil, 0)
+        onClosed()
+    }
+
+    private func placeClosed(_ panel: NotchPanel, on screen: NSScreen) {
         // Without a notch, a thin strip at the very top does the same job and covers nothing.
         let size = screen.hasNotch ? screen.notchSize : CGSize(width: 200, height: 3)
         panel.setFrame(screen.topCentre(size), display: true)
     }
 
-    /// Where the greeting is once it's open, without the curves at its top corners.
-    static var greetingFrame: CGRect? {
-        screen.map { $0.topCentre(CGSize(width: Greeting.size.width, height: Greeting.size.height + $0.notchSize.height)) }
+    /// Where the greeting is once it's open on a display, without the curves at its top corners.
+    static func greetingFrame(on screen: NSScreen) -> CGRect {
+        screen.topCentre(CGSize(width: Greeting.size.width, height: Greeting.size.height + screen.notchSize.height))
     }
 
-    /// The built-in display if it has a notch, otherwise the one with the menu bar.
-    static var screen: NSScreen? { NSScreen.screens.first(where: \.hasNotch) ?? NSScreen.screens.first }
+    /// Where the greeting opens when nothing says where.
+    static var greetingFrame: CGRect? { screen.map(greetingFrame(on:)) }
+
+    /// Where the greeting opens for a window on its way there.
+    func greetingFrame(for preferredScreen: NSScreen?) -> CGRect? { Self.screen(preferring: preferredScreen).map(Self.greetingFrame(on:)) }
+
+    /// The chosen display, or with every display watched the pointer's, or else the one with the notch.
+    static var screen: NSScreen? { screen(preferring: nil) }
+
+    /// Like `screen`, but a window's own display comes before the pointer's.
+    static func screen(preferring windowScreen: NSScreen? = nil) -> NSScreen? { pick(preferring: windowScreen)?.screen }
 }
 
 @MainActor @Observable

@@ -71,10 +71,58 @@ public enum Paths {
     public static func codexHome(
         home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        if let custom = env["CODEX_HOME"]?.trimmingCharacters(in: .whitespaces), !custom.isEmpty {
+        cliHome("CODEX_HOME", default: ".codex", home: home, env: env)
+    }
+
+    /// Copilot CLI config folder: `COPILOT_HOME` or `~/.copilot`.
+    public static func copilotHome(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        cliHome("COPILOT_HOME", default: ".copilot", home: home, env: env)
+    }
+
+    /// Grok CLI config folder: `GROK_HOME` or `~/.grok`.
+    public static func grokHome(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        cliHome("GROK_HOME", default: ".grok", home: home, env: env)
+    }
+
+    /// An XDG directory if absolute, as those CLIs read it, else its default in `home`.
+    public static func xdgConfig(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let custom = env["XDG_CONFIG_HOME"]?.trimmingCharacters(in: .whitespaces), custom.hasPrefix("/") {
+            return URL(fileURLWithPath: custom, isDirectory: true)
+        }
+        return home.appendingPathComponent(".config", isDirectory: true)
+    }
+
+    /// `gh`'s config folder: `GH_CONFIG_DIR`, else `gh` in the XDG config directory.
+    public static func ghConfig(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let custom = env["GH_CONFIG_DIR"]?.trimmingCharacters(in: .whitespaces), !custom.isEmpty {
             return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true)
         }
-        return home.appendingPathComponent(".codex", isDirectory: true)
+        return xdgConfig(home: home, env: env).appendingPathComponent("gh", isDirectory: true)
+    }
+
+    private static func cliHome(
+        _ variable: String, default folder: String, home: URL, env: [String: String]
+    ) -> URL {
+        if let custom = env[variable]?.trimmingCharacters(in: .whitespaces), !custom.isEmpty {
+            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return home.appendingPathComponent(folder, isDirectory: true)
+    }
+
+    /// Existing Grok session folder (`sessions`). Empty when Grok isn't installed or has no sessions.
+    public static func grokLogRoots(
+        home: URL = Paths.home, env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [URL] {
+        let sessions = grokHome(home: home, env: env).appendingPathComponent("sessions", isDirectory: true)
+        return isDirectory(sessions) ? [sessions.resolvingSymlinksInPath()] : []
     }
 
     /// Existing Codex session folders (`sessions` and `archived_sessions`). Empty when Codex isn't installed.

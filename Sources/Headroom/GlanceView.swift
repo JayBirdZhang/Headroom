@@ -209,9 +209,17 @@ extension Gauge {
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
 
-    /// The color of whoever supplies it, as in the dashboard's line chart: Claude's, OpenAI's, or Google's.
+    /// The color of whoever supplies it, as in the dashboard's line chart.
     @MainActor var accent: UInt32 {
-        Preferences.shared.palette.hex(id == "claude" ? .opus : id == "codex" ? .gpt : .neon)
+        let family: ModelFamily = switch id {
+        case "claude": .opus
+        case "codex": .gpt
+        case "grok": .grok
+        case "copilot": .carbon
+        case "cursor": .sonnet
+        default: .neon
+        }
+        return Preferences.shared.palette.hex(family)
     }
 }
 

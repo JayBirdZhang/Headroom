@@ -261,7 +261,7 @@ struct BugReport: Equatable, Sendable {
 
         /// Fixed words Headroom writes itself, so a user named e.g. "Claude" or "Mac" won't break the report.
         private static let keepWords: Set<String> = [
-            "headroom", "claude", "codex", "gemini", "antigravity", "beta", "browser",
+            "headroom", "claude", "codex", "gemini", "antigravity", "cursor", "copilot", "grok", "xai", "beta", "browser",
             "mac", "macos", "apple", "intel", "meters", "rings", "bars", "line",
             "glance", "chart", "ok", "none", "read", "last", "ago", "http", "json", "html", "cli",
         ]
