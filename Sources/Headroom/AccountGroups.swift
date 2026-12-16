@@ -3,45 +3,28 @@ import UsageCore
 
 /// Accounts in the glance (ADR 0020): which dials show, grouped or not, and where they stand.
 extension Gauge {
-    /// How much of a limit is used, for picking the account nearest it. One that couldn't be read comes last.
-    func use(of window: Limit.Window) -> Double {
-        guard problem == nil, windows.contains(window) else { return -1 }
-        return (window == .week ? week : fiveHour).used ?? 0
-    }
-
-    /// The name to show with a limit: a group's names the account whose limit it shows.
-    func name(week isWeek: Bool) -> String {
-        members.isEmpty ? name : isWeek ? week.name : fiveHour.name
-    }
-
-    /// The other accounts in its group, for "+1".
-    var more: Int { max(members.count - 1, 0) }
+    /// How many logins it stands for, when that's more than one. Zero otherwise.
+    var count: Int { members.count > 1 ? members.count : 0 }
 
     /// Every account it stands for: its group, or itself.
     var accounts: [Gauge] { members.isEmpty ? [self] : members }
+
+    /// The name to say: "Claude, 2 logins" for a group.
+    var spokenName: String { count > 0 ? "\(name), \(count) logins" : name }
 }
 
 extension LimitCache {
     /// The most dials the glance holds, smaller from the fourth on.
     static let maxDials = 8
 
-    /// What the glance shows, from every enabled gauge in order: the first 3 apps, each account its own
-    /// dial or grouped into one per app, at most `maxDials`.
+    /// What the glance shows, from every enabled gauge in order: each account its own dial or grouped
+    /// into one per app, at most `maxDials`.
     static func fitting(_ gauges: [Gauge], grouped: Bool) -> [Gauge] {
-        var apps: [String] = []
-        let kept = gauges.filter { gauge in
-            let app = Account.app(of: gauge.id)
-            if apps.contains(app) { return true }
-            guard apps.count < maxVisibleGauges else { return false }
-            apps.append(app)
-            return true
-        }
-        return Array((grouped ? group(kept) : kept).prefix(maxDials))
+        Array((grouped ? group(gauges) : gauges).prefix(maxDials))
     }
 
-    /// One gauge per app, under the app's id, holding all its accounts. With more than one, its five hours
-    /// are those of the account that has used most of them, and its week the same, so the dial is never
-    /// emptier than any account it stands for. Each limit keeps its account's name. The first wins a tie.
+    /// One gauge per app, under the app's id and name, holding all its accounts. With more than one, each
+    /// limit is their total: the average of what each has used, as every login's limit counts the same.
     static func group(_ gauges: [Gauge]) -> [Gauge] {
         var apps: [String] = []
         var members: [String: [Gauge]] = [:]
@@ -53,21 +36,41 @@ extension LimitCache {
         return apps.map { app in
             let all = members[app]!
             guard all.count > 1 else { return all[0] }
-            func nearest(_ window: Limit.Window) -> Gauge {
-                all.dropFirst().reduce(all[0]) { $1.use(of: window) > $0.use(of: window) ? $1 : $0 }
-            }
-            var shown = nearest(.fiveHour)
-            let week = nearest(.week)
-            if week.id != shown.id {
-                shown.week = week.week
-                shown.weekParts = week.weekParts
-                if week.windows.contains(.week) { shown.windows.insert(.week) }
-            }
-            shown.id = app
-            shown.members = all
-            return shown
+            let read = all.filter { $0.problem == nil }
+            var total = read.first ?? all[0]
+            total.id = app
+            total.name = ProviderID(rawValue: app)?.displayName ?? total.name
+            total.members = all
+            guard !read.isEmpty else { return total }
+            total.windows = read.reduce(into: []) { $0.formUnion($1.windows) }
+            total.fiveHour = Self.total(read, .fiveHour, name: total.name)
+            total.week = Self.total(read, .week, name: total.name)
+            total.parts = []
+            total.weekParts = []
+            total.fetchedAt = read.compactMap(\.fetchedAt).min()
+            return total
         }
     }
+
+    /// Several logins' limit as one. It resets when the first of them does, as some of it comes back then,
+    /// and runs out early only when every one of them does.
+    private static func total(_ gauges: [Gauge], _ window: Limit.Window, name: String) -> Limit {
+        let limits = gauges.filter { $0.windows.contains(window) }.map { window == .week ? $0.week : $0.fiveHour }
+        var total = gauges[0][window]
+        total.name = name
+        guard !limits.isEmpty else { return total }
+        func average(_ values: [Double]) -> Double? { values.isEmpty ? nil : values.reduce(0, +) / Double(values.count) }
+        total.used = average(limits.compactMap(\.used))
+        total.pace = average(limits.compactMap(\.pace))
+        total.resetsAt = limits.compactMap(\.resetsAt).min()
+        let outs = limits.map { $0.isUsedUp ? Date.distantPast : $0.runsOutAt }
+        total.runsOutAt = outs.contains(nil) || total.isUsedUp ? nil : outs.compactMap { $0 }.max()
+        return total
+    }
+}
+
+private extension Gauge {
+    subscript(window: Limit.Window) -> Limit { window == .week ? week : fiveHour }
 }
 
 /// Where the dials stand. Up to three keep their size in one row. More get smaller, four to a row,

@@ -362,22 +362,12 @@ struct GaugeRow: View {
                         .contentShape(.rect)
                         .onHover { point($0 && dial.canShowModels ? dial.id : nil) }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(gauge.name), \(dial.window == .week ? gauge.week.windowLabel.lowercased() : gauge.fiveHour.windowLabel.lowercased())")
+                        .accessibilityLabel("\(gauge.spokenName), \(dial.window == .week ? gauge.week.windowLabel.lowercased() : gauge.fiveHour.windowLabel.lowercased())")
                         .accessibilityValue(GaugeColumn.spoken(dial))
                 }
             }
             VStack(spacing: 1) {
-                if gauge.name(week: false) == gauge.name(week: true) {
-                    GaugeName(name: gauge.name, more: gauge.more)
-                } else {
-                    // Grouped, the five hours and the week can be two accounts' (ADR 0020).
-                    HStack(spacing: 0) {
-                        ForEach(dials) { dial in
-                            GaugeName(name: gauge.name(week: dial.window == .week), more: dial.window == .week ? gauge.more - 1 : 0)
-                                .frame(width: colWidth)
-                        }
-                    }
-                }
+                GaugeName(name: gauge.name, count: gauge.count)
                 if let active {
                     PartsSummary(parts: active.parts)
                         .frame(height: 14)
@@ -418,7 +408,7 @@ struct GaugeColumn: View {
         VStack(spacing: 0) {
             GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [], isCompact: isCompact)
             VStack(spacing: 1) {
-                GaugeName(name: gauge.name(week: dial.isWeek(pointed: pointed)), more: gauge.more, isCompact: isCompact)
+                GaugeName(name: gauge.name, count: gauge.count, isCompact: isCompact)
                 if showingModels {
                     PartsSummary(parts: dial.parts).frame(height: 14).switchesAtOnce()
                 } else {
@@ -433,7 +423,7 @@ struct GaugeColumn: View {
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gauge.more > 0 ? "\(gauge.name(week: dial.isWeek(pointed: pointed))), and \(gauge.more) more" : gauge.name)
+        .accessibilityLabel(gauge.spokenName)
         .accessibilityValue(Self.spoken(dial))
     }
 
@@ -463,17 +453,17 @@ struct GaugeColumn: View {
     }
 }
 
-/// A gauge's name, with "+1" when it stands for more accounts than the one it shows (ADR 0020).
+/// A gauge's name, with "×2" when it's the total of two logins (ADR 0020).
 struct GaugeName: View {
     var name: String
-    var more = 0
+    var count = 0
     var isCompact = false
 
     var body: some View {
         HStack(spacing: 3) {
             Text(name).font(.system(size: isCompact ? 11 : 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
-            if more > 0 {
-                Text("+\(more)").font(.system(size: isCompact ? 10 : 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
+            if count > 0 {
+                Text("×\(count)").font(.system(size: isCompact ? 10 : 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
             }
         }
     }

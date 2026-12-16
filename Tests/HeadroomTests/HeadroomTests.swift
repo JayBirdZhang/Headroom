@@ -1330,7 +1330,7 @@ struct StubUsageProvider: UsageProvider {
     let carried = legacy.gauges(now: now, hidden: ["antigravity"], shown: [], order: [])
     #expect(carried.map(\.id) == ["claude", "gemini"])
 
-    // 6. Glance caps visible gauges at LimitCache.maxVisibleGauges (3).
+    // 6. Glance shows every enabled gauge, up to LimitCache.maxDials, in order.
     let four = [
         makeGauge(id: "a", name: "A"),
         makeGauge(id: "b", name: "B"),
@@ -1340,7 +1340,7 @@ struct StubUsageProvider: UsageProvider {
     prefs.hiddenGauges = []
     prefs.gaugeOrder = ["d", "b", "c", "a"]
     let demoModel = UsageModel(showing: four)
-    #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c"])
+    #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c", "a"])
 }
 
 @Test func flexibleWindowsLabelTruthfullyAndNeverStickOnReading() throws {

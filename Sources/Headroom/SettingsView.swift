@@ -119,7 +119,7 @@ struct SettingsView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("In the notch").font(.system(size: 12, weight: .medium))
                 Spacer()
-                Text((model.enabledSourceCount > LimitCache.maxVisibleGauges ? "The first \(LimitCache.maxVisibleGauges) show. " : "")
+                Text((model.enabledSourceCount > LimitCache.maxDials ? "The first \(LimitCache.maxDials) show. " : "")
                     + (found.count > 1 ? "Drag to reorder, or hold ⌘ and drag in the notch" : ""))
                     .font(.system(size: 11))
             }
@@ -137,7 +137,7 @@ struct SettingsView: View {
             // Only once an app has a second login (ADR 0020).
             if model.hasAnyAccounts {
                 line
-                row("Group accounts", detail: "One dial per app, showing its fullest login", isOn: $preferences.groupsAccounts)
+                row("Group accounts", detail: "One dial per app, with all its logins together", isOn: $preferences.groupsAccounts)
             }
 
             if !others.isEmpty {
