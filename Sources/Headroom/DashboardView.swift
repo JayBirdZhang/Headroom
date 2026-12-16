@@ -44,11 +44,11 @@ struct DashboardView: View {
 
     var body: some View {
         WindowPage(width: Self.width, spacing: 28, bottom: 28) {
-            if !accounts.isEmpty { AccountLimits(accounts: accounts) }
             if let data, !data.isEmpty {
                 let day = (openDay ?? pointedDay).flatMap { data.days.indices.contains($0) ? data.days[$0] : nil }
                 let total = day?.total(only) ?? data.total(only)
                 header(data, day: day, total: total)
+                if !accounts.isEmpty { AccountLimits(accounts: accounts) }
                 HStack(alignment: .top, spacing: 40) {
                     chart(data)
                     ModelList(data: data, day: day, only: $only).frame(width: Self.side)
@@ -61,6 +61,7 @@ struct DashboardView: View {
                 .frame(height: Self.bottom, alignment: .top)
             } else if isReading || progress != nil {
                 header(nil, day: nil, total: Activity())
+                if !accounts.isEmpty { AccountLimits(accounts: accounts) }
                 VStack(spacing: 10) {
                     if let progress { ProgressView(value: progress).frame(width: 220) } else { ProgressView() }
                     Text("Reading your history").foregroundStyle(Surface.secondary)
@@ -68,6 +69,7 @@ struct DashboardView: View {
                 .frame(maxWidth: .infinity, minHeight: Self.top + 28 + Self.bottom)
             } else {
                 header(data, day: nil, total: Activity())
+                if !accounts.isEmpty { AccountLimits(accounts: accounts) }
                 Text(data.map { "No history in the last \($0.range.label)" } ?? "No history yet")
                     .foregroundStyle(Surface.secondary)
                     .frame(maxWidth: .infinity, minHeight: Self.top + 28 + Self.bottom)
