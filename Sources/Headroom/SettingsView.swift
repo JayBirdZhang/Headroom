@@ -18,6 +18,7 @@ struct SettingsView: View {
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var showingBugReport = false
+    @State private var screens: [ScreenDescriptor] = DisplaySelection.live().map(\.descriptor)
 
     var body: some View {
         if let height {
@@ -49,7 +50,11 @@ struct SettingsView: View {
             }
             providersSection
             section("Behavior") {
-                row("Notify me about limits", detail: "When a week will run out early, and when a used-up limit is back", isOn: $preferences.sendsAlerts)
+                row("Notify me about limits", detail: "When a weekly or monthly limit will run out early, and when a used-up limit is back", isOn: $preferences.sendsAlerts)
+                if screens.count > 1 || !preferences.display.isEmpty {
+                    line
+                    displayRow
+                }
                 line
                 row("Move the pointer out from behind the notch", isOn: $preferences.movesPointer)
                 line
@@ -93,6 +98,9 @@ struct SettingsView: View {
             copyResetTask?.cancel()
             copyResetTask = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            screens = DisplaySelection.live().map(\.descriptor)
+        }
         .sheet(isPresented: $showingBugReport) {
             BugReportSheet(report: BugReport.make(model: model, preferences: preferences))
         }
@@ -126,12 +134,13 @@ struct SettingsView: View {
 
             if !others.isEmpty {
                 if !found.isEmpty { line.padding(.bottom, 4) }
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     Text("Not found")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Surface.secondary)
+                        .padding(.top, 7)
                     Spacer(minLength: 4)
-                    HStack(spacing: 6) {
+                    FlowLayout(spacing: 6, alignment: .trailing) {
                         ForEach(others) { source in
                             RowActionButton(title: source.isBeta ? "+ \(source.name) · Beta" : "+ \(source.name)", isEnabled: true) {
                                 model.setProviderEnabled(source, true)
@@ -139,9 +148,26 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .frame(height: 36)
+                .padding(.vertical, 5)
             }
         }
+    }
+
+    private var displayRow: some View {
+        let options = DisplaySelection.menuOptions(preference: preferences.display, screens: screens)
+        return HStack {
+            Text("Display")
+            Spacer()
+            Picker("", selection: $preferences.display) {
+                ForEach(options) { option in
+                    Text(option.name).tag(option.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+        .frame(height: 36)
     }
 
     private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
@@ -191,6 +217,9 @@ struct SettingsView: View {
             } else if source.provider == .gemini, !usesBrowser, problem.reason == .signedOut {
                 actionTitle = "Sign in"
                 action = model.signInGemini
+            } else if problem.reason == .needsConsent {
+                actionTitle = "Allow"
+                action = { model.allowCursorKeychain() }
             } else if hasSignIn {
                 actionTitle = "Sign in"
                 action = { model.signInWithTerminal(source.provider) }
@@ -466,5 +495,63 @@ extension View {
     /// Hold and drag anywhere that isn't a control to move the window.
     @ViewBuilder func movesWindow() -> some View {
         if #available(macOS 15, *) { gesture(WindowDragGesture()) } else { self }
+    }
+}
+
+/// Wraps action pills onto additional compact rows when horizontal space runs out.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var alignment: HorizontalAlignment = .leading
+
+    private struct Row {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(in maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var result: [Row] = []
+        var current = Row()
+        for (i, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            let needed = current.items.isEmpty ? size.width : current.width + spacing + size.width
+            if !current.items.isEmpty && needed > maxWidth {
+                result.append(current)
+                current = Row()
+            }
+            if !current.items.isEmpty { current.width += spacing }
+            current.items.append((i, size))
+            current.width += size.width
+            current.height = max(current.height, size.height)
+        }
+        if !current.items.isEmpty { result.append(current) }
+        return result
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let built = rows(in: maxWidth, subviews: subviews)
+        let width = built.map(\.width).max() ?? 0
+        let height = built.reduce(0) { $0 + $1.height } + CGFloat(max(built.count - 1, 0)) * spacing
+        return CGSize(width: min(width, maxWidth), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let built = rows(in: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for row in built {
+            var x: CGFloat = switch alignment {
+            case .trailing: bounds.maxX - row.width
+            case .center: bounds.minX + (bounds.width - row.width) / 2
+            default: bounds.minX
+            }
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y + (row.height - item.size.height) / 2),
+                    proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += row.height + spacing
+        }
     }
 }
