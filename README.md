@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Your AI usage, in the notch.</b><br>
-  See how much of your Claude, Codex, Gemini and Antigravity limits you've used, and whether they're on track for the reset.
+  See how much of your Claude, Codex, Gemini, Antigravity, Cursor, Copilot and Grok limits you've used, and whether they're on track for the reset.
 </p>
 
 <p align="center">
@@ -131,15 +131,18 @@ open /Applications/Headroom.app
 | **Codex** (Beta) | Codex's login | Codex's history |
 | **Gemini app** | A Google sign-in, if you turn it on | Not available |
 | **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
+| **Cursor** (Beta) | Cursor's stored login (Keychain or browser opt-in if encrypted) | Not available |
+| **Copilot** (Beta) | Copilot CLI, editor plugins, or `gh` (when turned on) | Not available |
+| **Grok** (Beta) | Grok CLI's `~/.grok/auth.json` | Grok CLI's `~/.grok/sessions` |
 
-Sign in to those apps as usual and Headroom finds them. Codex is a Beta because it has only been tested with made-up
-data. If you use it, [say how it goes](#faq).
+Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). Codex, Cursor, Copilot and Grok are Beta because they have only been tested with made-up
+data. If you use one, [say how it goes](#faq).
 
 > [!IMPORTANT]
 > **These limits have no official way in.** To read Claude's, Headroom uses Claude Code's login and identifies itself
 > as Claude Code. Anthropic means that login for its own apps, and its terms don't clearly allow this. Headroom only
 > asks how much you've used, and never sends a prompt, but Anthropic could block it or act on an account. If that
-> worries you, turn Claude off in Settings. Codex's and Gemini's limits aren't official either.
+> worries you, turn Claude off in Settings. Codex, Gemini, Cursor, Copilot and Grok limits aren't official either.
 
 ## Privacy
 
@@ -192,7 +195,7 @@ Headroom started from [Tinybar](https://github.com/ThiloReintjes/tinybar) by Thi
 Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). Two palettes come from
 [Catppuccin](https://catppuccin.com) and [Tokyo Night](https://github.com/folke/tokyonight.nvim).
 
-Headroom is an independent project. It isn't made or endorsed by Anthropic, Google or OpenAI, and their product names
+Headroom is an independent project. It isn't made or endorsed by Anthropic, Cursor, GitHub, Google, OpenAI or xAI, and their product names
 are their trademarks.
 
 ## License
