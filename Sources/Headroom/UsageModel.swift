@@ -597,7 +597,8 @@ final class UsageModel {
     private func readHistory() {
         isReadingHistory = true
         importing = Task {
-            let succeeded = await HistoryImport.run { done in self.importProgress = done }
+            let arguments = HistoryImport.arguments(for: Preferences.shared.accounts)
+            let succeeded = await HistoryImport.run(arguments: arguments) { done in self.importProgress = done }
             if succeeded { UserDefaults.standard.set(Date(), forKey: "historyReadAt") }
             importProgress = nil
             isReadingHistory = false

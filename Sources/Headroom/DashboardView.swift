@@ -8,6 +8,8 @@ struct DashboardView: View {
     var isReading = false
     @Binding var range: DashboardRange
     var openSettings: () -> Void = {}
+    /// Accounts a grouped dial stands for, so each one's limits are somewhere (ADR 0020).
+    var accounts: [Gauge] = []
 
     @Bindable private var preferences = Preferences.shared
     @State private var only: ModelFamily?
@@ -26,13 +28,14 @@ struct DashboardView: View {
     /// For snapshots, which have no pointer.
     init(
         data: DashboardData?, progress: Double? = nil, isReading: Bool = false, range: Binding<DashboardRange>, openSettings: @escaping () -> Void = {},
-        only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil
+        accounts: [Gauge] = [], only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil
     ) {
         self.data = data
         self.progress = progress
         self.isReading = isReading
         _range = range
         self.openSettings = openSettings
+        self.accounts = accounts
         _only = State(initialValue: only)
         _pointedDay = State(initialValue: pointedDay)
         _openDay = State(initialValue: openDay)
@@ -41,6 +44,7 @@ struct DashboardView: View {
 
     var body: some View {
         WindowPage(width: Self.width, spacing: 28, bottom: 28) {
+            if !accounts.isEmpty { AccountLimits(accounts: accounts) }
             if let data, !data.isEmpty {
                 let day = (openDay ?? pointedDay).flatMap { data.days.indices.contains($0) ? data.days[$0] : nil }
                 let total = day?.total(only) ?? data.total(only)
@@ -424,5 +428,31 @@ struct ModelList: View {
         .opacity(only == nil || only == family ? 1 : 0.5)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Every account of a grouped dial, with its limits, above the history (ADR 0020).
+private struct AccountLimits: View {
+    var accounts: [Gauge]
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .leading), count: 3), alignment: .leading, spacing: 10) {
+            ForEach(accounts) { gauge in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(gauge.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(Self.summary(gauge)).font(.system(size: 11).monospacedDigit()).foregroundStyle(Surface.secondary).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// "62% of 5 hours · 31% of week", or why there's no number.
+    static func summary(_ gauge: Gauge, now: Date = Date()) -> String {
+        if let problem = gauge.problem { return problem.glanceLabel(now: now) }
+        return [Limit.Window.fiveHour, .week].filter(gauge.windows.contains).map {
+            let limit = $0 == .week ? gauge.week : gauge.fiveHour
+            return "\(limit.percent) of \(limit.windowLabel == "Week" ? "week" : limit.windowLabel)"
+        }.joined(separator: " · ")
     }
 }
