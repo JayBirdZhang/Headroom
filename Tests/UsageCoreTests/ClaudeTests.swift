@@ -6,7 +6,7 @@ import Testing
 // MARK: Provider metadata
 
 @Test func providerMetadataMatchesSpec() {
-    #expect(ProviderID.allCases == [.claude, .codex, .gemini, .antigravity])
+    #expect(ProviderID.allCases == [.claude, .codex, .gemini, .antigravity, .cursor, .copilot, .grok])
     #expect(ProviderID.claude.displayName == "Claude")
     #expect(ProviderID.claude.cliCommand == "claude")
     #expect(ProviderID.claude.hasActivity)
@@ -20,6 +20,19 @@ import Testing
     #expect(ProviderID.antigravity.displayName == "Antigravity")
     #expect(ProviderID.antigravity.cliCommand == "agy")
     #expect(!ProviderID.antigravity.hasActivity)
+    #expect(ProviderID.cursor.displayName == "Cursor")
+    #expect(ProviderID.cursor.cliCommand == nil)
+    #expect(ProviderID.cursor.signInCommand == nil)
+    #expect(ProviderID.cursor.loginHint == "open Cursor or sign in at cursor.com")
+    #expect(!ProviderID.cursor.hasActivity)
+    #expect(ProviderID.copilot.displayName == "Copilot")
+    #expect(ProviderID.copilot.cliCommand == "copilot")
+    #expect(ProviderID.copilot.loginHint == "run `copilot login` or `gh auth login`")
+    #expect(!ProviderID.copilot.hasActivity)
+    #expect(ProviderID.grok.displayName == "Grok")
+    #expect(ProviderID.grok.cliCommand == "grok")
+    #expect(ProviderID.grok.loginHint == "run `grok` once to refresh, or `grok login`")
+    #expect(!ProviderID.grok.hasActivity)
 }
 
 // MARK: Claude transcripts

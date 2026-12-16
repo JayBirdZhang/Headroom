@@ -79,7 +79,7 @@ enum DashboardLoader {
         // Track hourly token totals per (dayIndex, provider) and models that already have hours,
         // avoiding withEveryHour's full-array copy and nested dictionaries.
         let dayCount = data.days.count
-        let slotStride = 4 // claude=0, antigravity=1, gemini=2, codex=3
+        let slotStride = 7 // ProviderID.allCases.count
         @inline(__always)
         func providerSlot(_ p: ProviderID) -> Int {
             switch p {
@@ -87,6 +87,9 @@ enum DashboardLoader {
             case .antigravity: 1
             case .gemini: 2
             case .codex: 3
+            case .cursor: 4
+            case .copilot: 5
+            case .grok: 6
             }
         }
         var busyMatrix = HourMatrix()
