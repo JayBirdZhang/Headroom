@@ -126,6 +126,14 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(ids(many).last == "antigravity")
 }
 
+@MainActor @Test func aGroupedDialMovesWithAllItsLogins() {
+    let ids = ["claude", "claude-2", "codex", "codex-2", "antigravity"]
+    #expect(UsageModel.moving(app: "claude", to: "codex", in: ids) == ["codex", "codex-2", "claude", "claude-2", "antigravity"])
+    #expect(UsageModel.moving(app: "antigravity", to: "claude", in: ids) == ["antigravity", "claude", "claude-2", "codex", "codex-2"])
+    #expect(UsageModel.moving(app: "codex", to: "antigravity", in: ids) == ["claude", "claude-2", "antigravity", "codex", "codex-2"])
+    #expect(UsageModel.moving(app: "claude", to: "claude", in: ids) == ids)
+}
+
 @MainActor @Test func manyDialsGetSmallerInEvenRows() {
     #expect((0...8).map { DialGrid(count: $0).rows } == [[], [1], [2], [3], [4], [3, 2], [3, 3], [4, 3], [4, 4]])
     #expect(!DialGrid(count: 3).isCompact)

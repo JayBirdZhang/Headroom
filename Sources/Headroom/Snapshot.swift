@@ -168,7 +168,8 @@ enum Snapshot {
         let grouped = LimitCache.fitting(accountGauges, grouped: true).filter { $0.more > 0 }.flatMap(\.members)
         write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month), accounts: grouped), to: folder, "accounts-dashboard")
         preferences.groupsAccounts = false
-        writeWindow(SettingsView(model: UsageModel(showing: Array(accountGauges.prefix(5))), height: 600), to: folder, "accounts-settings")
+        writeWindow(SettingsView(model: UsageModel(showing: Array(accountGauges.prefix(5)))), to: folder, "accounts-settings")
+        write(glance(accountGauges, layout: .meters, isGreeting: true), to: folder, "accounts-greeting")
         preferences.accounts = []
         // Unnotched display (narrower) and wider 200 pt Air notch.
         write(glance([sampleGauges(now)[0]], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-no-notch-rings")
@@ -303,13 +304,13 @@ enum Snapshot {
             return gauge
         }
         let accounts = [
-            Account(id: "claude-2", provider: .claude, folder: NSHomeDirectory() + "/.claude-personal"),
+            Account(id: "claude-2", provider: .claude, folder: NSHomeDirectory() + "/.claude-home"),
             Account(id: "codex-2", provider: .codex, folder: NSHomeDirectory() + "/.codex-work"),
             Account(id: "codex-3", provider: .codex, folder: NSHomeDirectory() + "/.codex-side"),
         ]
         let gauges = [
             account(samples[0], "claude", "Claude (Work)", fiveHour: 0.62, week: 0.31, resetIn: 2 * 3600, pace: 0.6),
-            account(samples[0], "claude-2", "Claude (Personal)", fiveHour: 0.18, week: 0.72, resetIn: 4 * 3600, pace: 0.2),
+            account(samples[0], "claude-2", "Claude (Home)", fiveHour: 0.18, week: 0.72, resetIn: 4 * 3600, pace: 0.2),
             account(samples[0], "codex", "Codex", fiveHour: 0.05, week: 0.12, resetIn: 3 * 3600 + 1200, pace: 0.35),
             account(samples[0], "codex-2", "you@work.com", fiveHour: 0.81, week: 0.44, resetIn: 50 * 60, pace: 0.83),
             samples[2],

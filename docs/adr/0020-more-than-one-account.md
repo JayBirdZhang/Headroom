@@ -11,7 +11,7 @@ Both CLIs keep one login per config folder, and are pointed at another folder wi
 
 An added account reads only its own folder's file and its own Keychain items. It never falls back to the unsuffixed item or `~/.claude`, which would show the same login twice. A folder that is the default one, or one already added, is turned down.
 
-Some older Claude Code versions shared one Keychain item between folders. Then both gauges show the same numbers. That needs checking with real logins.
+Some older Claude Code versions shared one Keychain item between folders. An added folder from one of them has no item of its own, so its gauge says "Sign in" until Claude Code signs in there again. That needs checking with real logins.
 
 ## What's read, and what isn't
 

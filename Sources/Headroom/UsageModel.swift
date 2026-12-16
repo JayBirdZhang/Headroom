@@ -209,10 +209,11 @@ final class UsageModel {
     }
 
     func isSourceInPrimaryList(_ source: LimitCache.Source) -> Bool {
+        // An added login was chosen by hand.
+        if source.account != nil { return true }
         if isDemo {
             return gauges.contains { $0.id == source.id } || (source.provider == .gemini && gemini != .off)
         }
-        if source.account != nil { return true }
         if source.provider == .gemini { return gemini != .off }
         return knownProviders.contains(source.provider) || Preferences.shared.shownGauges.contains(source.id)
     }
@@ -249,18 +250,33 @@ final class UsageModel {
         }
         guard !isDemo else { return }
         setGauges(currentGauges())
-        if on { refreshLimits(only: [source.provider], force: true) }
+        if on { refreshLimits(only: [source.provider], gauges: [source.id], force: true) }
     }
 
     /// Gives a provider the place of another in the primary Settings list. Those in between close up.
     func moveProvider(_ id: String, to other: String) {
         var found = foundSources.map(\.id)
-        guard let from = found.firstIndex(of: id), let to = found.firstIndex(of: other), from != to else { return }
-        found.insert(found.remove(at: from), at: to)
+        if Preferences.shared.groupsAccounts, Account.app(of: id) != Account.app(of: other) {
+            found = Self.moving(app: Account.app(of: id), to: Account.app(of: other), in: found)
+        } else {
+            guard let from = found.firstIndex(of: id), let to = found.firstIndex(of: other), from != to else { return }
+            found.insert(found.remove(at: from), at: to)
+        }
         Preferences.shared.gaugeOrder = found + otherSources.map(\.id)
         guard !isDemo else { return }
         setGauges(currentGauges())
         refreshLimits()
+    }
+
+    /// Grouped, a dial is all of an app's logins, so they move together into the other app's place (ADR 0020).
+    static func moving(app: String, to other: String, in ids: [String]) -> [String] {
+        let block = ids.filter { Account.app(of: $0) == app }
+        guard app != other, let from = ids.firstIndex(where: { Account.app(of: $0) == app }),
+              let to = ids.firstIndex(where: { Account.app(of: $0) == other }) else { return ids }
+        var rest = ids.filter { Account.app(of: $0) != app }
+        let place = from < to ? rest.lastIndex { Account.app(of: $0) == other }! + 1 : rest.firstIndex { Account.app(of: $0) == other }!
+        rest.insert(contentsOf: block, at: place)
+        return rest
     }
 
     /// Cheap, stat-only provider detection. Never prompts or launches a CLI.
@@ -292,7 +308,8 @@ final class UsageModel {
 
     /// Asks only for readings that are old enough. Antigravity's takes about four seconds and starts
     /// Google's CLI, so it waits longest.
-    func refreshLimits(only: Set<ProviderID>? = nil, force: Bool = false) {
+    /// `gauges` narrows it to some logins by gauge id, so one login's retry doesn't hurry its siblings.
+    func refreshLimits(only: Set<ProviderID>? = nil, gauges keys: Set<String>? = nil, force: Bool = false) {
         guard !isDemo else { return }
         let rounds = rounds
         let providers = makeProviders(limits) { account in
@@ -306,7 +323,8 @@ final class UsageModel {
         // Every account of a group is read, as the sentence and alerts look at each one.
         let visibleIDs = Set(visibleGauges.flatMap(\.accounts).map(\.id))
         let now = Date()
-        for (key, provider, maxAge) in jobs(providers) where !fetching.contains(key) && only?.contains(provider.id) != false {
+        for (key, provider, maxAge) in jobs(providers)
+        where !fetching.contains(key) && only?.contains(provider.id) != false && keys?.contains(key) != false {
             let id = provider.id
             if !force {
                 guard visibleIDs.contains(key) else { continue }
@@ -324,7 +342,7 @@ final class UsageModel {
                 }.value
                 fetching.remove(key)
                 // Read with a sign-in that has been replaced since.
-                if self.rounds[key] != rounds[key] { return refreshLimits(only: [id], force: id == .antigravity) }
+                if self.rounds[key] != rounds[key] { return refreshLimits(only: [id], gauges: [key], force: id == .antigravity) }
                 // Removed while it was being read.
                 if ProviderID(rawValue: key) == nil, !Preferences.shared.accounts.contains(where: { $0.id == key }) { return }
                 switch result {
@@ -403,6 +421,9 @@ final class UsageModel {
 
     // MARK: Accounts (ADR 0020)
 
+    /// Reads one login again now, for Settings' Retry.
+    func retry(_ source: LimitCache.Source) { refreshLimits(only: [source.provider], gauges: [source.id], force: true) }
+
     /// An added login's problem, or a first login's.
     func problem(_ source: LimitCache.Source) -> ReadingProblem? {
         source.account == nil ? problems[source.provider] : accountProblems[source.id]
@@ -422,7 +443,7 @@ final class UsageModel {
             guard let self else { return }
             self.rounds[source.id, default: 0] += 1
             self.notBefore[source.id] = nil
-            self.refreshLimits(only: [source.provider], force: true)
+            self.refreshLimits(gauges: [source.id], force: true)
         }
     }
 
@@ -445,7 +466,7 @@ final class UsageModel {
         prefs.hiddenGauges.remove(account.id)
         guard !isDemo else { return nil }
         setGauges(currentGauges())
-        refreshLimits(only: [provider], force: true)
+        refreshLimits(gauges: [account.id], force: true)
         return nil
     }
 
@@ -459,6 +480,7 @@ final class UsageModel {
         guard !isDemo else { return }
         limits.keepAccounts(Set(prefs.accounts.map(\.id)))
         notBefore[id] = nil
+        Alerts.forget(gauge: id)
         syncSignIns()
         saveLimits(limits)
         setGauges(currentGauges())

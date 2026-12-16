@@ -137,7 +137,7 @@ struct SettingsView: View {
             // Only once an app has a second login (ADR 0020).
             if model.hasAnyAccounts {
                 line
-                row("Group accounts", detail: "One dial per app, for the account nearest its limit", isOn: $preferences.groupsAccounts)
+                row("Group accounts", detail: "One dial per app, showing its fullest login", isOn: $preferences.groupsAccounts)
             }
 
             if !others.isEmpty {
@@ -212,13 +212,13 @@ struct SettingsView: View {
                 action = { model.signInWithTerminal(source) }
                 // For someone who has signed in already, in a terminal of their own.
                 secondaryTitle = "Retry"
-                secondaryAction = { model.refreshLimits(only: [source.provider], force: true) }
+                secondaryAction = { model.retry(source) }
             } else if problem.reason == .badFormat {
                 actionTitle = "Report"
                 action = { showingBugReport = true }
             } else if problem.canRetry() {
                 actionTitle = "Retry"
-                action = { model.refreshLimits(only: [source.provider], force: true) }
+                action = { model.retry(source) }
                 if problem.reason == .outage, let page = ServiceStatus.page(for: source.provider) {
                     secondaryTitle = "Status"
                     secondaryAction = { NSWorkspace.shared.open(page) }
