@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 
-/// A display as the notch sees it, with an ID that stays the same across launches and rearrangements.
+/// A display as the notch sees it, with a hardware ID when serial numbers exist (identical serial-less monitors disambiguate left-to-right).
 struct ScreenDescriptor: Equatable, Sendable, Identifiable {
     var id: String
     var name: String

@@ -264,10 +264,15 @@ final class UsageModel {
         detectProviders(using: providers)
     }
 
-    private func detectProviders(using providers: [(any UsageProvider, TimeInterval)]) {
+    private func detectProviders(
+        using providers: [(any UsageProvider, TimeInterval)],
+        only: Set<ProviderID>? = nil,
+        skipFoundCursor: Bool = false
+    ) {
         let oldDetected = limits.detected
         let oldEverFound = limits.everFound
-        for (provider, _) in providers where provider.id != .gemini {
+        for (provider, _) in providers where provider.id != .gemini && only?.contains(provider.id) != false {
+            if skipFoundCursor && provider.id == .cursor && limits.detected.contains(.cursor) { continue }
             if provider.isConfigured() {
                 limits.detected.insert(provider.id)
                 limits.everFound.insert(provider.id)
@@ -292,7 +297,7 @@ final class UsageModel {
         let providers = makeProviders(limits) { account in
             Task { @MainActor in if self.rounds[.gemini] == rounds[.gemini] { self.limits.geminiAccount = account } }
         }
-        detectProviders(using: providers)
+        detectProviders(using: providers, only: only, skipFoundCursor: only == nil)
         setGauges(currentGauges())
         if visibleGauges.count == 1, limits.parts == nil, partsTask == nil {
             Task { await estimateParts() }
@@ -709,7 +714,7 @@ struct LimitCache: Codable {
         _ snapshot: ProviderSnapshot, window: LimitWindow, name: String, id limitID: String, now: Date, mainWindowCount: Int = 1
     ) -> Limit {
         let isMonthly = window.id == "monthly" || snapshot.provider == .copilot
-        let isLong = (window.durationSeconds ?? 0) >= 86400 || window.kind == .weekly || isMonthly
+        let isLong = (window.durationSeconds ?? 0) >= 86400 || window.kind == .weekly || isMonthly || snapshot.provider == .grok
         let kind: Limit.Window = isLong ? .week : .fiveHour
         let fitsCalendarMonth = window.durationSeconds.map { (28 * 86400 - 3600)...(31 * 86400 + 3600) ~= $0 } ?? true
         let label: String = if snapshot.provider == .copilot && mainWindowCount >= 2 {

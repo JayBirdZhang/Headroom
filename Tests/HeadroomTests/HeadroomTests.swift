@@ -1838,6 +1838,14 @@ struct StubUsageProvider: UsageProvider {
     let cursorGauge = try #require(cache.gauges(now: now, shown: ["cursor"]).first)
     #expect(cursorGauge.windows == [.week] && cursorGauge.week.windowLabel == "Month")
 
+    // 3b. Unbounded Grok "credits" window (durationSeconds == nil) keeps long-window (.week) semantics.
+    cache.snapshots[.grok] = ProviderSnapshot(
+        provider: .grok, plan: "SuperGrok",
+        windows: [LimitWindow(id: "credits", title: "Credits", usedPercent: 55, resetsAt: nil, durationSeconds: nil)],
+        fetchedAt: now)
+    let grokGauge = try #require(cache.gauges(now: now, shown: ["grok"]).first { $0.id == "grok" })
+    #expect(grokGauge.windows == [.week] && grokGauge.week.windowLabel == "Limit")
+
     // 4. Grok reported costs in PriceTable and DashboardLoader.
     let grokRow = DailyUsage(
         day: "2026-12-11", provider: .grok, model: "grok-4.7-build-fast",
@@ -1874,7 +1882,7 @@ struct StubUsageProvider: UsageProvider {
         model.allowCursorKeychain()
         #expect(Preferences.shared.shownGauges.contains("cursor"))
         #expect(model.problems[.cursor] == nil)
-        try await Task.sleep(for: .milliseconds(30))
+        for _ in 0..<200 where !fetched.called { try await Task.sleep(for: .milliseconds(10)) }
         #expect(fetched.called)
     }
 }
