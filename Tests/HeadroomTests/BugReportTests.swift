@@ -122,9 +122,12 @@ private func queryItems(of url: URL) -> [(String, String)] {
         Mac16,1 (Apple M4)
         Claude: ok
         Codex (Beta): badFormat (missing rate_limit), last read 2h ago
+        Cursor (Beta): needsConsent (encrypted login), never read
+        Copilot (Beta): noPlan (no copilot plan), never read
+        Grok (Beta): apiKeyOnly, never read
         Antigravity: offline (notConnectedToInternet), never read
         Gemini (browser): unavailable (HTTP 503), last read 15m ago
-        About ~50% through the week
+        About ~50% through the week (xAI)
         Glance: meters, Chart: bars
         """
     #expect(redactor(safe) == safe)
@@ -256,6 +259,9 @@ private func queryItems(of url: URL) -> [(String, String)] {
         (.rateLimited, "HTTP 429", false),
         (.badFormat, "missing rate_limit", true),
         (.apiKeyOnly, "API key only", false),
+        (.needsConsent, "encrypted login", false),
+        (.keychainDenied, "Cursor Safe Storage", false),
+        (.noPlan, "no copilot plan", false),
         (.unavailable, "HTTP 503", true),
     ]
 
