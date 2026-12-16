@@ -14,6 +14,7 @@ struct DashboardView: View {
     @State private var pointedDay: Int?
     @State private var openDay: Int?
     @State private var pointedHour: Int?
+    private var heatOpen: HeatGrid.Cell?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let width: CGFloat = 840
@@ -26,8 +27,9 @@ struct DashboardView: View {
     /// For snapshots, which have no pointer.
     init(
         data: DashboardData?, progress: Double? = nil, isReading: Bool = false, range: Binding<DashboardRange>, openSettings: @escaping () -> Void = {},
-        only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil
+        only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil, heatOpen: HeatGrid.Cell? = nil
     ) {
+        self.heatOpen = heatOpen
         self.data = data
         self.progress = progress
         self.isReading = isReading
@@ -51,7 +53,7 @@ struct DashboardView: View {
                 }
                 .frame(height: Self.top, alignment: .top)
                 HStack(alignment: .top, spacing: 40) {
-                    HeatGrid(days: data.days, only: only).equatable()
+                    HeatGrid(days: data.days, only: only, initialOpen: heatOpen).equatable()
                     stats(total).frame(width: Self.side, alignment: .leading)
                 }
                 .frame(height: Self.bottom, alignment: .top)
@@ -368,7 +370,8 @@ struct ModelList: View {
     @State private var pointed: ModelFamily?
 
     private func rows(measure: Measure) -> (items: [(ModelFamily, Double)], total: Double) {
-        let totals = data.familyTotals()
+        // Ranked over the whole range, so rows stay put while pointing at days.
+        let totals = data.ranked(by: measure)
         var items: [(ModelFamily, Double)] = []
         items.reserveCapacity(totals.count)
         var sum = 0.0

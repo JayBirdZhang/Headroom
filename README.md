@@ -54,7 +54,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 ## Dashboard
 
 Click the glance for the last 7, 30 or 90 days. Point at a day for its numbers, click it for its hours, or pick a
-model to see it alone.
+model to see it alone. Click a square in the hours grid to see which models used that hour.
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days as smooth lines, use by weekday and hour, agent time, tool calls and lines changed">

@@ -97,6 +97,46 @@ struct HeatGrid: View, Equatable {
         subscript(day: Int, hour: Int) -> Entry { cells[day * 24 + hour] }
     }
 
+    /// What one square holds, worked out only once it's clicked.
+    struct Detail: Equatable {
+        struct Part: Equatable {
+            var family: ModelFamily
+            var tokens: Double
+        }
+
+        var tokens = 0.0
+        /// At API prices, split across the day's hours by tokens.
+        var cost = 0.0
+        /// Most used first.
+        var parts: [Part] = []
+        /// Days this hour had any use, out of how many of that weekday are in the range.
+        var activeDays = 0
+        var sameDays = 0
+        var busiest: Date?
+
+        init(days: [DashboardData.Day], cell: Cell, only: ModelFamily?) {
+            var byFamily: [ModelFamily: Double] = [:]
+            var most = 0.0
+            for day in days where day.weekday == cell.day {
+                sameDays += 1
+                var dayTokens = 0.0
+                for (family, activity) in day.models where only == nil || only == family {
+                    let value = activity.hours[cell.hour]
+                    guard value > 0 else { continue }
+                    byFamily[family, default: 0] += value
+                    cost += activity.cost(atHour: cell.hour)
+                    dayTokens += value
+                }
+                guard dayTokens > 0 else { continue }
+                activeDays += 1
+                tokens += dayTokens
+                if dayTokens > most { most = dayTokens; busiest = day.date }
+            }
+            parts = byFamily.map { Part(family: $0, tokens: $1) }
+                .sorted { $0.tokens != $1.tokens ? $0.tokens > $1.tokens : $0.family.rawValue < $1.family.rawValue }
+        }
+    }
+
     var days: [DashboardData.Day]
     /// The chosen model, or nil for all of them.
     var only: ModelFamily?
@@ -104,28 +144,40 @@ struct HeatGrid: View, Equatable {
     var pointed: Binding<Cell?>? = nil
     /// Optional starting hover cell for tests or snapshots.
     var initialPointed: Cell? = nil
+    /// Optional starting clicked cell for snapshots.
+    var initialOpen: Cell? = nil
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.only == rhs.only && lhs.initialPointed == rhs.initialPointed && lhs.pointed?.wrappedValue == rhs.pointed?.wrappedValue && lhs.days == rhs.days
+        lhs.only == rhs.only && lhs.initialPointed == rhs.initialPointed && lhs.initialOpen == rhs.initialOpen && lhs.pointed?.wrappedValue == rhs.pointed?.wrappedValue && lhs.days == rhs.days
     }
 
     var body: some View {
-        HeatGridContent(matrix: Matrix(days: days, only: only), only: only, externalPointed: pointed, initialPointed: initialPointed)
+        HeatGridContent(
+            matrix: Matrix(days: days, only: only), days: days, only: only, externalPointed: pointed,
+            initialPointed: initialPointed, initialOpen: initialOpen)
     }
 }
 
 private struct HeatGridContent: View {
     var matrix: HeatGrid.Matrix
+    var days: [DashboardData.Day]
     var only: ModelFamily?
     var externalPointed: Binding<HeatGrid.Cell?>?
     @State private var localPointed: HeatGrid.Cell?
+    /// The square that was clicked, whose details show above it until the pointer leaves the grid.
+    @State private var open: HeatGrid.Cell?
     @Environment(\.displayScale) private var displayScale
 
-    init(matrix: HeatGrid.Matrix, only: ModelFamily?, externalPointed: Binding<HeatGrid.Cell?>? = nil, initialPointed: HeatGrid.Cell? = nil) {
+    init(
+        matrix: HeatGrid.Matrix, days: [DashboardData.Day], only: ModelFamily?, externalPointed: Binding<HeatGrid.Cell?>? = nil,
+        initialPointed: HeatGrid.Cell? = nil, initialOpen: HeatGrid.Cell? = nil
+    ) {
         self.matrix = matrix
+        self.days = days
         self.only = only
         self.externalPointed = externalPointed
         _localPointed = State(initialValue: initialPointed)
+        _open = State(initialValue: initialOpen)
     }
 
     private var pointed: HeatGrid.Cell? {
@@ -187,16 +239,18 @@ private struct HeatGridContent: View {
                             }
                         }
 
-                        if let pointed {
+                        // The open square keeps its ring while pointing at others.
+                        for (cell, strength) in [(open, 1.0), (pointed == open ? nil : pointed, open == nil ? 1 : 0.5)] {
+                            guard let cell else { continue }
                             let rect = snappedRect(
-                                x: Self.label + CGFloat(pointed.hour) * step,
-                                y: CGFloat(pointed.day) * step,
+                                x: Self.label + CGFloat(cell.hour) * step,
+                                y: CGFloat(cell.day) * step,
                                 size: tileSize,
                                 scale: scale)
                             let ring = RoundedRectangle(cornerRadius: Tile.most + 2)
                                 .inset(by: 0.75)
                                 .path(in: rect.insetBy(dx: -2.5, dy: -2.5))
-                            context.stroke(ring, with: .color(primary), lineWidth: 1.5)
+                            context.stroke(ring, with: .color(primary.opacity(strength)), lineWidth: 1.5)
                         }
                     }
                     .frame(width: geo.size.width + 2 * pad, height: geo.size.height + 2 * pad)
@@ -220,13 +274,38 @@ private struct HeatGridContent: View {
                 .onContinuousHover { phase in
                     var cell: HeatGrid.Cell?
                     if case let .active(point) = phase {
-                        let hour = Int(floor((point.x - Self.label) / step)), day = Int(floor(point.y / step))
-                        if (0..<24).contains(hour), (0..<7).contains(day) { cell = HeatGrid.Cell(day: day, hour: hour) }
+                        cell = self.cell(at: point, step: step)
+                    } else if open != nil {
+                        open = nil
                     }
                     if cell != pointed { pointed = cell }
                 }
+                .onTapGesture { point in
+                    // A second click, or one on an empty square, closes it.
+                    let cell = cell(at: point, step: step)
+                    let isEmpty = cell.map { matrix[$0.day, $0.hour].total == 0 } ?? true
+                    open = cell == open || isEmpty ? nil : cell
+                }
+                .overlay(alignment: .topLeading) {
+                    if let open {
+                        // Above the square, kept inside the grid's width.
+                        let mid = Self.label + (CGFloat(open.hour) + 0.5) * step - Self.gap / 2
+                        let x = min(max(mid - Self.card / 2, 0), geo.size.width - Self.card)
+                        Color.clear
+                            .frame(width: Self.card, height: 0)
+                            .overlay(alignment: .bottom) {
+                                details(HeatGrid.Detail(days: days, cell: open, only: only), cell: open)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.bottom, 8)
+                            }
+                            .offset(x: x, y: CGFloat(open.day) * step)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
             }
             .aspectRatio(CGSize(width: 24, height: 7.6), contentMode: .fit)
+            .zIndex(1)
             HStack(spacing: 4) {
                 Text(caption).foregroundStyle(pointed == nil ? secondary : primary).switchesAtOnce()
                 Spacer()
@@ -239,8 +318,51 @@ private struct HeatGridContent: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(secondary)
+        .onChange(of: matrix) { open = nil }
         .accessibilityElement()
         .accessibilityLabel("Tokens by weekday and hour")
+    }
+
+    private static let card: CGFloat = 220
+
+    private func cell(at point: CGPoint, step: CGFloat) -> HeatGrid.Cell? {
+        let hour = Int(floor((point.x - Self.label) / step)), day = Int(floor(point.y / step))
+        return (0..<24).contains(hour) && (0..<7).contains(day) ? HeatGrid.Cell(day: day, hour: hour) : nil
+    }
+
+    /// Everything about one square: how much, at what price, how often, and which models.
+    private func details(_ detail: HeatGrid.Detail, cell: HeatGrid.Cell) -> some View {
+        let name = Self.weekdayNames[(cell.day + 1) % 7]
+        let palette = Preferences.shared.palette
+        var often = "On \(detail.activeDays) of \(detail.sameDays) \(name)s"
+        if detail.activeDays > 1, let busiest = detail.busiest { often += ", most on \(When.shortMonthDay(busiest))" }
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(name)s, \(hourLabel(cell.hour)) to \(hourLabel(cell.hour + 1))").fontWeight(.semibold)
+                Text(tokens(detail.tokens) + (detail.cost > 0 ? ", about \(money(detail.cost))" : ""))
+                Text(often).foregroundStyle(Surface.secondary)
+            }
+            if detail.parts.count > 1 {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(detail.parts, id: \.family) { part in
+                        HStack(spacing: 8) {
+                            Tile().fill(palette.color(part.family)).frame(width: 9, height: 9)
+                            Text(part.family.name)
+                            Spacer(minLength: 8)
+                            Text(count(part.tokens)).monospacedDigit().foregroundStyle(Surface.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Surface.primary)
+        .lineLimit(1)
+        .padding(12)
+        .frame(width: Self.card, alignment: .leading)
+        .background(Surface.raised, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Surface.hairline))
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
     }
 
     /// The whole story of one cell, which the colour alone can't tell.
