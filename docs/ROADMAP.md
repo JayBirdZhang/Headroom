@@ -8,7 +8,7 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 
 | # | Feature | Why | Size |
 |---|---|---|---|
-| 12 | **Cursor, GitHub Copilot and Grok** | Tinybar has working code and decision notes for all three, in this history at `6cc9029`. Copilot counts by month, so gauges need to handle windows other than five hours and a week. | M each |
+| 12 | **Cursor, GitHub Copilot and Grok** (Done — Beta) | Ported from Tinybar (`6cc9029`) with monthly window labels/alerts, Grok session history in schema v3, and a seventh palette color. Still Beta until tested with real accounts. | M each |
 | 13 | **More than one account** | Work and personal Claude logins are common. One gauge for each, with a name you choose. | L |
 
 ## After that
@@ -16,7 +16,7 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 | # | Feature | Why | Size |
 |---|---|---|---|
 | 14 | **Better alerts** | Choose when to be told: at 80% and at 95%, for five-hour limits too. | M |
-| 17 | **Which screen** | Follow the pointer, or stay on one display. It picks the built-in screen today, which is no use with the lid closed. Full-screen apps need checking too. | M |
+| 17 | **Which screen** (Done) | Follow the pointer across displays by default, or pin one display in Settings with automatic clamshell fallback and full-screen Space handling. | M |
 | 18 | **Accessibility** | VoiceOver through the dashboard's charts, larger text, and Increase Contrast. | M |
 | 19 | **Homebrew** | `brew install --cask headroom`, once releases are notarized. | S |
 
