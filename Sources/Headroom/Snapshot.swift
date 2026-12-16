@@ -165,7 +165,7 @@ enum Snapshot {
         }
         preferences.layout = .rings
         preferences.groupsAccounts = true
-        let grouped = LimitCache.fitting(accountGauges, grouped: true).filter { $0.more > 0 }.flatMap(\.members)
+        let grouped = LimitCache.fitting(accountGauges, grouped: true).filter { $0.count > 0 }.flatMap(\.members)
         write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month), accounts: grouped), to: folder, "accounts-dashboard")
         preferences.groupsAccounts = false
         writeWindow(SettingsView(model: UsageModel(showing: Array(accountGauges.prefix(5)))), to: folder, "accounts-settings")

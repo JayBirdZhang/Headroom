@@ -165,6 +165,6 @@ struct DashboardRoot: View {
     var body: some View {
         DashboardView(
             data: model.dashboard, progress: model.importProgress, isReading: model.isReadingHistory, range: $model.range, openSettings: openSettings,
-            accounts: model.visibleGauges.filter { $0.more > 0 }.flatMap(\.members))
+            accounts: model.visibleGauges.filter { $0.count > 0 }.flatMap(\.members))
     }
 }

@@ -204,8 +204,10 @@ final class UsageModel {
     }
 
     /// Apps, not accounts: the glance shows the first 3.
+    /// Dials the glance would hold with room for all of them.
     var enabledSourceCount: Int {
-        Set(orderedSources.filter(isProviderEnabled).map(\.provider)).count
+        let enabled = orderedSources.filter(isProviderEnabled)
+        return Preferences.shared.groupsAccounts ? Set(enabled.map(\.provider)).count : enabled.count
     }
 
     func isSourceInPrimaryList(_ source: LimitCache.Source) -> Bool {
@@ -664,9 +666,6 @@ struct LimitCache: Codable {
         var snapshot: ProviderSnapshot?
         var problem: ReadingProblem?
     }
-
-    /// The 400pt glance fits 3 full 110pt gauges cleanly without shrinking rings or clipping reset times.
-    static let maxVisibleGauges = 3
 
     static let sources = [
         Source(id: "claude", provider: .claude, name: "Claude"),
