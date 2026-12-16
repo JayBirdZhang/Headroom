@@ -6,8 +6,8 @@ Headroom 1.1 adds **Cursor**, **GitHub Copilot** and **Grok** (Roadmap #12). Mul
 
 ## Cursor
 
-- **Local login first:** Cursor (an Electron/VS Code fork) writes `cursorAuth/accessToken` in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` (`ItemTable`). Headroom copies the database and any `-wal`/`-shm` sidecars to a temporary directory before opening SQLite read-only (`CredentialDatabase.read(..., cloneFirst: true)`).
-- **Stat-cached detection:** `isConfigured()` caches `stat()` signatures of both `state.vscdb` and `state.vscdb-wal` per path so repeated Settings/refresh scans never re-clone SQLite until a file changes.
+- **Local login first:** Cursor (an Electron/VS Code fork) writes `cursorAuth/accessToken` in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` (`ItemTable`). Headroom copies the database and any `-wal` sidecar to a temporary directory before opening SQLite read-only (`CredentialDatabase.read(..., cloneFirst: true)`).
+- **Stat-cached detection:** `isConfigured()` caches `stat()` signatures of both `state.vscdb` and `state.vscdb-wal` per path so repeated scans don't re-clone SQLite unless a file changed, and `refreshLimits` skips re-probing already-detected Cursor on glance opens and unrelated targeted polls.
 - **Explicit Keychain consent:** encrypted values (`cursor-safe-storage:v1:`) are left untouched by automatic detection and background refreshes (`needsConsent` -> **Allow** in Settings). Decryption via `Cursor Safe Storage` and browser cookie fallback (`WorkosCursorSessionToken` on `cursor.com`) run only after the user enables Cursor or clicks **Allow** (ADR 0005).
 - **API:** sends the session cookie read-only to `https://cursor.com/api/usage-summary`. Only the plan's billing-cycle limit appears as the main monthly gauge; `Auto` and `API models` stay model-specific (`isModelSpecific: true`). On-demand spend beyond the plan is read into `extraUsage`, while accounts with no bounded quota report typed `noPlan` errors (`"unlimited"` / `"no usage limit"`).
 

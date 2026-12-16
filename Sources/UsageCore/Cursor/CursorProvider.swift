@@ -79,7 +79,7 @@ public struct CursorProvider: UsageProvider {
                 }
             }
         }
-        // Check now authorizes the encrypted app login only. The browser has its own Keychain item.
+        // Browser cookies also touch Keychain, so they stay gated behind Settings opt-in (Allow / toggle).
         guard optedIn else { throw lastError }
         for domain in ["cursor.com", "www.cursor.com"] {
             guard let value = browserCookie(domain), HTTP.isHeaderSafe(value) else { continue }
