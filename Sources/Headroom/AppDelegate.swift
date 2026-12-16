@@ -163,6 +163,8 @@ struct DashboardRoot: View {
     var openSettings: () -> Void
 
     var body: some View {
-        DashboardView(data: model.dashboard, progress: model.importProgress, isReading: model.isReadingHistory, range: $model.range, openSettings: openSettings)
+        DashboardView(
+            data: model.dashboard, progress: model.importProgress, isReading: model.isReadingHistory, range: $model.range, openSettings: openSettings,
+            accounts: model.visibleGauges.filter { $0.more > 0 }.flatMap(\.members))
     }
 }

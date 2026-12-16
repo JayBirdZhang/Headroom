@@ -55,11 +55,13 @@ struct BugReport: Equatable, Sendable {
         let entries = model.orderedSources
             .filter { model.isProviderEnabled($0) }
             .map { source in
+                // Never a name the user gave it, an email or a folder (ADR 0020).
                 ProviderState(
-                    name: source.name,
+                    name: source.account.map { "\($0.provider.displayName) \($0.number)" }
+                        ?? LimitCache.sources.first { $0.id == source.id }?.name ?? source.provider.displayName,
                     isBeta: source.isBeta,
                     usesBrowser: source.provider == .gemini && model.gemini == .browser,
-                    problem: model.problems[source.provider],
+                    problem: model.problem(source),
                     fetchedAt: fetched[source.id] ?? nil)
             }
         return make(

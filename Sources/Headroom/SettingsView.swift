@@ -18,6 +18,9 @@ struct SettingsView: View {
     @State private var copiedAntigravityLink = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var showingBugReport = false
+    /// The gauge being renamed, and its new name.
+    @State private var renaming: LimitCache.Source?
+    @State private var newName = ""
 
     var body: some View {
         if let height {
@@ -96,6 +99,13 @@ struct SettingsView: View {
         .sheet(isPresented: $showingBugReport) {
             BugReportSheet(report: BugReport.make(model: model, preferences: preferences))
         }
+        .alert("Rename \(renaming?.name ?? "")", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let renaming { model.rename(renaming.id, to: newName) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave it empty for the usual name.")
+        }
     }
 
     private func shows(_ source: LimitCache.Source) -> Binding<Bool> {
@@ -122,6 +132,12 @@ struct SettingsView: View {
                     line.opacity(drag?.isLast(source.id) ?? (source.id == found.last?.id) ? 0 : 1)
                 }
                 .reorders(source.id, .vertical) { drag }
+            }
+
+            // Only once an app has a second login (ADR 0020).
+            if model.hasAnyAccounts {
+                line
+                row("Group accounts", detail: "One dial per app, for the account nearest its limit", isOn: $preferences.groupsAccounts)
             }
 
             if !others.isEmpty {
@@ -181,9 +197,9 @@ struct SettingsView: View {
             action = copyAntigravityLink
         } else if source.provider == .gemini, model.gemini == .off {
             detail = "Asks you to sign in to Google"
-        } else if let problem = model.problems[source.provider] {
+        } else if let problem = model.problem(source) {
             let usesBrowser = source.provider == .gemini && model.gemini == .browser
-            let hasSignIn = model.signInCommands[source.provider] != nil
+            let hasSignIn = model.signInCommand(source) != nil
             detail = problem.settingsDetail(for: source.provider, usesBrowser: usesBrowser, hasSignIn: hasSignIn)
             if source.provider == .antigravity, problem.reason == .signedOut {
                 actionTitle = "Sign in"
@@ -193,7 +209,7 @@ struct SettingsView: View {
                 action = model.signInGemini
             } else if hasSignIn {
                 actionTitle = "Sign in"
-                action = { model.signInWithTerminal(source.provider) }
+                action = { model.signInWithTerminal(source) }
                 // For someone who has signed in already, in a terminal of their own.
                 secondaryTitle = "Retry"
                 secondaryAction = { model.refreshLimits(only: [source.provider], force: true) }
@@ -221,12 +237,41 @@ struct SettingsView: View {
             case let .signedIn(email): detail = email
             case .browser: detail = "Uses your browser's Google login"
             }
+        } else if let account = source.account {
+            detail = (account.folder as NSString).abbreviatingWithTildeInPath
         }
         return SwitchRow(
             title: source.name, isBeta: source.isBeta, detail: detail,
             actionTitle: actionTitle, actionEnabled: actionEnabled, action: action,
             secondaryTitle: secondaryTitle, secondaryAction: secondaryAction,
-            reorder: found.count > 1 ? { drag(source, $0) } : nil, moves: moves(source, in: found), isOn: on)
+            reorder: found.count > 1 ? { drag(source, $0) } : nil, moves: moves(source, in: found),
+            menu: model.hasAccounts(source.provider) ? accountMenu(source) : [],
+            quietMenu: Account.supports(source.provider) ? [addLogin(source.provider)] : [], isOn: on)
+    }
+
+    /// Rename, add another, remove: only once an app has a second login (ADR 0020).
+    private func accountMenu(_ source: LimitCache.Source) -> [SwitchRow.Move] {
+        var items = [SwitchRow.Move(name: "Rename…") { newName = source.name; renaming = source }, addLogin(source.provider)]
+        if source.account != nil { items.append(SwitchRow.Move(name: "Remove") { model.removeAccount(source.id) }) }
+        return items
+    }
+
+    /// The way in for a second login, out of sight until it's wanted: the row's right-click menu.
+    private func addLogin(_ provider: ProviderID) -> SwitchRow.Move {
+        SwitchRow.Move(name: "Add Another \(provider.displayName) Login…") {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.showsHiddenFiles = true
+            panel.directoryURL = Paths.home
+            panel.prompt = "Add"
+            panel.message = "Choose the folder \(Account.folderVariables[provider] ?? "") points to for that login, or make a new one."
+            panel.begin { response in
+                guard response == .OK, let folder = panel.url else { return }
+                problem = model.addAccount(provider, folder: folder)
+            }
+        }
     }
 
     /// Picks up a row, moves it, and puts it down where it is once there's no distance.
@@ -334,6 +379,10 @@ private struct SwitchRow: View {
     var secondaryAction: (() -> Void)?
     var reorder: ((CGFloat?) -> Void)?
     var moves: [Move] = []
+    /// A "⋯" button's menu.
+    var menu: [Move] = []
+    /// Only on a right click.
+    var quietMenu: [Move] = []
     @Binding var isOn: Bool
 
     var height: CGFloat { detail == nil ? 36 : 48 }
@@ -368,6 +417,18 @@ private struct SwitchRow: View {
                     if let actionTitle, let action { RowActionButton(title: actionTitle, isEnabled: actionEnabled, action: action) }
                 }
             }
+            if !menu.isEmpty {
+                Menu {
+                    ForEach(menu) { Button($0.name, action: $0.run) }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).foregroundStyle(Surface.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .frame(width: 24)
+                .accessibilityLabel("\(title) options")
+            }
             if let reorder {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 12, weight: .medium))
@@ -383,6 +444,13 @@ private struct SwitchRow: View {
                 .accessibilityActions { ForEach(moves) { Button($0.name, action: $0.run) } }
         }
         .frame(height: height)
+        .rightClickMenu(menu.isEmpty ? quietMenu : menu)
+    }
+}
+
+private extension View {
+    @ViewBuilder func rightClickMenu(_ items: [SwitchRow.Move]) -> some View {
+        if items.isEmpty { self } else { contextMenu { ForEach(items) { Button($0.name, action: $0.run) } } }
     }
 }
 
