@@ -68,6 +68,7 @@ final class UsageModel {
     @ObservationIgnored private let runInTerminal: @MainActor ([String], @escaping @MainActor () -> Void) -> Void
     @ObservationIgnored private let loadParts: @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]]
     @ObservationIgnored private let forgetGemini: () -> Void
+    @ObservationIgnored private let forgetHistory: (String) -> Void
     @ObservationIgnored private let makeAccountProvider: (Account) -> (any UsageProvider)?
 
     init(isDemo: Bool) {
@@ -81,6 +82,7 @@ final class UsageModel {
         self.runInTerminal = { TerminalSignIn.run($0, onEnd: $1) }
         self.loadParts = { await DashboardLoader.parts(of: $0, source: $1) }
         self.forgetGemini = GeminiSession.forget
+        self.forgetHistory = isDemo ? { _ in } : { UsageStore.removeFiles(at: UsageStore.accountPath($0, beside: HistoryImport.mainStoreURL)) }
         self.makeAccountProvider = { $0.makeProvider() }
         if isDemo {
             limits = LimitCache()
@@ -110,6 +112,7 @@ final class UsageModel {
         runInTerminal = { _, _ in }
         loadParts = { _, _ in [:] }
         forgetGemini = {}
+        forgetHistory = { _ in }
         makeAccountProvider = { _ in nil }
         setGauges(gauges)
     }
@@ -127,7 +130,8 @@ final class UsageModel {
         runInTerminal: @escaping @MainActor ([String], @escaping @MainActor () -> Void) -> Void = { _, _ in },
         loadParts: @escaping @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]] = { _, _ in [:] },
         forgetGemini: @escaping () -> Void = {},
-        makeAccountProvider: @escaping (Account) -> (any UsageProvider)? = { _ in nil }
+        makeAccountProvider: @escaping (Account) -> (any UsageProvider)? = { _ in nil },
+        forgetHistory: @escaping (String) -> Void = { _ in }
     ) {
         self.isDemo = false
         self.readsHistory = false
@@ -143,6 +147,7 @@ final class UsageModel {
         self.runInTerminal = runInTerminal
         self.loadParts = loadParts
         self.forgetGemini = forgetGemini
+        self.forgetHistory = forgetHistory
         syncSignIns()
         setGauges(currentGauges())
     }
@@ -464,6 +469,7 @@ final class UsageModel {
         let taken = Account.defaultFolders(for: provider) + prefs.accounts.filter { $0.provider == provider }.map(\.folderURL)
         if taken.contains(where: { Account.sameFolder($0, folder) }) { return "Headroom already reads that folder." }
         let account = Account(id: Account.nextID(for: provider, after: prefs.accounts), provider: provider, folder: folder.standardizedFileURL.path)
+        if !isDemo { forgetHistory(account.id) }
         prefs.accounts.append(account)
         prefs.hiddenGauges.remove(account.id)
         guard !isDemo else { return nil }
@@ -480,12 +486,14 @@ final class UsageModel {
         prefs.hiddenGauges.remove(id)
         prefs.shownGauges.remove(id)
         guard !isDemo else { return }
+        forgetHistory(id)
         limits.keepAccounts(Set(prefs.accounts.map(\.id)))
         notBefore[id] = nil
         Alerts.forget(gauge: id)
         syncSignIns()
         saveLimits(limits)
         setGauges(currentGauges())
+        if isDashboardOpen { Task { await loadDashboard() } }
     }
 
     /// An empty name goes back to the default one.
@@ -640,7 +648,8 @@ final class UsageModel {
     private func loadDashboard() async {
         guard !isDemo else { return }
         let range = range
-        let data = await Task.detached(priority: .userInitiated) { await DashboardLoader.load(range) }.value
+        let accounts = Preferences.shared.accounts
+        let data = await Task.detached(priority: .userInitiated) { await DashboardLoader.load(range, accounts: accounts) }.value
         if range == self.range, isDashboardOpen {
             dashboard = data
             if importing == nil { isReadingHistory = false }

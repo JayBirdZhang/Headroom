@@ -7,10 +7,22 @@ enum DashboardLoader {
     private static let hourTokensPrefixBytes = StatKey.hourTokensPrefix.utf8.count
 
     /// nil only if the history store can't be opened.
-    static func load(_ range: DashboardRange) async -> DashboardData? {
-        guard let store = openStore() else { return nil }
+    static func load(_ range: DashboardRange, accounts: [Account] = []) async -> DashboardData? {
+        let main = HistoryImport.mainStoreURL
+        guard let store = try? UsageStore(path: main) else { return nil }
         let since = DayKey.daysAgo(range.rawValue - 1)
-        guard let usage = try? await store.daily(since: since), let stats = try? await store.stats(since: since) else { return nil }
+        guard var usage = try? await store.daily(since: since), var stats = try? await store.stats(since: since) else { return nil }
+        let fm = FileManager.default
+        for account in accounts {
+            let path = UsageStore.accountPath(account.id, beside: main)
+            guard fm.fileExists(atPath: path.path), let accountStore = try? UsageStore(path: path) else { continue }
+            if let moreUsage = try? await accountStore.daily(since: since),
+               let moreStats = try? await accountStore.stats(since: since)
+            {
+                usage.append(contentsOf: moreUsage)
+                stats.append(contentsOf: moreStats)
+            }
+        }
         if usage.isEmpty { return empty(range: range) }
         return build(usage: usage, stats: stats, prices: await pricing.refreshIfNeeded(), range: range)
     }
@@ -26,8 +38,7 @@ enum DashboardLoader {
     }
 
     private static func openStore() -> UsageStore? {
-        let path = ProcessInfo.processInfo.environment["HEADROOM_DB"].map { URL(fileURLWithPath: $0) }
-        return try? path.map { try UsageStore(path: $0) } ?? UsageStore()
+        try? UsageStore(path: HistoryImport.mainStoreURL)
     }
 
     private static func parseHourTokensKey(_ key: String) -> Int? {
