@@ -52,7 +52,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/glance-accounts.png" alt="Five smaller dials in two rows: two Claude logins, two Codex logins and Antigravity"></td>
-    <td width="50%"><img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each named for its fullest login with +1 or +2"></td>
+    <td width="50%"><img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each showing their total, with ×2 or ×3"></td>
   </tr>
   <tr>
     <td align="center">More than one login: a dial each</td>
@@ -113,7 +113,7 @@ It keeps itself up to date after that. You can turn that off in Settings.
 |---|---|
 | See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
 | Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
-| Add another Claude or Codex login | Right-click Claude or Codex in Settings |
+| Add another Claude or Codex login | **Another login** in Settings |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
 
@@ -142,9 +142,9 @@ open /Applications/Headroom.app
 | **Gemini app** | A Google sign-in, if you turn it on | Not available |
 | **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
 
-Sign in to those apps as usual and Headroom finds them. For a second Claude or Codex login, right-click it in
+Sign in to those apps as usual and Headroom finds them. For a second Claude or Codex login, use **Another login** in
 Settings and choose its folder, the one `CLAUDE_CONFIG_DIR` or `CODEX_HOME` points to. Headroom reads that folder's
-login and history the same way. Codex is a Beta because it has only been tested with made-up
+login and history the same way, and forgets its history when you remove it. Codex is a Beta because it has only been tested with made-up
 data. If you use it, [say how it goes](#faq).
 
 > [!IMPORTANT]

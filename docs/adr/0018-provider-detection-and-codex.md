@@ -6,7 +6,7 @@ Providers that are not installed or configured on a Mac should not occupy room i
 
 - Once a provider has been found (or has produced a reading), its id is recorded in `limits.json` (`everFound`) so getting signed out later keeps the gauge visible with `"Sign in"` rather than silently vanishing.
 - Explicit Settings toggles (`shownGauges` / `hiddenGauges`, plus legacy `usesGemini`) always override detection.
-- The glance is 400 points wide (372 points inside padding), and each gauge column is 110 points wide. Four gauges would overflow or compress the rings and reset labels below legibility, so the glance caps visible gauges at 3 in the user's chosen order (`gaugeOrder`). Settings notes `"First 3 show in the notch"` when more than three are enabled. Since ADR 0020 the cap counts apps: their added logins can bring it to 8 smaller dials.
+- The glance is 400 points wide (372 points inside padding), and each gauge column is 110 points wide. Four gauges would overflow or compress the rings and reset labels below legibility, so the glance caps visible gauges at 3 in the user's chosen order (`gaugeOrder`). Settings notes `"First 3 show in the notch"` when more than three are enabled. Since ADR 0020 there's no cap of 3: from the fourth dial they get smaller, up to 8.
 
 ## Typed failure reasons and safe diagnostics
 
