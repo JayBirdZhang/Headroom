@@ -454,6 +454,12 @@ final class UsageModel {
             return (ReadingProblem(.signedOut, detail: "no login"), 60)
         case .apiKeyOnly:
             return (ReadingProblem(.apiKeyOnly, detail: "API key only"), 300)
+        case .keychainConsentRequired:
+            return (ReadingProblem(.needsConsent, detail: "encrypted login"), 300)
+        case .keychainDenied:
+            return (ReadingProblem(.keychainDenied, detail: "Cursor Safe Storage"), 300)
+        case let .noPlan(tag):
+            return (ReadingProblem(.noPlan, detail: tag), 300)
         case .loginExpired:
             return (ReadingProblem(.signedOut, detail: "login expired"), 60)
         case let .unauthorized(status):

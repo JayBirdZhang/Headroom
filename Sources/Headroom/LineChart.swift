@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Who makes each model family, for grouping the line chart's curves.
 enum Maker: Int, CaseIterable, Identifiable, Hashable {
-    case claude, google, openai, other
+    case claude, google, openai, xai, other
 
     var id: Int { rawValue }
 
@@ -11,6 +11,7 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
         case .claude: "Claude"
         case .google: "Google"
         case .openai: "OpenAI"
+        case .xai: "xAI"
         case .other: "Other"
         }
     }
@@ -20,6 +21,7 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
         case .opus, .sonnet, .fable: self = .claude
         case .neon, .carbon: self = .google
         case .gpt: self = .openai
+        case .grok: self = .xai
         case .other: self = .other
         }
     }
@@ -29,6 +31,7 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
         case .claude: .opus
         case .google: .neon
         case .openai: .gpt
+        case .xai: .grok
         case .other: .other
         }
     }
@@ -192,7 +195,7 @@ struct LineChart: View {
         guard byModel else { return empty }
         let active = bySlot.indices.filter { bySlot[$0] != nil }
         guard active.count >= 2 else { return empty }
-        let patterns: [[CGFloat]] = [[], [6, 4.5], [0.5, 4.5], [6, 4, 0.5, 4], [10, 4.5], [3, 4]]
+        let patterns: [[CGFloat]] = [[], [6, 4.5], [0.5, 4.5], [6, 4, 0.5, 4], [10, 4.5], [3, 4], [8, 3, 2, 3]]
         var result = empty
         for (rank, slot) in active.enumerated() {
             result[slot] = patterns[min(rank, patterns.count - 1)]
