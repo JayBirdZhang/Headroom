@@ -79,9 +79,9 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
     /// What reads its limits. Nil for a provider that can't have a second login.
     public func makeProvider(session: URLSession = .headroom) -> (any UsageProvider)? {
         switch provider {
-        case .claude: ClaudeProvider(session: session, folder: folderURL)
-        case .codex: CodexProvider(session: session, authFile: folderURL.appendingPathComponent("auth.json"))
-        default: nil
+        case .claude: return ClaudeProvider(session: session, folder: folderURL)
+        case .codex: return CodexProvider(session: session, authFile: folderURL.appendingPathComponent("auth.json"))
+        default: return nil
         }
     }
 }
