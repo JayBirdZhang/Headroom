@@ -540,7 +540,14 @@ struct GaugeGraphic: View {
         return Peak(segment: claude.lit(of: count) - 1, color: Color(hex: Preferences.shared.palette.hex(.opus)))
     }
 
-    private var window: some View { Text(limit.windowLabel).font(.system(size: isCompact ? 10 : 11, weight: isWeek ? .semibold : .regular)).foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary).switchesAtOnce() }
+    private var window: some View {
+        Text(limit.windowLabel)
+            .font(.system(size: isCompact ? 10 : 11, weight: isWeek ? .semibold : .regular))
+            .foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .switchesAtOnce()
+    }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
@@ -548,15 +555,16 @@ struct GaugeGraphic: View {
         return RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, bands: bands, peak: peak(of: RingTicks.count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: size)
-            .overlay { VStack(spacing: isCompact ? 0 : 1) { percent(isCompact ? 14 : 16); window } }
+            .overlay { VStack(spacing: isCompact ? 0 : 1) { percent(isCompact ? 14 : 16); window }.frame(maxWidth: size - 30) }
     }
 
     private var meter: some View {
         let lit = limit.lit(of: MeterBlocks.count)
         return VStack(alignment: .leading, spacing: isCompact ? 4 : 6) {
             HStack(alignment: .firstTextBaseline, spacing: isCompact ? 4 : 5) { percent(isCompact ? 14 : 17); window }
-                .fixedSize()
-                // Room to spill over, so the blocks don't move for a wide number.
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                // Keep wide labels such as "100% Completions" inside the column so they never collide with neighbors.
                 .frame(width: isCompact ? 76 : 100, height: isCompact ? 17 : 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)

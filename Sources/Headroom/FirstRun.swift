@@ -8,7 +8,7 @@ enum FirstRun {
     /// Anything the app saves once it's used. What an update or a move to a new app ID leaves behind isn't here.
     static let traces = [
         "layout", "chart", "palette", "measure", "range", "hiddenGauges", "shownGauges", "gaugeOrder",
-        "movesPointer", "sendsAlerts", "display", "alertsSent", "historyReadAt",
+        "movesPointer", "sendsAlerts", "display", "accounts", "gaugeNames", "groupsAccounts", "alertsSent", "historyReadAt",
     ]
 
     /// `--first-run` shows it again. Made-up data alone never does, so benchmarks and tests aren't interrupted.

@@ -15,7 +15,12 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// Providers whose CLI keeps another login in another folder, and the variable that points it there.
-    public static let folderVariables: [ProviderID: String] = [.claude: "CLAUDE_CONFIG_DIR", .codex: "CODEX_HOME"]
+    public static let folderVariables: [ProviderID: String] = [
+        .claude: "CLAUDE_CONFIG_DIR",
+        .codex: "CODEX_HOME",
+        .copilot: "COPILOT_HOME",
+        .grok: "GROK_HOME",
+    ]
 
     public static func supports(_ provider: ProviderID) -> Bool { folderVariables[provider] != nil }
 
@@ -62,13 +67,20 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
         switch provider {
         case .claude: Paths.claudeConfigDirs(home: home, env: env)
         case .codex: [Paths.codexHome(home: home, env: env)]
+        case .copilot: [Paths.copilotHome(home: home, env: env)]
+        case .grok: [Paths.grokHome(home: home, env: env)]
         default: []
         }
     }
 
-    /// History in this folder: Claude Code's `projects`, Codex's `sessions` and `archived_sessions`.
+    /// History in this folder: Claude Code's `projects`, Codex's `sessions` and `archived_sessions`, Grok's `sessions`.
     public var logRoots: [URL] {
-        let names = provider == .claude ? ["projects"] : provider == .codex ? ["sessions", "archived_sessions"] : []
+        let names: [String] = switch provider {
+        case .claude: ["projects"]
+        case .codex: ["sessions", "archived_sessions"]
+        case .grok: ["sessions"]
+        default: []
+        }
         return Paths.unique(names.map { folderURL.appendingPathComponent($0, isDirectory: true) }.filter {
             var isDir: ObjCBool = false
             return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
@@ -80,6 +92,8 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
         switch provider {
         case .claude: return ClaudeProvider(session: session, folder: folderURL)
         case .codex: return CodexProvider(session: session, authFile: folderURL.appendingPathComponent("auth.json"))
+        case .copilot: return CopilotProvider(folder: folderURL, session: session)
+        case .grok: return GrokProvider(folder: folderURL, session: session)
         default: return nil
         }
     }

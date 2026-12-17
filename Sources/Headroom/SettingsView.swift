@@ -148,22 +148,23 @@ struct SettingsView: View {
                 row("Group accounts", detail: "One dial per app, with all its logins together", isOn: $preferences.groupsAccounts)
             }
 
-            // Another Claude or Codex login, in a folder of its own (ADR 0020).
+            // Another login in a folder of its own (ADR 0020).
             let addable = found.filter { $0.account == nil && Account.supports($0.provider) }
             if !addable.isEmpty {
                 line
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     Text("Another login")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Surface.secondary)
+                        .padding(.top, 7)
                     Spacer(minLength: 4)
-                    HStack(spacing: 6) {
+                    FlowLayout(spacing: 6, alignment: .trailing) {
                         ForEach(addable) { source in
                             RowActionButton(title: "+ \(source.provider.displayName)", isEnabled: true) { addLogin(source.provider) }
                         }
                     }
                 }
-                .frame(height: 36)
+                .padding(.vertical, 5)
             }
 
             if !others.isEmpty {

@@ -15,6 +15,15 @@ public struct CopilotProvider: UsageProvider {
         self.init(logins: CopilotLogins(), isOptedIn: isOptedIn, session: session)
     }
 
+    /// An added Copilot CLI folder (`COPILOT_HOME`, ADR 0020). Reads only that folder's `config.json`
+    /// and never falls back to editor plugins or the active `gh` login.
+    public init(folder: URL, isOptedIn: @escaping @Sendable () -> Bool = { true }, session: URLSession = .headroom) {
+        var logins = CopilotLogins()
+        logins.cliHome = folder
+        logins.cliOnly = true
+        self.init(logins: logins, isOptedIn: isOptedIn, session: session)
+    }
+
     init(logins: CopilotLogins, isOptedIn: @escaping @Sendable () -> Bool = { false }, session: URLSession = .headroom) {
         self.logins = logins
         self.isOptedIn = isOptedIn
@@ -63,6 +72,8 @@ struct CopilotLogins: Sendable {
     var cliHome: URL
     var editorConfig: URL
     var ghConfig: URL
+    /// True for an added `COPILOT_HOME` folder (ADR 0020): never fall back to editor plugins or active `gh`.
+    var cliOnly = false
     /// `gh auth token`: the host without a scheme, and the user if it has to be that one.
     var gh: @Sendable (_ host: String, _ user: String?) -> String? = { _, _ in nil }
     /// The Copilot CLI's Keychain item, by its account (`host:login`).
@@ -76,6 +87,7 @@ struct CopilotLogins: Sendable {
     /// Copilot plan" card in front of everyone signed in to GitHub.
     func find(optedIn: Bool) -> Login? {
         if let cli = cliUser(), cli.storedToken != nil || optedIn || ghName(for: cli) != nil { return cli }
+        guard !cliOnly else { return nil }
         return editorLogin() ?? (optedIn ? ghActiveLogin() : nil)
     }
 

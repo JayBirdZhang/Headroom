@@ -124,6 +124,7 @@ public actor UsageStore {
             claudeRoots: account.provider == .claude ? roots : [],
             codexRoots: account.provider == .codex ? roots : [],
             antigravityRoots: [],
+            grokRoots: account.provider == .grok ? roots : [],
             progress: progress)
     }
 

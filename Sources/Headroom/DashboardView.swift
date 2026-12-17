@@ -457,7 +457,8 @@ private struct AccountLimits: View {
         if let problem = gauge.problem { return problem.glanceLabel(now: now) }
         return [Limit.Window.fiveHour, .week].filter(gauge.windows.contains).map {
             let limit = $0 == .week ? gauge.week : gauge.fiveHour
-            return "\(limit.percent) of \(limit.windowLabel == "Week" ? "week" : limit.windowLabel)"
+            let period = (limit.windowLabel == "Week" || limit.windowLabel == "Month") ? limit.windowLabel.lowercased() : limit.windowLabel
+            return "\(limit.percent) of \(period)"
         }.joined(separator: " · ")
     }
 }

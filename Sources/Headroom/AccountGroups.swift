@@ -57,9 +57,14 @@ extension LimitCache {
     /// and runs out early only when every one of them does.
     private static func total(_ gauges: [Gauge], _ window: Limit.Window, name: String) -> Limit {
         let limits = gauges.filter { $0.windows.contains(window) }.map { window == .week ? $0.week : $0.fiveHour }
-        var total = gauges[0][window]
+        var total = limits.first ?? gauges[0][window]
         total.name = name
         guard !limits.isEmpty else { return total }
+        let labels = Set(limits.map(\.windowLabel))
+        if labels.count > 1 {
+            let monthly: Set<String> = ["Month", "Chat", "Completions"]
+            total.label = labels.isSubset(of: monthly) ? "Month" : "Limit"
+        }
         func average(_ values: [Double]) -> Double? { values.isEmpty ? nil : values.reduce(0, +) / Double(values.count) }
         total.used = average(limits.compactMap(\.used))
         total.pace = average(limits.compactMap(\.pace))

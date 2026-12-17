@@ -281,3 +281,73 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
         #expect(!model.hasAnyAccounts)
     }
 }
+
+@MainActor @Test func monthlyWindowsInGroupedDialsHeadlineAndAlerts() {
+    let now = then
+    let monthReset = now + 12 * 86400
+    let paid1 = Gauge(
+        id: "copilot", name: "Copilot",
+        fiveHour: Limit(id: "copilot.session", name: "Copilot", window: .fiveHour),
+        week: Limit(id: "copilot.monthly", name: "Copilot", window: .week, label: "Month", used: 0.4, pace: 0.5, resetsAt: monthReset),
+        windows: [.week])
+    let paid2 = Gauge(
+        id: "copilot-2", name: "Copilot Work",
+        fiveHour: Limit(id: "copilot-2.session", name: "Copilot Work", window: .fiveHour),
+        week: Limit(id: "copilot-2.monthly", name: "Copilot Work", window: .week, label: "Month", used: 1.0, pace: 0.5, resetsAt: monthReset + 86400),
+        windows: [.week])
+    let grouped = LimitCache.group([paid1, paid2])
+    #expect(grouped.count == 1)
+    #expect(grouped[0].id == "copilot")
+    #expect(grouped[0].name == "Copilot")
+    #expect(grouped[0].count == 2)
+    #expect(grouped[0].windows == [.week])
+    #expect(grouped[0].week.windowLabel == "Month")
+    #expect(abs((grouped[0].week.used ?? 0) - 0.7) < 1e-9)
+    #expect(grouped[0].week.resetsAt == monthReset)
+    // Grouped single-app Copilot still warns for the account that's used up.
+    let headline = GlanceView.headline(grouped, now: now)
+    #expect(headline.subject == "Copilot Work's month")
+    #expect(headline.warning.contains("is used up"))
+    // Alerts check each account independently and use "monthly".
+    let back = Alerts.back([paid1, paid2], now: now)
+    #expect(back.count == 1 && back[0].0.id == "copilot-2.monthly")
+
+    // Mixing a single-window paid account with a two-window free account preserves real labels.
+    let free = Gauge(
+        id: "copilot-3", name: "Copilot Free",
+        fiveHour: Limit(id: "copilot-3.chat", name: "Copilot Free", window: .week, label: "Chat", used: 0.2, pace: 0.4, resetsAt: monthReset),
+        week: Limit(id: "copilot-3.completions", name: "Copilot Free", window: .week, label: "Completions", used: 0.6, pace: 0.4, resetsAt: monthReset),
+        windows: [.fiveHour, .week])
+    let mixed = LimitCache.group([paid1, free])
+    #expect(mixed[0].windows == [.fiveHour, .week])
+    #expect(mixed[0].fiveHour.windowLabel == "Chat")
+    #expect(mixed[0].week.windowLabel == "Month")
+    #expect(abs((mixed[0].week.used ?? 0) - 0.5) < 1e-9)
+}
+
+@MainActor @Test func glanceWidthAndCompactLayoutHandleAllProvidersAndAccounts() {
+    let all = [
+        gauge("claude", "Claude", fiveHour: 0.4, week: 0.2),
+        gauge("claude-2", "Claude Work", fiveHour: 0.1, week: 0.5),
+        gauge("codex", "Codex", fiveHour: 0.3, week: 0.1),
+        gauge("gemini", "Gemini", fiveHour: 0.2, week: 0.1),
+        gauge("antigravity", "Antigravity", fiveHour: 0.5, week: 0.3),
+        gauge("cursor", "Cursor", fiveHour: 0.1, week: 0.4),
+        gauge("copilot", "Copilot", fiveHour: 0.2, week: 0.6),
+        gauge("grok", "Grok", fiveHour: 0.3, week: 0.2),
+        gauge("grok-2", "Grok Work", fiveHour: 0.4, week: 0.3),
+    ]
+    let fit = LimitCache.fitting(all, grouped: false)
+    #expect(fit.count == LimitCache.maxDials)
+    #expect(GlanceView.width(for: fit, notch: CGSize(width: 185, height: 32)) == GlanceView.width)
+    #expect(GlanceView.width(for: fit, notch: CGSize(width: 185, height: 6)) == GlanceView.width)
+    #expect(DialGrid(count: fit.count).rows == [4, 4])
+    // Grouped: 7 providers fit in 2 compact rows (4 + 3), still capped at 400 pt.
+    let grouped = LimitCache.fitting(all, grouped: true)
+    #expect(grouped.count == 7)
+    #expect(DialGrid(count: grouped.count).rows == [4, 3])
+    #expect(GlanceView.width(for: grouped) == GlanceView.width)
+    // Provider accent colors work for added accounts too.
+    #expect(all[1].accent == all[0].accent)
+    #expect(all[8].accent == all[7].accent)
+}
