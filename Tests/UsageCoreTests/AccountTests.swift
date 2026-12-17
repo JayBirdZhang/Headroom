@@ -135,11 +135,45 @@ private func claudeLogin(_ token: String, expiresIn: TimeInterval) -> Data {
 }
 
 @Test func anAddedGrokFolderReadsOnlyItsOwnAuthFile() throws {
-    let folder = try tempFolder(".grok-work")
-    #expect(!GrokProvider(folder: folder).isConfigured())
+    let dir = try tempFolder("grok-isolated")
+    let folder = dir.appendingPathComponent(".grok-work", isDirectory: true)
+    let emptySystem = dir.appendingPathComponent("etc", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: emptySystem, withIntermediateDirectories: true)
+
+    let provider = GrokProvider(logins: GrokLogins(home: folder, system: emptySystem, env: [:]))
+    #expect(!provider.isConfigured())
     let auth = #"{"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"grok_tok","auth_mode":"oauth"}}"#
     try Data(auth.utf8).write(to: folder.appendingPathComponent("auth.json"))
-    #expect(GrokProvider(folder: folder).isConfigured())
+    #expect(provider.isConfigured())
+}
+
+@Test func copilotUntilRefusedDoesNotCacheMissingItems() {
+    final class State: @unchecked Sendable {
+        var present = false
+        var token: String? = nil
+        var reads = 0
+    }
+    let state = State()
+    let lookup = CopilotLogins.untilRefused(
+        exists: { _ in state.present },
+        read: { _ in state.reads += 1; return state.token })
+
+    // Missing item never prompts and never poisons the refusal cache.
+    #expect(lookup("https://github.com:alice") == nil)
+    #expect(state.reads == 0)
+
+    // After signing in, the item appears and succeeds immediately.
+    state.present = true
+    state.token = "gho_fresh"
+    #expect(lookup("https://github.com:alice") == "gho_fresh")
+    #expect(state.reads == 1)
+
+    // A refusal on an existing item IS cached so macOS doesn't keep prompting.
+    state.token = nil
+    #expect(lookup("https://github.com:bob") == nil)
+    #expect(lookup("https://github.com:bob") == nil)
+    #expect(state.reads == 2)
 }
 
 @Test func anAddedClaudeFolderIsFoundByItsFolderAlone() throws {

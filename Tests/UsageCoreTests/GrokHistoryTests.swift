@@ -419,4 +419,23 @@ private func near(_ a: Double?, _ b: Double) -> Bool {
         }
         #expect(other.origin == nil)
     }
+
+    @Test func foldedChildWithPricedAndUnpricedTurnsStillDeductsPricedCost() async throws {
+        let f = try GrokHistoryFixture()
+        defer { f.remove() }
+        let at: Int64 = 1_796_074_882_000
+        try f.write([
+            GrokLog.turn(session: "c", prompt: "t1", millis: at - 2000, input: 100, ticks: 3_000_000_000),
+            GrokLog.turn(session: "c", prompt: "t2", millis: at - 1000, input: 100, ticks: nil),
+        ], session: "c")
+        try f.write([
+            GrokLog.spawn(session: "p", prompt: "go", child: "c", millis: at - 3000),
+            GrokLog.finish(session: "p", child: "c", millis: at - 500),
+            GrokLog.turn(session: "p", prompt: "go", millis: at, input: 500, ticks: 10_000_000_000),
+        ], session: "p")
+        try await f.ingest()
+        // Child reported $0.30 across two turns (one unpriced) and parent reported $1.00 gross; net total must be $1.00, not $1.30.
+        let known = try await f.costs().values.compactMap(\.known).reduce(0, +)
+        #expect(near(known, 1.0))
+    }
 }

@@ -186,10 +186,12 @@ private func codexTokenCount(_ ts: String, total: (Int, Int, Int), last: (Int, I
     let keptAccounts = [
         "usage-claude-2.sqlite", "usage-claude-2.sqlite-wal",
         "usage-codex-3.sqlite", "usage-codex-3.sqlite-shm",
+        "usage-grok-2.sqlite",
     ]
     let staleAccounts = [
         "usage-claude-3.sqlite", "usage-claude-3.sqlite-wal", "usage-claude-3.sqlite-shm", "usage-claude-3.sqlite-journal",
         "usage-codex-2.sqlite", "usage-codex-10.sqlite-wal",
+        "usage-grok-3.sqlite", "usage-copilot-2.sqlite",
     ]
     let unrelated = [
         "limits.json",
@@ -205,7 +207,7 @@ private func codexTokenCount(_ ts: String, total: (Int, Int, Int), last: (Int, I
         try Data("x".utf8).write(to: dir.appendingPathComponent(name))
     }
 
-    UsageStore.removeAccountFiles(beside: main, keeping: ["claude-2", "codex-3"])
+    UsageStore.removeAccountFiles(beside: main, keeping: ["claude-2", "codex-3", "grok-2"])
 
     let fm = FileManager.default
     for name in mainFiles + keptAccounts + unrelated {

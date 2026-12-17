@@ -271,9 +271,10 @@ final class UsageModel {
     }
 
     /// Gives a provider the place of another in the primary Settings list. Those in between close up.
-    func moveProvider(_ id: String, to other: String) {
+    /// `grouped` moves every login of the app together, for a grouped dial dragged in the glance.
+    func moveProvider(_ id: String, to other: String, grouped: Bool = false) {
         var found = foundSources.map(\.id)
-        if Preferences.shared.groupsAccounts, Account.app(of: id) != Account.app(of: other) {
+        if grouped, Account.app(of: id) != Account.app(of: other) {
             found = Self.moving(app: Account.app(of: id), to: Account.app(of: other), in: found)
         } else {
             guard let from = found.firstIndex(of: id), let to = found.firstIndex(of: other), from != to else { return }
@@ -364,7 +365,7 @@ final class UsageModel {
                 }.value
                 fetching.remove(key)
                 // Read with a sign-in that has been replaced since.
-                if self.rounds[key] != rounds[key] { return refreshLimits(only: [id], gauges: [key], force: id == .antigravity) }
+                if self.rounds[key] != rounds[key] { return refreshLimits(only: [id], gauges: [key], force: true) }
                 // Removed while it was being read.
                 if ProviderID(rawValue: key) == nil, !Preferences.shared.accounts.contains(where: { $0.id == key }) { return }
                 switch result {
@@ -435,6 +436,11 @@ final class UsageModel {
         guard !isDemo, let command = signInCommands[id] else { return }
         runInTerminal(command) { [weak self] in
             guard let self else { return }
+            if id == .copilot {
+                // `copilot login` writes the token to macOS Keychain (`copilot-cli`), which requires explicit opt-in.
+                Preferences.shared.hiddenGauges.remove("copilot")
+                Preferences.shared.shownGauges.insert("copilot")
+            }
             self.rounds[id.rawValue, default: 0] += 1
             self.notBefore[id.rawValue] = nil
             self.refreshLimits(only: [id], gauges: [id.rawValue], force: true)
@@ -813,7 +819,11 @@ struct LimitCache: Codable {
             }
         }
         for source in all where seen.insert(source.id).inserted {
-            result.append(source)
+            if source.account != nil, let after = result.lastIndex(where: { $0.provider == source.provider }) {
+                result.insert(source, at: after + 1)
+            } else {
+                result.append(source)
+            }
         }
         return result
     }

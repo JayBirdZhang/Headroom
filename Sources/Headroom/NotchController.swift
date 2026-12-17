@@ -263,7 +263,7 @@ final class NotchController {
         guard let drag = state.drag else { return }
         drops &+= 1
         state.drag = nil
-        model.moveProvider(drag.ids[drag.from], to: drag.ids[drag.target])
+        model.moveProvider(drag.ids[drag.from], to: drag.ids[drag.target], grouped: Preferences.shared.groupsAccounts)
     }
 
     // MARK: Showing
