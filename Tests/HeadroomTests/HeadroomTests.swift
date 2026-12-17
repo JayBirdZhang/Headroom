@@ -1365,8 +1365,8 @@ struct StubUsageProvider: UsageProvider {
     #expect(When.windowLabel(durationSeconds: 3600) == "1 hour")
     #expect(When.windowLabel(durationSeconds: nil) == "Limit")
 
-    // Codex, Cursor, Copilot and Grok are marked Beta in Settings sources.
-    let betaProviders: Set<ProviderID> = [.codex, .cursor, .copilot, .grok]
+    // Cursor, Copilot and Grok are marked Beta in Settings sources.
+    let betaProviders: Set<ProviderID> = [.cursor, .copilot, .grok]
     for source in LimitCache.sources {
         #expect(source.isBeta == betaProviders.contains(source.provider), "\(source.id)")
     }

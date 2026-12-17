@@ -717,7 +717,7 @@ struct LimitCache: Codable {
 
     static let sources = [
         Source(id: "claude", provider: .claude, name: "Claude"),
-        Source(id: "codex", provider: .codex, name: "Codex", isBeta: true),
+        Source(id: "codex", provider: .codex, name: "Codex"),
         Source(id: "gemini", provider: .gemini, name: "Gemini"),
         Source(id: "antigravity", provider: .antigravity, name: "Antigravity"),
         Source(id: "cursor", provider: .cursor, name: "Cursor", isBeta: true),

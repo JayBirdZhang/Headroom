@@ -2,7 +2,7 @@
 
 ## Scope and Beta status
 
-Headroom 1.1 adds **Cursor**, **GitHub Copilot** and **Grok** (Roadmap #12). Copilot (`COPILOT_HOME`) and Grok (`GROK_HOME`) also plug into multi-account support (ADR 0020), while Cursor keeps one login. None of the three have been tested against live accounts yet, so all three carry the **Beta** badge in Settings alongside Codex, and every provider stays hidden until a login is found or turned on in Settings.
+Headroom 1.1 adds **Cursor**, **GitHub Copilot** and **Grok** (Roadmap #12). Copilot (`COPILOT_HOME`) and Grok (`GROK_HOME`) also plug into multi-account support (ADR 0020), while Cursor keeps one login. None of the three have been tested against live accounts yet, so all three carry the **Beta** badge in Settings (Codex's Beta badge was dropped in 1.1 after live verification), and every provider stays hidden until a login is found or turned on in Settings.
 
 ## Cursor
 

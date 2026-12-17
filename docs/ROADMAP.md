@@ -39,7 +39,7 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
    Anyway once, the Gemini session stays in its file (macOS would ask about the Keychain after every update), and
    Homebrew and widgets wait.
 2. **Updates.** Sparkle, the one dependency.
-3. **Who it's for.** Add Codex, marked Beta until someone who has it confirms it. Then see who uses the app.
+3. **Who it's for.** Added Codex in 1.0 marked Beta until verified with real use, and dropped its Beta tag in 1.1. Cursor, Copilot, and Grok start as Beta until verified live. Then see who uses the app.
 4. **Claude's limits.** Headroom reads them with Claude Code's login, which Anthropic's terms don't clearly allow.
    The README says so.
 5. **The first public version is 1.0.**

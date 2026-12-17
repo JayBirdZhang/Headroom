@@ -106,7 +106,7 @@ private func queryItems(of url: URL) -> [(String, String)] {
 
     // Safe summary fields are present, and hidden provider is omitted.
     #expect(report.providers.contains("Claude: ok"))
-    #expect(report.providers.contains("Codex (Beta): badFormat"))
+    #expect(report.providers.contains("Codex: badFormat"))
     #expect(report.providers.contains("last read 2h ago"))
     #expect(report.providers.contains("Gemini: ok"))
     #expect(!report.providers.contains("Antigravity"))
