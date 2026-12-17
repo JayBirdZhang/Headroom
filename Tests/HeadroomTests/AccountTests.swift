@@ -185,7 +185,7 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
 @MainActor @Test func aSignInForAnAddedLoginPointsTheCLIAtItsFolder() {
     let script = TerminalSignIn.script(["CLAUDE_CONFIG_DIR=/Users/me/it's here", "/opt/bin/claude", "auth", "login"])
     #expect(script.contains("\nexport 'CLAUDE_CONFIG_DIR=/Users/me/it'\\''s here'\nset -- '/opt/bin/claude' 'auth' 'login'\n"))
-    #expect(script.contains(#"PATH="$PATH:$(dirname "$1")" "$@""#))
+    #expect(script.contains(#"PATH="$shim:$PATH:$(dirname "$1")" BROWSER="$shim/open" "$@""#))
     // Without one, as before.
     #expect(!TerminalSignIn.script(["/opt/bin/codex", "login"]).contains("export"))
 }
