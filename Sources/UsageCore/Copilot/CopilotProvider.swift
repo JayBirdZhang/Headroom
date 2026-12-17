@@ -207,16 +207,25 @@ extension CopilotLogins {
 
     /// Its access list holds only the Copilot CLI, so this asks the user. Give them time to answer.
     /// One for the whole app, as a refusal must outlast any one set of logins.
-    private static let keychainUntilRefused = untilRefused { account in
-        ChildProcess.output(of: "/usr/bin/security", ["find-generic-password", "-s", keychainService, "-a", account, "-w"], timeout: 60)
-    }
+    /// Checks item existence first without `-w` (never prompts) so a missing item isn't cached as refused.
+    private static let keychainUntilRefused = untilRefused(
+        exists: { account in
+            ChildProcess.output(of: "/usr/bin/security", ["find-generic-password", "-s", keychainService, "-a", account], timeout: 10) != nil
+        },
+        read: { account in
+            ChildProcess.output(of: "/usr/bin/security", ["find-generic-password", "-s", keychainService, "-a", account, "-w"], timeout: 60)
+        })
 
     /// A prompt that was refused or left unanswered isn't shown again for that account until the next
-    /// launch, rather than every 5 minutes.
-    static func untilRefused(_ read: @escaping @Sendable (String) -> String?) -> @Sendable (String) -> String? {
+    /// launch, rather than every 5 minutes. A missing item isn't cached, so signing in works right away.
+    static func untilRefused(
+        exists: @escaping @Sendable (String) -> Bool = { _ in true },
+        read: @escaping @Sendable (String) -> String?
+    ) -> @Sendable (String) -> String? {
         let refused = OSAllocatedUnfairLock(initialState: Set<String>())
         return { account in
             guard !refused.withLock({ $0.contains(account) }) else { return nil }
+            guard exists(account) else { return nil }
             let token = read(account)
             if token == nil { refused.withLock { _ = $0.insert(account) } }
             return token

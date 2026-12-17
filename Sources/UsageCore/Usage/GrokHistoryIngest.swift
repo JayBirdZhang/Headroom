@@ -193,7 +193,14 @@ extension UsageStore {
         for row in records {
             guard let model = row[0].text else { continue }
             let spend = Self.grokGross(row[6]) ?? GrokSpend(grokRow: row[1...5])
-            if totals[model] == nil { totals[model] = spend } else { totals[model]?.add(spend) }
+            if var existing = totals[model] {
+                existing.tokens += spend.tokens
+                // Keep known child ticks even if another child turn was unpriced, so subtracting never double-counts.
+                if let more = spend.ticks { existing.ticks = (existing.ticks ?? 0) + more }
+                totals[model] = existing
+            } else {
+                totals[model] = spend
+            }
         }
         return GrokDeductions(folded: !records.isEmpty, models: totals)
     }

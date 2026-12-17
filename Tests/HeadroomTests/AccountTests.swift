@@ -351,3 +351,44 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(all[1].accent == all[0].accent)
     #expect(all[8].accent == all[7].accent)
 }
+
+@MainActor @Test func newAccountsFollowTheirProviderAndSettingsMovesSingleRows() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.groupsAccounts)
+        defer { (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.groupsAccounts) = saved }
+        (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.groupsAccounts) = ([], [:], [], [], [], false)
+
+        // Even after a custom gaugeOrder is saved, a newly added account lands right after its provider.
+        let claude2 = Account(id: "claude-2", provider: .claude, folder: "/tmp/c2")
+        let ordered = LimitCache.orderedSources(order: ["codex", "claude", "gemini", "antigravity"], accounts: [claude2])
+        #expect(ordered.prefix(4).map(\.id) == ["codex", "claude", "claude-2", "gemini"])
+
+        // When groupsAccounts is on, Settings moves one row (`grouped: false`), while Notch moves the app block (`grouped: true`).
+        prefs.accounts = [claude2]
+        prefs.groupsAccounts = true
+        var cache = LimitCache()
+        cache.everFound = [.claude, .codex]
+        let model = UsageModel(limits: cache, makeProviders: { _, _ in [] })
+        prefs.gaugeOrder = ["claude", "codex", "claude-2"]
+        model.moveProvider("claude-2", to: "codex")
+        #expect(prefs.gaugeOrder.prefix(3) == ["claude", "claude-2", "codex"])
+        model.moveProvider("claude", to: "codex", grouped: true)
+        #expect(prefs.gaugeOrder.prefix(3) == ["codex", "claude", "claude-2"])
+
+        // Signing in to Copilot via Terminal opts in to Copilot Keychain access.
+        cache.everFound = [.copilot]
+        cache.problems[.copilot] = ReadingProblem(.signedOut)
+        var finish: (@MainActor () -> Void)?
+        let copilotModel = UsageModel(
+            limits: cache,
+            makeProviders: { _, _ in [] },
+            findSignIn: { $0 == .copilot ? ["/usr/local/bin/copilot", "login"] : nil },
+            runInTerminal: { _, done in finish = done })
+        #expect(!prefs.shownGauges.contains("copilot"))
+        copilotModel.signInWithTerminal(.copilot)
+        finish?()
+        #expect(prefs.shownGauges.contains("copilot"))
+    }
+}

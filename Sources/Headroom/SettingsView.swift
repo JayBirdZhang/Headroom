@@ -156,13 +156,14 @@ struct SettingsView: View {
                     Text("Another login")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Surface.secondary)
+                        .fixedSize()
                         .padding(.top, 7)
-                    Spacer(minLength: 4)
                     FlowLayout(spacing: 6, alignment: .trailing) {
                         ForEach(addable) { source in
                             RowActionButton(title: "+ \(source.provider.displayName)", isEnabled: true) { addLogin(source.provider) }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(.vertical, 5)
             }
@@ -173,8 +174,8 @@ struct SettingsView: View {
                     Text("Not found")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Surface.secondary)
+                        .fixedSize()
                         .padding(.top, 7)
-                    Spacer(minLength: 4)
                     FlowLayout(spacing: 6, alignment: .trailing) {
                         ForEach(others) { source in
                             RowActionButton(title: source.isBeta ? "+ \(source.name) · Beta" : "+ \(source.name)", isEnabled: true) {
@@ -182,6 +183,7 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(.vertical, 5)
             }
@@ -608,7 +610,7 @@ private struct FlowLayout: Layout {
         let built = rows(in: maxWidth, subviews: subviews)
         let width = built.map(\.width).max() ?? 0
         let height = built.reduce(0) { $0 + $1.height } + CGFloat(max(built.count - 1, 0)) * spacing
-        return CGSize(width: min(width, maxWidth), height: height)
+        return CGSize(width: maxWidth.isFinite && maxWidth > 0 ? min(width, maxWidth) : width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

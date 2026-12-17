@@ -394,31 +394,32 @@ struct ModelList: View {
         let measure = Preferences.shared.measure
         let (values, total) = rows(measure: measure)
         let canFilter = values.count > 1 || only != nil
-        VStack(alignment: .leading, spacing: 2) {
+        let isDense = values.count > 5
+        VStack(alignment: .leading, spacing: isDense ? 1 : 2) {
             ForEach(values, id: \.0) { family, value in
                 if canFilter {
-                    Button { only = only == family ? nil : family } label: { row(family, text: measure.text(value), share: value / total) }
+                    Button { only = only == family ? nil : family } label: { row(family, text: measure.text(value), share: value / total, isDense: isDense) }
                         .buttonStyle(.plain)
                         .onHover { pointed = $0 ? family : pointed == family ? nil : pointed }
                         .accessibilityAddTraits(only == family ? .isSelected : [])
                 } else {
-                    row(family, text: measure.text(value), share: value / total)
+                    row(family, text: measure.text(value), share: value / total, isDense: isDense)
                 }
             }
             if only != nil {
                 Button("Show every model") { only = nil }
                     .buttonStyle(HoverButton())
-                    .padding(.top, 6).padding(.leading, 8)
+                    .padding(.top, isDense ? 2 : 6).padding(.leading, 8)
                     .transition(.opacity)
             }
         }
         .padding(.horizontal, -8)
-        .padding(.top, -6)
+        .padding(.top, isDense ? -3 : -6)
     }
 
-    private func row(_ family: ModelFamily, text: String, share: Double) -> some View {
+    private func row(_ family: ModelFamily, text: String, share: Double, isDense: Bool) -> some View {
         let color = Preferences.shared.palette.color(family)
-        return VStack(spacing: 6) {
+        return VStack(spacing: isDense ? 4 : 6) {
             HStack(spacing: 8) {
                 Tile().fill(color).frame(width: 9, height: 9)
                 Text(family.name)
@@ -428,7 +429,7 @@ struct ModelList: View {
             SegmentBar(share: share, color: color).frame(height: 5)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, isDense ? 2.5 : 6)
         .background(Surface.raised.opacity(only == family ? 1 : pointed == family ? 0.6 : 0), in: .rect(cornerRadius: 8))
         .opacity(only == nil || only == family ? 1 : 0.5)
         .contentShape(.rect)
