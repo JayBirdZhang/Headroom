@@ -142,5 +142,6 @@ MainActor.assumeIsolated {
     save(Tile(name: "one-claude-rings"), "glance-one")
     save(Tile(name: "accounts-separate-rings"), "glance-accounts")
     save(Tile(name: "accounts-grouped-rings"), "glance-grouped")
+    save(Tile(name: "providers-accounts-rings"), "glance-providers")
     save(Palettes(), "palettes")
 }

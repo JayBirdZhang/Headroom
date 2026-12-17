@@ -171,6 +171,7 @@ enum Snapshot {
         preferences.groupsAccounts = false
         writeWindow(SettingsView(model: UsageModel(showing: Array(accountGauges.prefix(5)))), to: folder, "accounts-settings")
         write(glance(accountGauges, layout: .meters, isGreeting: true), to: folder, "accounts-greeting")
+        write(glance(sampleProvidersAndAccounts(now), layout: .rings), to: folder, "providers-accounts-rings")
         preferences.accounts = []
         // Unnotched display (narrower) and wider 200 pt Air notch.
         write(glance([sampleGauges(now)[0]], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-no-notch-rings")
@@ -318,6 +319,33 @@ enum Snapshot {
             account(samples[0], "codex-3", "Codex 3", fiveHour: 0.33, week: 0.2, resetIn: 90 * 60, pace: 0.7),
         ]
         return (accounts, gauges)
+    }
+
+    /// Two Claude logins plus Codex, Antigravity, Cursor, Copilot and Grok (monthly windows).
+    private static func sampleProvidersAndAccounts(_ now: Date) -> [Gauge] {
+        let samples = sampleGauges(now)
+        func fiveHour(_ id: String, _ name: String, used: Double, week: Double, resetIn: Double, pace: Double) -> Gauge {
+            Gauge(
+                id: id, name: name,
+                fiveHour: Limit(id: "\(id).session", name: name, window: .fiveHour, used: used, pace: pace, resetsAt: now + resetIn),
+                week: Limit(id: "\(id).weekly", name: name, window: .week, used: week, pace: 0.4, resetsAt: now + 4 * 86400))
+        }
+        func monthly(_ id: String, _ name: String, used: Double, daysLeft: Double, pace: Double) -> Gauge {
+            Gauge(
+                id: id, name: name,
+                fiveHour: Limit(id: "\(id).session", name: name, window: .fiveHour),
+                week: Limit(id: "\(id).monthly", name: name, window: .week, label: "Month", used: used, pace: pace, resetsAt: now + daysLeft * 86400),
+                windows: [.week])
+        }
+        return [
+            fiveHour("claude", "Claude", used: 0.62, week: 0.31, resetIn: 2 * 3600, pace: 0.6),
+            fiveHour("claude-2", "Claude Home", used: 0.18, week: 0.45, resetIn: 4 * 3600, pace: 0.2),
+            fiveHour("codex", "Codex", used: 0.35, week: 0.22, resetIn: 3 * 3600 + 1200, pace: 0.4),
+            samples[2],
+            monthly("cursor", "Cursor", used: 0.42, daysLeft: 12, pace: 0.6),
+            monthly("copilot", "Copilot", used: 0.58, daysLeft: 9, pace: 0.7),
+            monthly("grok", "Grok", used: 0.24, daysLeft: 18, pace: 0.4),
+        ]
     }
 
     private static func oneProviderGauges(_ now: Date) -> [(String, Gauge)] {

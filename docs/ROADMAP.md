@@ -8,15 +8,15 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 
 | # | Feature | Why | Size |
 |---|---|---|---|
-| 12 | **Cursor, GitHub Copilot and Grok** (Done — Beta) | Ported from Tinybar (`6cc9029`) with monthly window labels/alerts, Grok session history in schema v3, and a seventh palette color. Still Beta until tested with real accounts. | M each |
-| 13 | **More than one account** (Done) | Done for Claude and Codex (ADR 0020). | L |
+| 12 | **Cursor, GitHub Copilot and Grok** (Done — Beta) | Ported from Tinybar (`6cc9029`) with monthly window labels/alerts, Grok session history in schema v3, and a seventh palette color (ADR 0021). Still Beta until tested with real accounts. | M each |
+| 13 | **More than one account** (Done) | Claude, Codex, Copilot and Grok via config folders; separate or grouped dials, rename, 8-dial compact layout, and per-login history databases (ADR 0020). | L |
+| 17 | **Which screen** (Done) | Follow the pointer across displays by default, or pin one display in Settings with automatic clamshell fallback and full-screen Space handling (ADR 0022). | M |
 
 ## After that
 
 | # | Feature | Why | Size |
 |---|---|---|---|
 | 14 | **Better alerts** | Choose when to be told: at 80% and at 95%, for five-hour limits too. | M |
-| 17 | **Which screen** (Done) | Follow the pointer across displays by default, or pin one display in Settings with automatic clamshell fallback and full-screen Space handling. | M |
 | 18 | **Accessibility** | VoiceOver through the dashboard's charts, larger text, and Increase Contrast. | M |
 | 19 | **Homebrew** | `brew install --cask headroom`, once releases are notarized. | S |
 
