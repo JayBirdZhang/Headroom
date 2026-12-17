@@ -10,7 +10,7 @@ separate allowance. With only one app, its two limits stand side by side (or jus
 and pointing at either colors its lit segments by model with an estimate from this Mac's history. When
 two dials or fewer are shown, the panel narrows around the notch and the Dashboard button becomes an icon.
 By default, Headroom watches every connected display and opens where your pointer is (or you can pin one display in Settings, falling back in clamshell mode).
-Another Claude or Codex login (**Another login** in Settings, then its config folder) gets a dial of its own,
+Another Claude, Codex, Copilot or Grok login (**Another login** in Settings, then its config folder) gets a dial of its own,
 or with Group accounts on, one dial per app showing all its logins' total, with "×2".
 The glance holds up to 8 dials: from the fourth, smaller dials, four to a row, in the same width.
 Only providers found on this Mac show by default. A sentence appears on top only when a hidden weekly or monthly limit
@@ -41,7 +41,7 @@ when there's no saved choice and no `limits.json`, and never with `--demo` alone
 | Claude | Claude Code's login, Anthropic's usage endpoint | `~/.claude/projects` |
 | Codex (Beta) | Codex CLI's `~/.codex/auth.json`, ChatGPT's usage endpoint | `~/.codex/sessions` and `archived_sessions` |
 | Gemini app | gemini.google.com's own usage request, signed in through a Google window in the app (or with the browser's login) | not available |
-| Added logins | The same, from the folder you chose | The same, from that folder |
+| Added logins | Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`), Copilot (`COPILOT_HOME`), Grok (`GROK_HOME`) from the folder you chose | The same, from that folder (Claude, Codex, Grok), in its own database |
 | Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
 | Cursor (Beta) | Cursor's `state.vscdb` (`Cursor Safe Storage` Keychain or browser cookie when opted in), `cursor.com/api/usage-summary` | not available |
 | Copilot (Beta) | Copilot CLI `config.json`, editor plugins, or `gh` (when opted in), `copilot_internal/user` | not available |

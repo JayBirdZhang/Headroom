@@ -26,9 +26,10 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 
 ## Features
 
-- **Every limit at a glance.** Five hours first, and the week when you hover over it. With one provider you see both, and pointing shows which models used them.
+- **Every limit at a glance.** Five hours first, and the week when you hover over it. Monthly plans (Cursor, Copilot, Grok) show their month directly. With one provider you see both limits, and pointing shows which models used them.
 - **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
-- **More than one login.** Work and personal Claude, or two Codex logins: a dial each, or one per app.
+- **More than one login.** Work and personal Claude, Codex, Copilot or Grok logins: a dial each, or one per app.
+- **Any display.** Follows your pointer across screens by default, or pins to one display in Settings (falling back when your lid is closed).
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
 - **Yours to look at.** Rings or meters, lines or bars, and six palettes.
 - **Tiny.** 2.2 MB to download, and no CPU use while it waits.
@@ -113,7 +114,7 @@ It keeps itself up to date after that. You can turn that off in Settings.
 |---|---|
 | See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
 | Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
-| Add another Claude or Codex login | **Another login** in Settings |
+| Add another login | **Another login** in Settings (Claude, Codex, Copilot or Grok) |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
 
@@ -145,7 +146,11 @@ open /Applications/Headroom.app
 | **Copilot** (Beta) | Copilot CLI, editor plugins, or `gh` (when turned on) | Not available |
 | **Grok** (Beta) | Grok CLI's `~/.grok/auth.json` | Grok CLI's `~/.grok/sessions` |
 
-Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second Claude or Codex login, use **Another login** in Settings and choose its folder, the one `CLAUDE_CONFIG_DIR` or `CODEX_HOME` points to. Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Codex, Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
+<p align="center">
+  <img src="docs/images/glance-providers.png" width="580" alt="Seven compact dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for Cursor, Copilot and Grok">
+</p>
+
+Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second Claude, Codex, Copilot or Grok login, use **Another login** in Settings and choose its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `GROK_HOME`). Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Codex, Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
 
 > [!IMPORTANT]
 > **These limits have no official way in.** To read Claude's, Headroom uses Claude Code's login and identifies itself

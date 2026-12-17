@@ -35,7 +35,8 @@ SOFTWARE.
 ## CodexBar
 
 The shape of the request and response for the Gemini app's limits (`GeminiAppAPI.swift`) comes from the
-`gemini-web` plugin in [CodexBar](https://github.com/steipete/CodexBar).
+`gemini-web` plugin in [CodexBar](https://github.com/steipete/CodexBar), and Cursor's login lookup order
+(`CursorProvider.swift`) follows CodexBar as well.
 
 ```
 MIT License
