@@ -1,11 +1,11 @@
 name: Checks
 
 on:
-  push:
+  pull_request:
 
 permissions: {}
 
-# Only the newest push matters, and Mac minutes are expensive.
+# Only the newest commit on a PR matters, and Mac minutes are expensive.
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true

@@ -176,7 +176,7 @@ private func near(_ a: Double?, _ b: Double) -> Bool {
         try f.write([GrokLog.resume, GrokLog.newForkTurn], session: "parent", replacing: true)
         #expect(try await f.ingest().recordsAdded == 1)
         #expect(try await f.ingest().filesScanned == 0)
-        #expect(try await f.totals() == ["grok-4.6-served": 2040 + 320 + 2560])
+        #expect(try await f.totals() == ["grok-4.6-served": Int64(2040 + 320 + 2560)])
         #expect(try await f.hourlyTotal() == 2040 + 320 + 2560)
     }
 
@@ -206,7 +206,7 @@ private func near(_ a: Double?, _ b: Double) -> Bool {
 
         // The foreground child is taken out of its parent's turn. The background one finished after
         // its parent's turn, so the parent never included it.
-        #expect(try await f.totals() == ["grok-4.5-served": 900, "grok-4.6-served": 2880 + 2990])
+        #expect(try await f.totals() == ["grok-4.5-served": 900, "grok-4.6-served": Int64(2880 + 2990)])
         #expect(try await f.hourlyTotal() == 900 + 2880 + 2990)
         let costs = try await f.costs()
         let helper = try #require(costs["grok-4.5-served"])
