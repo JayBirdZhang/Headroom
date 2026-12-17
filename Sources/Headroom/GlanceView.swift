@@ -542,33 +542,39 @@ struct GaugeGraphic: View {
 
     private var window: some View {
         Text(limit.windowLabel)
-            .font(.system(size: isCompact ? 10 : 11, weight: isWeek ? .semibold : .regular))
+            .font(.system(size: isCompact ? 9 : 11, weight: isWeek ? .semibold : .regular))
             .foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
+            .minimumScaleFactor(0.75)
             .switchesAtOnce()
     }
     private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
-        let lit = limit.lit(of: RingTicks.count)
-        return RingTicks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, bands: bands, peak: peak(of: RingTicks.count))
+        let count = isCompact ? RingTicks.compactCount : RingTicks.count
+        let lit = limit.lit(of: count)
+        return RingTicks(
+            level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0,
+            accent: gauge.accent, bands: bands, peak: peak(of: count), isCompact: isCompact)
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: size)
-            .overlay { VStack(spacing: isCompact ? 0 : 1) { percent(isCompact ? 14 : 16); window }.frame(maxWidth: size - 30) }
+            .overlay { VStack(spacing: isCompact ? 0.5 : 1) { percent(isCompact ? 12 : 16); window }.frame(maxWidth: isCompact ? 48 : 66) }
     }
 
     private var meter: some View {
-        let lit = limit.lit(of: MeterBlocks.count)
+        let count = isCompact ? MeterBlocks.compactCount : MeterBlocks.count
+        let lit = limit.lit(of: count)
         return VStack(alignment: .leading, spacing: isCompact ? 4 : 6) {
-            HStack(alignment: .firstTextBaseline, spacing: isCompact ? 4 : 5) { percent(isCompact ? 14 : 17); window }
+            HStack(alignment: .firstTextBaseline, spacing: isCompact ? 4 : 5) { percent(isCompact ? 13 : 17); window }
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 // Keep wide labels such as "100% Completions" inside the column so they never collide with neighbors.
-                .frame(width: isCompact ? 76 : 100, height: isCompact ? 17 : 20, alignment: .leading)
+                .frame(width: isCompact ? 76 : 100, height: isCompact ? 16 : 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
-            MeterBlocks(level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0, accent: gauge.accent, bands: bands, peak: peak(of: MeterBlocks.count))
+            MeterBlocks(
+                level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0,
+                accent: gauge.accent, bands: bands, peak: peak(of: count), isCompact: isCompact)
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
@@ -604,9 +610,10 @@ private func bandColor(at place: Double, bands: [(Color, Double)], fallback: Col
     return bands.last?.0 ?? fallback
 }
 
-/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top.
+/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top (32 lighter ticks when compact).
 private struct RingTicks: View, Animatable {
     static let count = 40
+    static let compactCount = 32
 
     var level: Double
     var lit: Int
@@ -616,16 +623,21 @@ private struct RingTicks: View, Animatable {
     var accent: UInt32
     var bands: [(Color, Double)] = []
     var peak: Peak?
+    var isCompact = false
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
         set { level = newValue.first.first; if pace != nil { pace = newValue.first.second }; week = newValue.second }
     }
 
     var body: some View {
+        let count = isCompact ? Self.compactCount : Self.count
         let base = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         let span = max(Double(lit), level, 1)
+        let inset: CGFloat = isCompact ? 5.5 : 7
+        let spoke: CGFloat = isCompact ? 7.5 : 10
+        let stroke: CGFloat = isCompact ? 2.25 : 3
         Canvas { context, size in
-            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - 7
+            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - inset
             func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
                 let x = sin(turn * 2 * .pi), y = -cos(turn * 2 * .pi)
                 return Path {
@@ -633,7 +645,7 @@ private struct RingTicks: View, Animatable {
                     $0.addLine(to: CGPoint(x: middle.x + x * outer, y: middle.y + y * outer))
                 }
             }
-            for i in 0..<Self.count {
+            for i in 0..<count {
                 let color: Color = if i == peak?.segment {
                     peak!.color
                 } else if level >= Double(i) + 0.5 {
@@ -641,26 +653,28 @@ private struct RingTicks: View, Animatable {
                 } else {
                     unlit
                 }
-                context.stroke(line(at: Double(i) / Double(Self.count), from: outer - 10, to: outer), with: .color(color),
-                               lineWidth: 3)
+                context.stroke(line(at: Double(i) / Double(count), from: outer - spoke, to: outer), with: .color(color),
+                               lineWidth: stroke)
             }
             if let pace {
                 // Outside, like the meters' mark, so it's never lost among lit segments.
                 var mark = context
                 mark.translateBy(x: middle.x, y: middle.y)
                 mark.rotate(by: .degrees(min(max(pace, 0), 1) * 360 + 90))
-                mark.fill(PaceMark().path(in: CGRect(x: -size.width / 2, y: -3.5, width: 5, height: 7)), with: .color(.white))
+                let markRect = isCompact ? CGRect(x: -size.width / 2, y: -2.75, width: 4, height: 5.5) : CGRect(x: -size.width / 2, y: -3.5, width: 5, height: 7)
+                mark.fill(PaceMark().path(in: markRect), with: .color(.white))
             }
         }
     }
 }
 
-/// Fifteen blocks, switching on from the bottom.
+/// Fifteen blocks, switching on from the bottom (twelve when compact).
 private struct MeterBlocks: View, Animatable {
     static let count = 15
+    static let compactCount = 12
     private static let gap: CGFloat = 1.5
-    static func row(_ i: Int, in size: CGSize) -> CGRect {
-        let step = (size.height + gap) / CGFloat(count)
+    static func row(_ i: Int, of total: Int, in size: CGSize) -> CGRect {
+        let step = (size.height + gap) / CGFloat(total)
         return CGRect(x: 0, y: size.height - CGFloat(i + 1) * step + gap, width: size.width, height: step - gap)
     }
 
@@ -675,18 +689,20 @@ private struct MeterBlocks: View, Animatable {
     var accent: UInt32
     var bands: [(Color, Double)] = []
     var peak: Peak?
+    var isCompact = false
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
         set { level = newValue.first.first; if pace != nil { pace = newValue.first.second }; week = newValue.second }
     }
 
     var body: some View {
+        let count = isCompact ? Self.compactCount : Self.count
         let base = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         let span = max(Double(lit), level, 1)
         Canvas { context, size in
             let left = Self.margin, wide = size.width - left
-            for i in 0..<Self.count {
-                let row = Self.row(i, in: size), y = row.minY, height = row.height
+            for i in 0..<count {
+                let row = Self.row(i, of: count, in: size), y = row.minY, height = row.height
                 let color: Color = if i == peak?.segment {
                     peak!.color
                 } else if level >= Double(i) + 0.5 {
@@ -698,7 +714,8 @@ private struct MeterBlocks: View, Animatable {
             }
             if let pace {
                 let y = size.height * (1 - min(max(pace, 0), 1))
-                context.fill(PaceMark().path(in: CGRect(x: 0, y: min(max(y - 3.5, 0), size.height - 7), width: 5, height: 7)), with: .color(.white))
+                let markRect = isCompact ? CGRect(x: 0.5, y: min(max(y - 2.75, 0), size.height - 5.5), width: 4, height: 5.5) : CGRect(x: 0, y: min(max(y - 3.5, 0), size.height - 7), width: 5, height: 7)
+                context.fill(PaceMark().path(in: markRect), with: .color(.white))
             }
         }
     }
