@@ -437,7 +437,7 @@ final class UsageModel {
             guard let self else { return }
             self.rounds[id.rawValue, default: 0] += 1
             self.notBefore[id.rawValue] = nil
-            self.refreshLimits(only: [id], force: true)
+            self.refreshLimits(only: [id], gauges: [id.rawValue], force: true)
         }
     }
 

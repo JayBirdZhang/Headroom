@@ -347,9 +347,10 @@ final class NotchController {
         let size = withObservationTracking { GlanceView.size(for: model.visibleGauges, notch: state.notch) } onChange: { [weak self] in
             Task { @MainActor in self?.makeRoomForSentence(token) }
         }
-        guard size.height > state.content.height else { return }
-        place(size, notch: state.notch, on: screen)
-        state.content = size
+        guard size.width > state.content.width || size.height > state.content.height else { return }
+        let grown = CGSize(width: max(size.width, state.content.width), height: max(size.height, state.content.height))
+        place(grown, notch: state.notch, on: screen)
+        state.content = grown
     }
 
     private func showSwiftUI(_ content: CGSize, notch: CGSize, on screen: NSScreen, in panel: NotchPanel) {

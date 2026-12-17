@@ -50,7 +50,10 @@ private final class NotedDefaults: UserDefaults {
     preferences.movesPointer = false
     preferences.sendsAlerts = true
     preferences.display = "builtin"
-    #expect(store.keys.count == 10)
+    preferences.accounts = [Account(id: "claude-2", provider: .claude, folder: "/tmp/c")]
+    preferences.gaugeNames = ["claude": "Work"]
+    preferences.groupsAccounts = true
+    #expect(store.keys.count == 13)
     #expect(store.keys.isSubset(of: FirstRun.traces))
 }
 

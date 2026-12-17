@@ -70,10 +70,16 @@ private func claudeLogin(_ token: String, expiresIn: TimeInterval) -> Data {
 
     #expect(work.signInCommand(["/bin/claude", "auth", "login"]) == ["CLAUDE_CONFIG_DIR=/Users/me/.claude-work", "/bin/claude", "auth", "login"])
     #expect(Account(id: "codex-2", provider: .codex, folder: "/c").signInCommand(["codex", "login"]) == ["CODEX_HOME=/c", "codex", "login"])
+    #expect(Account(id: "copilot-2", provider: .copilot, folder: "/p").signInCommand(["copilot", "login"]) == ["COPILOT_HOME=/p", "copilot", "login"])
+    #expect(Account(id: "grok-2", provider: .grok, folder: "/g").signInCommand(["grok", "login"]) == ["GROK_HOME=/g", "grok", "login"])
     #expect(Account(id: "gemini-2", provider: .gemini, folder: "/g").signInCommand(["x"]) == nil)
-    #expect(Account.supports(.claude) && Account.supports(.codex))
-    #expect(!Account.supports(.gemini) && !Account.supports(.antigravity))
+    #expect(Account(id: "cursor-2", provider: .cursor, folder: "/u").signInCommand(["x"]) == nil)
+    #expect(Account.supports(.claude) && Account.supports(.codex) && Account.supports(.copilot) && Account.supports(.grok))
+    #expect(!Account.supports(.gemini) && !Account.supports(.antigravity) && !Account.supports(.cursor))
     #expect(Account(id: "gemini-2", provider: .gemini, folder: "/g").makeProvider() == nil)
+    #expect(Account(id: "cursor-2", provider: .cursor, folder: "/u").makeProvider() == nil)
+    #expect(Account(id: "copilot-2", provider: .copilot, folder: "/p").makeProvider()?.id == .copilot)
+    #expect(Account(id: "grok-2", provider: .grok, folder: "/g").makeProvider()?.id == .grok)
 }
 
 @Test func anAddedFolderIsTurnedDownWhenItsTheDefaultOne() throws {
@@ -83,6 +89,8 @@ private func claudeLogin(_ token: String, expiresIn: TimeInterval) -> Data {
     #expect(defaults.contains { Account.sameFolder($0, home.appendingPathComponent(".claude/")) })
     #expect(!defaults.contains { Account.sameFolder($0, home.appendingPathComponent(".claude-work")) })
     #expect(Account.defaultFolders(for: .codex, home: home, env: ["CODEX_HOME": "/tmp/c"]).map(\.path) == ["/tmp/c"])
+    #expect(Account.defaultFolders(for: .copilot, home: home, env: ["COPILOT_HOME": "/tmp/p"]).map(\.path) == ["/tmp/p"])
+    #expect(Account.defaultFolders(for: .grok, home: home, env: ["GROK_HOME": "/tmp/g"]).map(\.path) == ["/tmp/g"])
 }
 
 @Test func anAddedFoldersHistoryIsFound() throws {
@@ -94,6 +102,44 @@ private func claudeLogin(_ token: String, expiresIn: TimeInterval) -> Data {
     let codexFolder = try tempFolder(".codex-work")
     try FileManager.default.createDirectory(at: codexFolder.appendingPathComponent("archived_sessions"), withIntermediateDirectories: true)
     #expect(Account(id: "codex-2", provider: .codex, folder: codexFolder.path).logRoots.map(\.lastPathComponent) == ["archived_sessions"])
+
+    let grokFolder = try tempFolder(".grok-work")
+    #expect(Account(id: "grok-2", provider: .grok, folder: grokFolder.path).logRoots.isEmpty)
+    try FileManager.default.createDirectory(at: grokFolder.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+    #expect(Account(id: "grok-2", provider: .grok, folder: grokFolder.path).logRoots.map(\.lastPathComponent) == ["sessions"])
+}
+
+@Test func anAddedCopilotFolderNeverFallsBackToEditorOrActiveGH() throws {
+    let dir = try tempFolder("copilot-added")
+    let cliHome = dir.appendingPathComponent("cli", isDirectory: true)
+    let editor = dir.appendingPathComponent("editor", isDirectory: true)
+    let gh = dir.appendingPathComponent("gh", isDirectory: true)
+    try FileManager.default.createDirectory(at: cliHome, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: editor, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: gh, withIntermediateDirectories: true)
+
+    try Data(#"{"github.com:Iv1":{"user":"ed","oauth_token":"ghu_editor"}}"#.utf8)
+        .write(to: editor.appendingPathComponent("apps.json"))
+    try Data("github.com:\n    user: octocat\n".utf8)
+        .write(to: gh.appendingPathComponent("hosts.yml"))
+
+    let isolated = CopilotLogins(cliHome: cliHome, editorConfig: editor, ghConfig: gh, cliOnly: true)
+    #expect(isolated.find(optedIn: true) == nil)
+
+    try Data(#"{"lastLoggedInUser":{"host":"https://github.com","login":"work"},"copilotTokens":{"https://github.com:work":"gho_work"}}"#.utf8)
+        .write(to: cliHome.appendingPathComponent("config.json"))
+    let found = try #require(isolated.find(optedIn: true))
+    #expect(found.source == .cli)
+    #expect(found.name == "work")
+    #expect(isolated.token(for: found, optedIn: true) == "gho_work")
+}
+
+@Test func anAddedGrokFolderReadsOnlyItsOwnAuthFile() throws {
+    let folder = try tempFolder(".grok-work")
+    #expect(!GrokProvider(folder: folder).isConfigured())
+    let auth = #"{"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"grok_tok","auth_mode":"oauth"}}"#
+    try Data(auth.utf8).write(to: folder.appendingPathComponent("auth.json"))
+    #expect(GrokProvider(folder: folder).isConfigured())
 }
 
 @Test func anAddedClaudeFolderIsFoundByItsFolderAlone() throws {

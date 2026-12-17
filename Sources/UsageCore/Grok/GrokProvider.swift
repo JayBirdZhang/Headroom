@@ -11,6 +11,11 @@ public struct GrokProvider: UsageProvider {
         self.init(logins: GrokLogins(), session: session)
     }
 
+    /// An added login's config folder (`GROK_HOME`, ADR 0020). Reads only that folder's `auth.json`.
+    public init(folder: URL, session: URLSession = .headroom) {
+        self.init(logins: GrokLogins(home: folder, env: ProcessInfo.processInfo.environment), session: session)
+    }
+
     init(logins: GrokLogins, session: URLSession = .headroom) {
         self.logins = logins
         self.session = session

@@ -126,6 +126,38 @@ private func codexTokenCount(_ ts: String, total: (Int, Int, Int), last: (Int, I
     #expect(rows[0].tokens == TokenCounts(input: 120, output: 15, cacheWrite: 0, cacheRead: 30))
 }
 
+@Test func ingestAccountReadsOnlyGrokAccountsFolder() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let folder = dir.appendingPathComponent(".grok-work", isDirectory: true)
+    let session = folder.appendingPathComponent("sessions/proj/sess-1", isDirectory: true)
+    let projects = folder.appendingPathComponent("projects/p", isDirectory: true)
+    try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+
+    let turn = #"{"timestamp":1790334000,"params":{"update":{"sessionUpdate":"turn_completed","prompt_id":"p1","usage":{"modelUsage":{"grok-4":{"inputTokens":200,"outputTokens":40,"cachedReadTokens":50,"cacheCreationTokens":0,"costUsdTicks":25000000000}}}}}}"#
+    try (turn + "\n").write(to: session.appendingPathComponent("updates.jsonl"), atomically: true, encoding: .utf8)
+    // A Claude log in the same folder must be ignored for a Grok account.
+    try (claudeAssistantLine(id: "msg_grok_ignored", input: 99, output: 99) + "\n")
+        .write(to: projects.appendingPathComponent("s1.jsonl"), atomically: true, encoding: .utf8)
+
+    let main = dir.appendingPathComponent("usage.sqlite")
+    let account = Account(id: "grok-2", provider: .grok, folder: folder.path)
+    let store = try UsageStore(path: UsageStore.accountPath(account.id, beside: main))
+
+    let result = try await store.ingest(account: account)
+    #expect(result.filesScanned == 1)
+    #expect(result.recordsAdded == 1)
+
+    let rows = try await store.daily(since: "2020-01-01")
+    #expect(rows.count == 1)
+    #expect(rows[0].provider == .grok)
+    #expect(rows[0].model == "grok-4")
+    #expect(rows[0].tokens == TokenCounts(input: 150, output: 40, cacheWrite: 0, cacheRead: 50))
+    #expect(abs((rows[0].reportedCost ?? 0) - 2.5) < 1e-9)
+}
+
 @Test func removeFilesDeletesDatabaseAndSiblings() throws {
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(at: dir) }
