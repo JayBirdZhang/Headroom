@@ -139,7 +139,7 @@ open /Applications/Headroom.app
 | | Limits | Tokens and cost |
 |---|---|---|
 | **Claude** | Claude Code's login | Claude Code's history |
-| **Codex** (Beta) | Codex's login | Codex's history |
+| **Codex** | Codex's login | Codex's history |
 | **Gemini app** | A Google sign-in, if you turn it on | Not available |
 | **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
 | **Cursor** (Beta) | Cursor's stored login (Keychain or browser opt-in if encrypted) | Not available |
@@ -150,7 +150,7 @@ open /Applications/Headroom.app
   <img src="docs/images/glance-providers.png" width="580" alt="Seven compact dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for Cursor, Copilot and Grok">
 </p>
 
-Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second Claude, Codex, Copilot or Grok login, use **Another login** in Settings and choose its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `GROK_HOME`). Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Codex, Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
+Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second Claude, Codex, Copilot or Grok login, use **Another login** in Settings and choose its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `GROK_HOME`). Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
 
 > [!IMPORTANT]
 > **These limits have no official way in.** To read Claude's, Headroom uses Claude Code's login and identifies itself

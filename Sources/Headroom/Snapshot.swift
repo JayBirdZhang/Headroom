@@ -197,7 +197,7 @@ enum Snapshot {
             let sampleReport = BugReport.make(
                 providers: [
                     .init(name: "Claude", fetchedAt: now - 120),
-                    .init(name: "Codex", isBeta: true, problem: ReadingProblem(.badFormat, detail: "missing rate_limit"), fetchedAt: now - 7200),
+                    .init(name: "Codex", problem: ReadingProblem(.badFormat, detail: "missing rate_limit"), fetchedAt: now - 7200),
                     .init(name: "Gemini", fetchedAt: now - 300),
                 ],
                 layout: .rings, chart: .bars, now: now,

@@ -59,7 +59,8 @@ private final class NotedDefaults: UserDefaults {
 
 @MainActor @Test func firstRunNamesWhatItFoundAndWarnsOnlyAboutClaude() {
     func found(_ ids: String...) -> (title: String, detail: String) { FirstRunView.found(LimitCache.sources.filter { ids.contains($0.id) }) }
-    #expect(found("claude", "codex", "antigravity").title == "Found Claude, Codex (Beta), Antigravity")
+    #expect(found("claude", "codex", "antigravity").title == "Found Claude, Codex, Antigravity")
+    #expect(found("claude", "cursor").title == "Found Claude, Cursor (Beta)")
     #expect(found("claude").detail.contains("macOS may ask"))
     #expect(found("claude", "codex").detail.contains("macOS may ask"))
     #expect(!found("codex", "antigravity").detail.contains("macOS"))

@@ -39,7 +39,7 @@ when there's no saved choice and no `limits.json`, and never with `--demo` alone
 | | Limits | Tokens and cost |
 |---|---|---|
 | Claude | Claude Code's login, Anthropic's usage endpoint | `~/.claude/projects` |
-| Codex (Beta) | Codex CLI's `~/.codex/auth.json`, ChatGPT's usage endpoint | `~/.codex/sessions` and `archived_sessions` |
+| Codex | Codex CLI's `~/.codex/auth.json`, ChatGPT's usage endpoint | `~/.codex/sessions` and `archived_sessions` |
 | Gemini app | gemini.google.com's own usage request, signed in through a Google window in the app (or with the browser's login) | not available |
 | Added logins | Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`), Copilot (`COPILOT_HOME`), Grok (`GROK_HOME`) from the folder you chose | The same, from that folder (Claude, Codex, Grok), in its own database |
 | Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
