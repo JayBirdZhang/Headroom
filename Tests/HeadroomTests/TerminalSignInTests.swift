@@ -92,3 +92,58 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: file.path))
     #expect(try String(contentsOf: folder.appendingPathComponent("ran"), encoding: .utf8) == "2 auth login\n")
 }
+
+/// Stand-in CLI tries to open the sign-in URL twice (via `open` with popup flags, `$BROWSER`, and concurrently);
+/// the shim opens only the first URL once in the default browser, passes non-URL `open` calls through, and cleans up.
+@MainActor @Test func theSignInShimOpensOnlyTheFirstSignInURLOnce() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-shim-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let log = folder.appendingPathComponent("opened.log")
+    let shimPathFile = folder.appendingPathComponent("shim.path")
+    let fakeOpen = folder.appendingPathComponent("fake-open")
+    FileManager.default.createFile(
+        atPath: fakeOpen.path,
+        contents: Data("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '\(log.path)'\n".utf8),
+        attributes: [.posixPermissions: 0o700])
+
+    let cli = folder.appendingPathComponent("fake-cli")
+    let cliBody = """
+        #!/bin/sh
+        printf '%s' "$BROWSER" > '\(shimPathFile.path)'
+        # First open via PATH with extra flags, then repeat via BROWSER and via open in parallel.
+        open -n -a Safari 'https://claude.ai/oauth/authorize?state=first&scope=user'
+        "$BROWSER" 'https://claude.ai/oauth/authorize?state=second'
+        open 'https://claude.ai/oauth/authorize?state=third' &
+        "$BROWSER" 'https://claude.ai/oauth/authorize?state=fourth' &
+        wait
+        # Non-URL open calls still pass through.
+        open '/tmp/not-a-url.txt'
+        """
+    FileManager.default.createFile(atPath: cli.path, contents: Data(cliBody.utf8), attributes: [.posixPermissions: 0o700])
+
+    let file = try TerminalSignIn.write([cli.path, "auth", "login"], opener: fakeOpen.path)
+    var ended = 0
+    TerminalSignIn.watch(file) { ended += 1 }
+    let process = Process()
+    process.executableURL = file
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    for _ in 0..<300 where ended == 0 { try await Task.sleep(for: .milliseconds(10)) }
+
+    #expect(ended == 1)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    let lines = try String(contentsOf: log, encoding: .utf8)
+        .split(whereSeparator: \.isNewline)
+        .map(String.init)
+    #expect(lines == [
+        "https://claude.ai/oauth/authorize?state=first&scope=user",
+        "/tmp/not-a-url.txt",
+    ])
+    // The temporary shim directory is removed when the script exits.
+    let shimScript = try String(contentsOf: shimPathFile, encoding: .utf8)
+    let shimDir = URL(fileURLWithPath: shimScript).deletingLastPathComponent()
+    #expect(!FileManager.default.fileExists(atPath: shimDir.path))
+}
