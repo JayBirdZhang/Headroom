@@ -40,3 +40,4 @@ permissions once more, because the certificate changed. Sparkle allows the chang
   copies working when a provider changes its limits. It isn't loaded until there's an update, so launch and idle
   memory stay the same.
 - **1.0.2.** The disk image grows by 0.04 MB for signing in from Settings, service status and the notification when a limit is back. Not timed, as it's a small release.
+- **1.1.0.** Adds Cursor, Copilot and Grok (with Grok session history in schema v3), multi-account support and per-login databases, multi-display watching, ranked dashboard models, and hours-grid details (+0.25 MB DMG, +3 MB idle footprint).
