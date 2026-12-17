@@ -18,15 +18,19 @@ enum TerminalSignIn {
     }
 
     /// Removes itself when it ends, which is how Headroom knows, without asking over and over.
+    /// Leading `NAME=value` words are exported first, so a CLI signs in to another login's folder (ADR 0020).
     static func script(_ command: [String]) -> String {
-        let words = command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        func quoted(_ word: String) -> String { "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let settings = command.prefix { $0.range(of: #"^[A-Z_][A-Z0-9_]*="#, options: .regularExpression) != nil }
+        let words = command.dropFirst(settings.count).map(quoted).joined(separator: " ")
+        let exports = settings.map { "export \(quoted($0))\n" }.joined()
         // A CLI from npm needs the `node` beside it.
         return """
             #!/bin/sh
             trap 'rm -f "$0"' EXIT
             trap 'exit 1' HUP INT TERM
             clear
-            set -- \(words)
+            \(exports)set -- \(words)
             PATH="$PATH:$(dirname "$1")" "$@"
             echo
             echo 'You can close this window.'

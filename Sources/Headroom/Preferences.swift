@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UsageCore
 
 /// How the glance draws each limit.
 enum GlanceLayout: String, CaseIterable, Identifiable {
@@ -47,6 +48,12 @@ final class Preferences {
     var sendsAlerts: Bool { didSet { store?.set(sendsAlerts, forKey: "sendsAlerts") } }
     /// Preferred display ID, or "" to follow the pointer across all connected screens.
     var display: String { didSet { store?.set(display, forKey: "display") } }
+    /// Logins after each provider's first (ADR 0020).
+    var accounts: [Account] { didSet { store?.set(try? JSONEncoder().encode(accounts), forKey: "accounts") } }
+    /// Names the user gave gauges, by id.
+    var gaugeNames: [String: String] { didSet { store?.set(gaugeNames, forKey: "gaugeNames") } }
+    /// One dial per app for all its accounts, instead of one per account.
+    var groupsAccounts: Bool { didSet { store?.set(groupsAccounts, forKey: "groupsAccounts") } }
 
     @ObservationIgnored private var store: UserDefaults?
     /// Snapshots switch everything around and must not save any of it.
@@ -64,6 +71,9 @@ final class Preferences {
         movesPointer = store.object(forKey: "movesPointer") as? Bool ?? true
         sendsAlerts = store.bool(forKey: "sendsAlerts")
         display = store.string(forKey: "display") ?? ""
+        accounts = store.data(forKey: "accounts").flatMap { try? JSONDecoder().decode([Account].self, from: $0) } ?? []
+        gaugeNames = store.dictionary(forKey: "gaugeNames") as? [String: String] ?? [:]
+        groupsAccounts = store.bool(forKey: "groupsAccounts")
     }
 }
 

@@ -1340,7 +1340,7 @@ struct StubUsageProvider: UsageProvider {
     let carried = legacy.gauges(now: now, hidden: ["antigravity"], shown: [], order: [])
     #expect(carried.map(\.id) == ["claude", "gemini"])
 
-    // 6. Glance caps visible gauges at LimitCache.maxVisibleGauges (3).
+    // 6. Glance shows every enabled gauge, up to LimitCache.maxDials, in order.
     let four = [
         makeGauge(id: "a", name: "A"),
         makeGauge(id: "b", name: "B"),
@@ -1350,7 +1350,7 @@ struct StubUsageProvider: UsageProvider {
     prefs.hiddenGauges = []
     prefs.gaugeOrder = ["d", "b", "c", "a"]
     let demoModel = UsageModel(showing: four)
-    #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c"])
+    #expect(demoModel.visibleGauges.map(\.id) == ["d", "b", "c", "a"])
 }
 
 @Test func flexibleWindowsLabelTruthfullyAndNeverStickOnReading() throws {
@@ -1664,12 +1664,13 @@ struct StubUsageProvider: UsageProvider {
 }
 
 @MainActor @Test func oneProviderPartsFormatAndEstimateOnlyForSingleProvider() async throws {
+    // Added logins in Preferences would turn the model split off.
     try await withSettings {
         let prefs = Preferences.shared
         prefs.isTemporary = true
-        let saved = (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder)
-        (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder) = ([], [], [])
-        defer { (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder) = saved }
+        let saved = (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder, prefs.accounts, prefs.groupsAccounts)
+        (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder, prefs.accounts, prefs.groupsAccounts) = ([], [], [], [], false)
+        defer { (prefs.shownGauges, prefs.hiddenGauges, prefs.gaugeOrder, prefs.accounts, prefs.groupsAccounts) = saved }
 
         #expect(Gauge.Part.summary([.init(family: .opus, share: 1)]) == "All Opus")
         #expect(Gauge.Part.summary([.init(family: .sonnet, share: 0.28), .init(family: .opus, share: 0.62), .init(family: .fable, share: 0.10)]) == "Opus 62% · Sonnet 28% · Fable 10%")

@@ -9,7 +9,7 @@ Size is a guess at the work: S is an hour or two, M a day, L several days.
 | # | Feature | Why | Size |
 |---|---|---|---|
 | 12 | **Cursor, GitHub Copilot and Grok** (Done — Beta) | Ported from Tinybar (`6cc9029`) with monthly window labels/alerts, Grok session history in schema v3, and a seventh palette color. Still Beta until tested with real accounts. | M each |
-| 13 | **More than one account** | Work and personal Claude logins are common. One gauge for each, with a name you choose. | L |
+| 13 | **More than one account** (Done) | Done for Claude and Codex (ADR 0020). | L |
 
 ## After that
 

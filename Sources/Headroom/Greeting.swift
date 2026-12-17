@@ -22,7 +22,8 @@ struct Greeting: View {
 
     @MainActor
     static func columns(for gauges: [Gauge]) -> [Column] {
-        Dial.make(gauges).map { dial in
+        // Room for six beside the words.
+        Dial.make(gauges).prefix(6).map { dial in
             let isWeek = dial.window == .week
             let limit = isWeek ? dial.gauge.week : dial.gauge.fiveHour
             return Column(id: dial.id, lit: limit.lit(of: Self.rows), hex: isWeek ? dial.gauge.accent : nil)

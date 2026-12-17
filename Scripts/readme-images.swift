@@ -140,5 +140,7 @@ MainActor.assumeIsolated {
     save(Tile(name: "glance-full-rings-makers"), "glance-warning")
     save(Tile(name: "week-antigravity-rings"), "glance-week")
     save(Tile(name: "one-claude-rings"), "glance-one")
+    save(Tile(name: "accounts-separate-rings"), "glance-accounts")
+    save(Tile(name: "accounts-grouped-rings"), "glance-grouped")
     save(Palettes(), "palettes")
 }

@@ -5,24 +5,54 @@ import UsageCore
 enum HistoryImport {
     private static let flag = "--import-history"
 
+    static var mainStoreURL: URL {
+        ProcessInfo.processInfo.environment["HEADROOM_DB"].map { URL(fileURLWithPath: $0) }
+            ?? Paths.appSupport.appendingPathComponent("usage.sqlite")
+    }
+
     /// Child side: ingest everything, printing "done/total" lines. Called before the app starts.
     static func runChildIfRequested() {
         guard CommandLine.arguments.contains(flag) else { return }
         Task.detached(priority: .utility) {
             do {
-                let path = ProcessInfo.processInfo.environment["HEADROOM_DB"].map { URL(fileURLWithPath: $0) }
-                let store = try path.map { try UsageStore(path: $0) } ?? UsageStore()
-                let report: @Sendable (UsageStore.IngestProgress) -> Void = { p in
-                    print("\(p.filesDone)/\(p.filesTotal)")
-                    fflush(stdout)
+                let main = mainStoreURL
+                let accounts = accounts(in: CommandLine.arguments)
+                UsageStore.removeAccountFiles(beside: main, keeping: Set(accounts.map(\.id)))
+                let totalStores = 1 + accounts.count
+                let scale = 1000
+                let denom = totalStores * scale
+                func report(for storeIndex: Int) -> @Sendable (UsageStore.IngestProgress) -> Void {
+                    let base = storeIndex * scale
+                    return { p in
+                        guard p.filesTotal > 0 else { return }
+                        let part = min(max(p.filesDone, 0), p.filesTotal) * scale / p.filesTotal
+                        print("\(base + part)/\(denom)")
+                        fflush(stdout)
+                    }
                 }
-                _ = try await store.ingestAll(progress: report)
+                let store = try UsageStore(path: main)
+                _ = try await store.ingestAll(progress: report(for: 0))
+                for (offset, account) in accounts.enumerated() {
+                    let accountStore = try UsageStore(path: UsageStore.accountPath(account.id, beside: main))
+                    _ = try await accountStore.ingest(account: account, progress: report(for: offset + 1))
+                }
                 exit(0)
             } catch {
                 exit(1)
             }
         }
         dispatchMain()
+    }
+
+    /// The child's arguments, with the added logins whose history it reads too (ADR 0020).
+    static func arguments(for accounts: [Account]) -> [String] {
+        guard !accounts.isEmpty, let json = try? JSONEncoder().encode(accounts) else { return [flag] }
+        return [flag, "--accounts", String(decoding: json, as: UTF8.self)]
+    }
+
+    static func accounts(in arguments: [String]) -> [Account] {
+        guard let i = arguments.firstIndex(of: "--accounts"), arguments.indices.contains(i + 1) else { return [] }
+        return (try? JSONDecoder().decode([Account].self, from: Data(arguments[i + 1].utf8))) ?? []
     }
 
     static func run(

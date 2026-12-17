@@ -4,20 +4,24 @@ import Foundation
 public struct ClaudeProvider: UsageProvider {
     public let id = ProviderID.claude
     private let session: URLSession
+    /// An added login's config folder (ADR 0020). Nil for the first login.
+    private let folder: URL?
 
-    public init(session: URLSession = .headroom) {
+    public init(session: URLSession = .headroom, folder: URL? = nil) {
         self.session = session
+        self.folder = folder
     }
 
     public func isConfigured() -> Bool {
-        ClaudeCredentials.hasLocalSetup()
+        if let folder { return FileManager.default.fileExists(atPath: folder.path) }
+        return ClaudeCredentials.hasLocalSetup()
     }
 
     public func fetch() async throws -> ProviderSnapshot {
         let creds: ClaudeCredentials
         do {
-            creds = try ClaudeCredentials.load()
-        } catch ProviderError.notConfigured {
+            creds = try folder.map { try ClaudeCredentials.load(folder: $0) } ?? ClaudeCredentials.load()
+        } catch ProviderError.notConfigured where folder == nil {
             if Paths.locateCLI("claude") == nil && !ClaudeCredentials.hasConfigDirectory() {
                 throw ProviderError.notInstalled
             }

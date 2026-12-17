@@ -1,7 +1,7 @@
 # Plan
 
 ## What it shows
-**Glance (hover the notch):** up to 3 apps' primary limit drawn as a ring of 40 lines or 15 blocks
+**Glance (hover the notch):** each app's primary limit drawn as a ring of 40 lines or 15 blocks
 (Rings by default, or Meters in Settings), with the time left until it resets (or how old a stale
 reading is after 30 minutes) and a small mark where steady use would be. Lit segments are white, and
 for the secondary window in the supplier's color. Pointing at one turns it into its secondary limit
@@ -10,6 +10,9 @@ separate allowance. With only one app, its two limits stand side by side (or jus
 and pointing at either colors its lit segments by model with an estimate from this Mac's history. When
 two dials or fewer are shown, the panel narrows around the notch and the Dashboard button becomes an icon.
 By default, Headroom watches every connected display and opens where your pointer is (or you can pin one display in Settings, falling back in clamshell mode).
+Another Claude or Codex login (**Another login** in Settings, then its config folder) gets a dial of its own,
+or with Group accounts on, one dial per app showing all its logins' total, with "×2".
+The glance holds up to 8 dials: from the fourth, smaller dials, four to a row, in the same width.
 Only providers found on this Mac show by default. A sentence appears on top only when a hidden weekly or monthly limit
 is used up or will run out early, and red only means that. Click anywhere for the dashboard, the gear
 for Settings, or the power button to quit.
@@ -21,7 +24,7 @@ and agent time, tool calls and lines changed. Point at a day to see that day; cl
 square of the density grid for its tokens, cost, how often and by which models.
 
 **Settings (the gear, a short window that scrolls):** look (Rings or Meters) and chart (Line or Bars), each drawn in a card, palette, which limits to
-show, their order (drag a row, or hold ⌘ and drag a gauge in the glance), sign-ins and Keychain consent (with **Allow** or clear next steps when a reading fails), alerts, display choice (when multiple displays exist or one is pinned), moving the pointer out
+show, their order (drag a row, or hold ⌘ and drag a gauge in the glance), more logins (once there's a second: rename, remove and Group accounts), sign-ins and Keychain consent (with **Allow** or clear next steps when a reading fails), alerts, display choice (when multiple displays exist or one is pinned), moving the pointer out
 from behind the notch, open at login, updates, and reporting a bug (pre-filled GitHub issue or Google Form, shown
 and editable before opening the browser).
 
@@ -38,6 +41,7 @@ when there's no saved choice and no `limits.json`, and never with `--demo` alone
 | Claude | Claude Code's login, Anthropic's usage endpoint | `~/.claude/projects` |
 | Codex (Beta) | Codex CLI's `~/.codex/auth.json`, ChatGPT's usage endpoint | `~/.codex/sessions` and `archived_sessions` |
 | Gemini app | gemini.google.com's own usage request, signed in through a Google window in the app (or with the browser's login) | not available |
+| Added logins | The same, from the folder you chose | The same, from that folder |
 | Antigravity | `agy login --status` then `agy -p /usage --output-format json` (browser blocked; `agy login` from Settings on request) | conversation databases (desktop, CLI, T3 Code) |
 | Cursor (Beta) | Cursor's `state.vscdb` (`Cursor Safe Storage` Keychain or browser cookie when opted in), `cursor.com/api/usage-summary` | not available |
 | Copilot (Beta) | Copilot CLI `config.json`, editor plugins, or `gh` (when opted in), `copilot_internal/user` | not available |
