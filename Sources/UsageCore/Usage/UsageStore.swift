@@ -112,16 +112,81 @@ public actor UsageStore {
             antigravityRoots: Self.antigravityRoots, grokRoots: Self.grokRoots, progress: progress)
     }
 
+    /// Ingests one added login's logs into this store, leaving every other source untouched (ADR 0020).
+    @discardableResult
+    public func ingest(
+        account: Account,
+        progress: (@Sendable (IngestProgress) -> Void)? = nil) throws -> IngestResult
+    {
+        let roots = account.logRoots
+        return try ingestAll(
+            only: nil,
+            claudeRoots: account.provider == .claude ? roots : [],
+            codexRoots: account.provider == .codex ? roots : [],
+            antigravityRoots: [],
+            progress: progress)
+    }
+
+    private static let sidecarSuffixes = ["", "-wal", "-shm", "-journal"]
+
+    /// An added login's own history database, beside the main one (ADR 0020).
+    public static func accountPath(_ id: String, beside main: URL) -> URL {
+        let stem = main.deletingPathExtension().lastPathComponent
+        return main.deletingLastPathComponent().appendingPathComponent("\(stem)-\(id).sqlite")
+    }
+
+    /// Deletes a SQLite database and its WAL/journal siblings, ignoring any that aren't there.
+    public static func removeFiles(at url: URL) {
+        let fm = FileManager.default
+        for suffix in sidecarSuffixes {
+            try? fm.removeItem(atPath: url.path + suffix)
+        }
+    }
+
+    /// Deletes `<stem>-<id>.sqlite*` files beside `main` whose account id isn't in `ids`.
+    /// Never touches `main` or unrelated files.
+    public static func removeAccountFiles(beside main: URL, keeping ids: Set<String>) {
+        let folder = main.deletingLastPathComponent()
+        let stem = main.deletingPathExtension().lastPathComponent
+        guard !stem.isEmpty, let entries = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        let prefix = stem + "-"
+        let mainName = main.lastPathComponent
+        let fm = FileManager.default
+        for entry in entries {
+            if sidecarSuffixes.contains(where: { entry == mainName + $0 }) { continue }
+            guard let id = accountID(in: entry, prefix: prefix), !ids.contains(id) else { continue }
+            try? fm.removeItem(at: folder.appendingPathComponent(entry))
+        }
+    }
+
+    private static func accountID(in fileName: String, prefix: String) -> String? {
+        guard fileName.hasPrefix(prefix) else { return nil }
+        let rest = fileName.dropFirst(prefix.count)
+        guard let suffix = sidecarSuffixes.first(where: { rest.hasSuffix(".sqlite" + $0) }) else { return nil }
+        let id = rest.dropLast(".sqlite".count + suffix.count)
+        let parts = id.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              ProviderID(rawValue: String(parts[0])) != nil,
+              !parts[1].isEmpty,
+              parts[1].utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 })
+        else { return nil }
+        return String(id)
+    }
+
     @discardableResult
     func ingestAll(
         only: Set<String>?, claudeRoots: [URL], codexRoots: [URL] = [], antigravityRoots: [URL],
         grokRoots: [URL] = [], progress: (@Sendable (IngestProgress) -> Void)? = nil
     ) throws -> IngestResult {
-        var total = try ingestAntigravity(roots: antigravityRoots, only: only, progress: progress)
-        let claude = try ingestClaude(roots: claudeRoots, only: only, progress: progress)
-        total.filesScanned += claude.filesScanned
-        total.bytesRead += claude.bytesRead
-        total.recordsAdded += claude.recordsAdded
+        var total = antigravityRoots.isEmpty
+            ? IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
+            : try ingestAntigravity(roots: antigravityRoots, only: only, progress: progress)
+        if !claudeRoots.isEmpty {
+            let claude = try ingestClaude(roots: claudeRoots, only: only, progress: progress)
+            total.filesScanned += claude.filesScanned
+            total.bytesRead += claude.bytesRead
+            total.recordsAdded += claude.recordsAdded
+        }
         if !codexRoots.isEmpty {
             let codex = try ingestCodex(roots: codexRoots, only: only, progress: progress)
             total.filesScanned += codex.filesScanned
@@ -277,12 +342,15 @@ public actor UsageStore {
     }
 
     /// Reads only bytes appended since the last run of each changed Claude transcript.
+    /// Returns immediately with zero database work when `roots` is empty.
     @discardableResult
     public func ingestClaude(
         roots: [URL] = UsageStore.claudeRoots,
         only: Set<String>? = nil,
         progress: (@Sendable (IngestProgress) -> Void)? = nil) throws -> IngestResult
     {
+        var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
+        guard !roots.isEmpty else { return result }
         var changed: [(String, FileStamp)] = []
         /// The stamps saved for every log, when all of them are checked.
         var knownStamps: [String: FileStamp]?
@@ -303,7 +371,6 @@ public actor UsageStore {
         // Oldest first, so a fork's parent is ingested before the fork when both are new.
         changed = changed.inOrder { $0.1.mtime < $1.1.mtime }
 
-        var result = IngestResult(filesScanned: 0, bytesRead: 0, recordsAdded: 0)
         guard !changed.isEmpty else { return result }
         // A large import touches most of the database in every batch. Holding it all in memory writes
         // each page once per batch instead of each time it's pushed out.

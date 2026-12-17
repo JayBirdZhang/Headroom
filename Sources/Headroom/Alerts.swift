@@ -82,6 +82,20 @@ final class Alerts {
 
     nonisolated private static func backID(_ id: String) -> String { "back.\(id)" }
 
+    /// A removed login's warnings and "is back" notifications go with it (ADR 0020).
+    static func forget(gauge id: String) {
+        let prefix = "\(id)."
+        if var sent = UserDefaults.standard.dictionary(forKey: "alertsSent") as? [String: Date], sent.keys.contains(where: { $0.hasPrefix(prefix) }) {
+            sent = sent.filter { !$0.key.hasPrefix(prefix) }
+            UserDefaults.standard.set(sent, forKey: "alertsSent")
+        }
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            let ids = requests.map(\.identifier).filter { $0.hasPrefix(backID(prefix)) }
+            if !ids.isEmpty { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids) }
+        }
+    }
+
     /// The used-up limits to announce, each with when it resets. Five hours back are no use while the week is
     /// still used up, so only the last of them counts.
     nonisolated static func back(_ gauges: [Gauge], hidden: Set<String> = [], now: Date = Date()) -> [(Limit, Date)] {

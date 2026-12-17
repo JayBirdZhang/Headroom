@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UsageCore
 
 /// Developer tool: `Headroom --snapshot <folder>` draws the views with made-up data and quits.
 /// It reads no logins; `--live` draws the saved readings and totals instead. `--clear` leaves out what's
@@ -150,6 +151,27 @@ enum Snapshot {
             write(glance(samples, layout: layout, drag: drag), to: folder, "reordering-\(layout)")
         }
         preferences.layout = .rings
+        // More than one account (ADR 0020): separate, grouped, many, and where they're listed.
+        let (accounts, accountGauges) = sampleAccounts(now)
+        preferences.accounts = accounts
+        for layout in GlanceLayout.allCases {
+            preferences.layout = layout
+            write(glance(Array(accountGauges.prefix(4)), layout: layout), to: folder, "accounts-four-\(layout)")
+            write(glance(accountGauges.filter { $0.id != "codex-3" }, layout: layout), to: folder, "accounts-separate-\(layout)")
+            write(glance(accountGauges, layout: layout, pointed: "claude-2"), to: folder, "accounts-many-\(layout)")
+            preferences.groupsAccounts = true
+            write(glance(accountGauges, layout: layout), to: folder, "accounts-grouped-\(layout)")
+            write(glance(accountGauges.filter { $0.id.hasPrefix("claude") }, layout: layout), to: folder, "accounts-grouped-one-\(layout)")
+            preferences.groupsAccounts = false
+        }
+        preferences.layout = .rings
+        preferences.groupsAccounts = true
+        let grouped = LimitCache.fitting(accountGauges, grouped: true).filter { $0.count > 0 }.flatMap(\.members)
+        write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month), accounts: grouped), to: folder, "accounts-dashboard")
+        preferences.groupsAccounts = false
+        writeWindow(SettingsView(model: UsageModel(showing: Array(accountGauges.prefix(5)))), to: folder, "accounts-settings")
+        write(glance(accountGauges, layout: .meters, isGreeting: true), to: folder, "accounts-greeting")
+        preferences.accounts = []
         // Unnotched display (narrower) and wider 200 pt Air notch.
         write(glance([sampleGauges(now)[0]], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-no-notch-rings")
         write(glance([sampleGauges(now)[0]], layout: .rings, notch: CGSize(width: 200, height: 32)), to: folder, "one-air-notch-rings")
@@ -270,6 +292,32 @@ enum Snapshot {
         gauges[2].fiveHour.used = 0.003
         gauges[2].week.used = 1
         return gauges
+    }
+
+    /// Two Claude logins, three Codex ones, and Antigravity.
+    private static func sampleAccounts(_ now: Date) -> ([Account], [Gauge]) {
+        let samples = sampleGauges(now)
+        func account(_ base: Gauge, _ id: String, _ name: String, fiveHour: Double, week: Double, resetIn: Double, pace: Double) -> Gauge {
+            var gauge = base
+            (gauge.id, gauge.name, gauge.parts, gauge.weekParts) = (id, name, [], [])
+            gauge.fiveHour = Limit(id: "\(id).session", name: name, window: .fiveHour, used: fiveHour, pace: pace, resetsAt: now + resetIn)
+            gauge.week = Limit(id: "\(id).weekly", name: name, window: .week, used: week, pace: 0.4, resetsAt: now + 4 * 86400)
+            return gauge
+        }
+        let accounts = [
+            Account(id: "claude-2", provider: .claude, folder: NSHomeDirectory() + "/.claude-home"),
+            Account(id: "codex-2", provider: .codex, folder: NSHomeDirectory() + "/.codex-work"),
+            Account(id: "codex-3", provider: .codex, folder: NSHomeDirectory() + "/.codex-side"),
+        ]
+        let gauges = [
+            account(samples[0], "claude", "Claude", fiveHour: 0.62, week: 0.31, resetIn: 2 * 3600, pace: 0.6),
+            account(samples[0], "claude-2", "Claude Home", fiveHour: 0.18, week: 0.72, resetIn: 4 * 3600, pace: 0.2),
+            account(samples[0], "codex", "Codex", fiveHour: 0.05, week: 0.12, resetIn: 3 * 3600 + 1200, pace: 0.35),
+            account(samples[0], "codex-2", "Codex Work", fiveHour: 0.81, week: 0.44, resetIn: 50 * 60, pace: 0.83),
+            samples[2],
+            account(samples[0], "codex-3", "Codex 3", fiveHour: 0.33, week: 0.2, resetIn: 90 * 60, pace: 0.7),
+        ]
+        return (accounts, gauges)
     }
 
     private static func oneProviderGauges(_ now: Date) -> [(String, Gauge)] {
