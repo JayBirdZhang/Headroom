@@ -559,7 +559,7 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     let scale: CGFloat = 2
 
     do {
-        preferences.palette = .catppuccin
+        preferences.palette = .tokyoNight
 
         let state = GlanceState()
         state.notch = notch
@@ -789,10 +789,10 @@ private func compareGreetingPixels(appKit: CGImage, swiftUI: CGImage, notchHeigh
     #expect(HeatGrid(days: data.days, only: nil) == HeatGrid(days: data.days, only: nil))
     #expect(HeatGrid(days: data.days, only: nil) != HeatGrid(days: data.days, only: .opus))
 
-    // Canvas renders cleanly both idle and with a pointed edge cell (row 0, col 23).
+    // Draws cleanly both idle and with a pointed edge cell (row 0, col 23).
     let prefs = Preferences.shared
     prefs.isTemporary = true
-    prefs.palette = .catppuccin
+    prefs.palette = .tokyoNight
     let idleRenderer = ImageRenderer(content: HeatGrid(days: data.days, only: nil).frame(width: 536).environment(\.colorScheme, .dark))
     idleRenderer.scale = 2
     let idleImage = try #require(idleRenderer.cgImage)
@@ -1325,6 +1325,14 @@ struct StubUsageProvider: UsageProvider {
     #expect(model.visibleGauges.map(\.id) == ["antigravity"])
     #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
 
+    // Removing goes further than off: out of the list while it's still found, until it's added back.
+    defer { Preferences.shared.removedGauges = [] }
+    model.remove(claudeSource)
+    model.detectProviders()
+    #expect(model.foundSources.map(\.id) == ["antigravity"])
+    #expect(model.visibleGauges.map(\.id) == ["antigravity"])
+    #expect(model.sourcesToAdd.contains { $0.id == "claude" })
+
     // 4. Reordering swaps within foundSources and updates visibleGauges order.
     model.setProviderEnabled(claudeSource, true)
     #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
@@ -1655,6 +1663,14 @@ struct StubUsageProvider: UsageProvider {
     #expect(GlanceView.pointed(at: CGPoint(x: mixedWidth - 80, y: middle), gauges: mixed, width: mixedWidth) == nil)
     #expect(GlanceView.gauge(at: CGPoint(x: mixedWidth - 80, y: middle), gauges: mixed, width: mixedWidth)?.id == "gemini")
 
+    // Only the graphic reacts. Its name, its time and the gap to the next one don't, but still belong to the gauge.
+    for x in [80, mixedWidth - 80] {
+        #expect(GlanceView.pointed(at: CGPoint(x: x, y: 30), gauges: mixed, width: mixedWidth) == nil)
+        #expect(GlanceView.gauge(at: CGPoint(x: x, y: 30), gauges: mixed, width: mixedWidth) != nil)
+    }
+    #expect(GlanceView.pointed(at: CGPoint(x: mixedWidth / 2 - 4, y: middle), gauges: mixed, width: mixedWidth) == nil)
+    #expect(GlanceView.pointed(at: CGPoint(x: pairLeft + 67, y: 30), gauges: [claude], width: narrow) == nil)
+
     // Top bar targets match the icon Dashboard button in narrow mode and the text button in wide mode.
     let iconRange = GlanceView.dashboardRange(width: narrow, isNarrow: true)
     #expect(GlanceView.target(at: CGPoint(x: (iconRange.lowerBound + iconRange.upperBound) / 2, y: 16), width: narrow, notchHeight: 32, isNarrow: true) == .dashboard)
@@ -1886,4 +1902,159 @@ struct StubUsageProvider: UsageProvider {
         for _ in 0..<200 where !fetched.called { try await Task.sleep(for: .milliseconds(10)) }
         #expect(fetched.called)
     }
+}
+
+/// Where the graphics are drawn has to be where they react: the lit and unlit tiles are the only thing that reaches
+/// their top and bottom, and everything under them is text.
+@MainActor @Test func graphicsReactWhereTheyAreDrawn() {
+    let samples = Snapshot.sampleGauges(Date())
+    let wide = GlanceView.width(for: samples), column = (wide - 2 * GlanceView.padding) / 3
+    for i in 0..<3 {
+        let x = GlanceView.padding + (CGFloat(i) + 0.5) * column
+        #expect(GlanceView.isOnGraphic(CGPoint(x: x, y: 156), gauges: samples, width: wide))
+        #expect(GlanceView.isOnGraphic(CGPoint(x: x, y: 52), gauges: samples, width: wide))
+        #expect(!GlanceView.isOnGraphic(CGPoint(x: x, y: 157), gauges: samples, width: wide))
+        #expect(!GlanceView.isOnGraphic(CGPoint(x: x, y: 51), gauges: samples, width: wide))
+        #expect(!GlanceView.isOnGraphic(CGPoint(x: x + 56, y: 100), gauges: samples, width: wide))
+    }
+    // Three above two.
+    let five = (1...5).map { makeGauge(id: $0 == 1 ? "claude" : "claude-\($0)", name: "C\($0)") }
+    let rows = DialGrid.rowHeight + DialGrid.rowGap, text = DialGrid.bottom + 10
+    for (index, x, up) in [(0, wide / 2 - DialGrid.pitch, rows), (2, wide / 2 + DialGrid.pitch, rows), (3, wide / 2 - DialGrid.pitch / 2, 0), (4, wide / 2 + DialGrid.pitch / 2, 0)] {
+        let top = DialGrid.bottom + DialGrid.rowHeight + up
+        #expect(GlanceView.pointed(at: CGPoint(x: x, y: top - 1), gauges: five, width: wide) == five[index].id)
+        #expect(GlanceView.pointed(at: CGPoint(x: x, y: top - GaugeGraphic.size + 1), gauges: five, width: wide) == five[index].id)
+        #expect(GlanceView.pointed(at: CGPoint(x: x, y: text + up), gauges: five, width: wide) == nil)
+        #expect(GlanceView.dial(at: CGPoint(x: x, y: text + up), gauges: five, width: wide)?.gauge.id == five[index].id)
+    }
+}
+
+@MainActor @Test func onlyTheNotchOpensAClosingGlance() {
+    let closed = CGRect(x: 663, y: 950, width: 185, height: 32)
+    #expect(NotchController.isOnNotch(CGPoint(x: 755, y: 982), closed: closed))
+    #expect(NotchController.isOnNotch(CGPoint(x: 663, y: 950), closed: closed))
+    // Where the open panel was: beside the notch, over the menu bar, and under it.
+    for point in [CGPoint(x: 600, y: 970), CGPoint(x: 900, y: 982), CGPoint(x: 755, y: 900)] {
+        #expect(!NotchController.isOnNotch(point, closed: closed))
+        #expect(!NotchController.comesBack(point, closed: closed, bar: 32, isClosing: true))
+    }
+    // Still open, it stays for a pointer that slipped off below the menu bar, not for one beside the notch.
+    #expect(NotchController.comesBack(CGPoint(x: 600, y: 900), closed: closed, bar: 32, isClosing: false))
+    #expect(!NotchController.comesBack(CGPoint(x: 600, y: 970), closed: closed, bar: 32, isClosing: false))
+    for isClosing in [true, false] { #expect(NotchController.comesBack(CGPoint(x: 755, y: 982), closed: closed, bar: 32, isClosing: isClosing)) }
+    // On its way along the menu bar, or there to stay.
+    #expect(NotchController.isCrossing(from: CGPoint(x: 670, y: 980), to: CGPoint(x: 710, y: 978)))
+    #expect(NotchController.isCrossing(from: CGPoint(x: 840, y: 980), to: CGPoint(x: 800, y: 980)))
+    #expect(!NotchController.isCrossing(from: CGPoint(x: 750, y: 960), to: CGPoint(x: 760, y: 982)))
+}
+
+@MainActor @Test func droppedPalettesBecomeTokyoNight() throws {
+    let name = "palette-\(UUID().uuidString)", store = try #require(UserDefaults(suiteName: name))
+    defer { store.removePersistentDomain(forName: name) }
+    #expect(Preferences(store: store).palette == .makers)
+    for dropped in ["catppuccin", "apple"] {
+        store.set(dropped, forKey: "palette")
+        #expect(Preferences(store: store).palette == .tokyoNight)
+    }
+    store.set("lagoon", forKey: "palette")
+    #expect(Preferences(store: store).palette == .lagoon)
+}
+
+/// The first and last columns and rows with anything drawn in them, at twice the size.
+@MainActor private func ink(_ view: some View) throws -> [Int] {
+    let renderer = ImageRenderer(content: view.foregroundStyle(.white).padding(20))
+    renderer.scale = 2
+    let image = try #require(renderer.cgImage), width = image.width, height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height)
+    let context = try #require(CGContext(
+        data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let lit = pixels.indices.filter { pixels[$0] > 60 }
+    let columns = lit.map { $0 % width }, rows = lit.map { $0 / width }
+    return [width, height, try #require(columns.min()), try #require(columns.max()), try #require(rows.min()), try #require(rows.max())]
+}
+
+@MainActor @Test func aRollingNumberSettlesWhereItStands() throws {
+    for text in ["62%", "100%", "$774.11", "$7,067.69", "1.7B"] {
+        let digits = text.reversed().compactMap(\.wholeNumberValue).map(Double.init)
+        func number(_ off: Double) -> some View {
+            Odometer(text: text, font: .figure(42), digits: Steps(digits.map { $0 == 9 ? $0 - off : $0 + off }))
+        }
+        let resting = try ink(number(0)), rolling = try ink(number(0.002))
+        for (a, b) in zip(resting, rolling) { #expect(abs(a - b) <= 1, "\(text): \(resting) \(rolling)") }
+    }
+}
+
+@MainActor @Observable private final class ChangingNumber { var text = "62%" }
+private struct ChangingNumberView: View {
+    var number: ChangingNumber
+    /// Inside another animation, as in the glance.
+    var body: some View {
+        VStack { RollingText(number.text, font: .figure(42)).foregroundStyle(.white) }
+            .animation(.easeOut(duration: 0.22), value: number.text).padding(20).background(.black)
+    }
+}
+
+/// Digits only ever slide: swapping one view for another would fade them instead. The window never goes on screen.
+@MainActor @Test func aNumberSlidesWithoutFading() async throws {
+    let number = ChangingNumber(), host = NSHostingView(rootView: ChangingNumberView(number: number))
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    func frame() throws -> [UInt8] {
+        host.layoutSubtreeIfNeeded()
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let drawn = try #require(image.cgImage)
+        var pixels = [UInt8](repeating: 0, count: drawn.width * drawn.height)
+        let context = try #require(CGContext(
+            data: &pixels, width: drawn.width, height: drawn.height, bitsPerComponent: 8, bytesPerRow: drawn.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(drawn, in: CGRect(x: 0, y: 0, width: drawn.width, height: drawn.height))
+        return pixels
+    }
+    try await Task.sleep(for: .milliseconds(50))
+    let before = try frame()
+    number.text = "25%"
+    func opacities(_ layer: CALayer) -> [Float] { [layer.opacity] + (layer.sublayers ?? []).flatMap(opacities) }
+    var between: [[UInt8]] = []
+    let start = ContinuousClock.now
+    while ContinuousClock.now - start < .milliseconds(500) {
+        try await Task.sleep(for: .milliseconds(12))
+        let next = try frame()
+        if next != before, next != between.last { between.append(next) }
+        #expect(try #require(host.layer.map(opacities)).allSatisfy { $0 == 0 || $0 == 1 })
+    }
+    #expect(between.count > 3)
+}
+
+/// The accounts to add slide out of "Add" to the left, the nearest first, and all six fit on the row. The window never goes on screen.
+@MainActor @Test func accountsToAddSlideOutOfTheButton() throws {
+    let choices = [ProviderID.claude, .codex, .gemini, .antigravity, .copilot, .grok].map { AddRow.Choice(provider: $0, name: $0.displayName, label: $0.displayName) {} }
+    let width = 496
+    /// The columns with something bright in them, with the row this far open.
+    func lit(_ progress: Double) throws -> [Int] {
+        let host = NSHostingView(rootView: AddRow(choices: choices, progress: progress) {}.foregroundStyle(.white).frame(width: CGFloat(width)).background(.black))
+        host.frame = CGRect(x: 0, y: 0, width: width, height: 36)
+        host.layoutSubtreeIfNeeded()
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let drawn = try #require(image.cgImage)
+        var pixels = [UInt8](repeating: 0, count: width * 36)
+        let context = try #require(CGContext(
+            data: &pixels, width: width, height: 36, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(drawn, in: CGRect(x: 0, y: 0, width: width, height: 36))
+        return (0 ..< width).filter { x in (0 ..< 36).contains { pixels[$0 * width + x] > 50 } }
+    }
+    let closed = try lit(0), early = try lit(0.4), later = try lit(0.7), open = try lit(1)
+    // The words on the left and the button on the right, and nothing between them.
+    #expect(closed.contains { $0 < 90 } && !closed.contains { (110 ..< 430).contains($0) })
+    let edges = try [early, later, open].map { try #require($0.first) }
+    print("left edges: \(edges)")
+    #expect(edges[0] > edges[1] && edges[1] > edges[2])
+    // None is cut off.
+    #expect(edges[2] >= 1)
 }

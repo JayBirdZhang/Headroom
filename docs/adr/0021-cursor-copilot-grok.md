@@ -6,6 +6,10 @@ Headroom 1.1 adds **Cursor**, **GitHub Copilot** and **Grok** (Roadmap #12). Cop
 
 ## Cursor
 
+Cursor became the **Grok Build** desktop app on 30 November 2026 ([announcement](https://grok.com/news/cursor-is-now-grok-build)), and the Grok CLI and Cursor's CLI became [one Grok Build CLI](https://docs.grok.com/build/whats-new). New customers have one weekly limit, shared with Grok. [Older Cursor plans](https://docs.grok.com/build/agents-window/account/pricing/legacy-cursor-plans) keep monthly limits of their own.
+
+So Headroom has one name, **Grok Build**, with the cube logo both products now use. Settings offers it once, and it reads the CLI's login (`grok`). An older plan's login in Cursor's app (`cursor`) is still found by itself. It's called Grok Build too when it's the only one, and "Cursor plan" when both are here, as they are two separate limits. The ids stay, so saved order and settings carry on. Someone whose older plan is only signed in in a browser can't turn it on from Settings any more, unless they had already. Whether `cursor.com` still answers after moving to the new subscription, and whether the app's data folder moves, isn't documented and is untested.
+
 - **Local login first:** Cursor (an Electron/VS Code fork) writes `cursorAuth/accessToken` in `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` (`ItemTable`). Headroom copies the database and any `-wal` sidecar to a temporary directory before opening SQLite read-only (`CredentialDatabase.read(..., cloneFirst: true)`).
 - **Stat-cached detection:** `isConfigured()` caches `stat()` signatures of both `state.vscdb` and `state.vscdb-wal` per path so repeated scans don't re-clone SQLite unless a file changed, and `refreshLimits` skips re-probing already-detected Cursor on glance opens and unrelated targeted polls.
 - **Explicit Keychain consent:** encrypted values (`cursor-safe-storage:v1:`) are left untouched by automatic detection and background refreshes (`needsConsent` -> **Allow** in Settings). Decryption via `Cursor Safe Storage` and browser cookie fallback (`WorkosCursorSessionToken` on `cursor.com`) run only after the user enables Cursor or clicks **Allow** (ADR 0005).
@@ -30,4 +34,4 @@ Headroom 1.1 adds **Cursor**, **GitHub Copilot** and **Grok** (Roadmap #12). Cop
 ## Monthly windows and palettes
 
 - **Flexible monthly windows:** `LimitWindow.monthSeconds(endingAt:)` measures the exact calendar month ending at reset. Single monthly windows (Cursor, Copilot Paid, Grok Monthly) label `"Month"`; multi-window plans such as Copilot Free keep `"Chat"` and `"Completions"`. Monthly and multi-day windows share `.week` pace, alert, and expiry semantics, switching reset dates from weekdays to `"on <Month Day>"` once 7 or more days away so weekday names never repeat ambiguously.
-- **Seventh color (`ModelFamily.grok` / `Maker.xai`):** every palette gains a seventh color (`0xD88490` in Lagoon, `0x6C8448` in Orchid), verified with the existing CIE ΔE2000 color-blind separation tests.
+- **Seventh color (`ModelFamily.grok` / `Maker.xai`):** every palette gains a seventh color (`0xD38A94` in Lagoon since it was softened in 1.2.0, `0x6C8448` in Orchid), verified with the existing CIE ΔE2000 color-blind separation tests.

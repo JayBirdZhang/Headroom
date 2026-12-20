@@ -15,6 +15,8 @@ An added account reads only its own folder's file and its own Keychain items. It
 
 Some older Claude Code versions shared one Keychain item between folders. An added folder from one of them has no item of its own, so its gauge says "Sign in" until Claude Code signs in there again. That needs checking with real logins.
 
+**Gemini** has no CLI folder. Its first login is already a Google sign-in of Headroom's own (ADR 0005), so a second one is the same window again, with its cookies in `gemini-2/gemini-session.json` in Headroom's folder: readable by the user alone, left out of backups, and deleted with **Remove**. The email tells the logins apart and stops one from being added twice. Only the first can use the browser's login instead.
+
 ## What's read, and what isn't
 
 Logins stay read-only (ADR 0001). Adding an account adds no new kind of read: the same file, the same `security find-generic-password`, the same usage request, for one more folder. Finding accounts stays `stat()`-only (ADR 0018). Headroom never writes to the folder.
@@ -27,7 +29,7 @@ History from an added folder (Claude's `projects`, Codex's `sessions` and `archi
 
 The first account keeps its provider's name and its ids (`claude`, `claude.session`), so saved order, hidden gauges and alerts carry on. An added one gets an id like `claude-2`.
 
-The default name is short: the folder's own name when it's a word of up to 8 letters (`~/.claude-work` → "Claude Work"), otherwise "Claude 2". Never an email: it doesn't fit a dial, and Headroom doesn't keep one. Any account can be renamed. Bug reports name the provider and a number, never an account name or folder.
+The default name is short: the folder's own name when it's a word of up to 8 letters (`~/.claude-work` → "Claude Work"), otherwise "Claude 2". Never an email: it doesn't fit a dial, and Headroom doesn't keep one. Any row can be renamed, in place: double-click its name, or right-click it. An empty name goes back to the default. Bug reports name the provider and a number, never an account name or folder.
 
 ## Grouped or separate
 
@@ -35,14 +37,15 @@ Separate is the default: one dial per account. Grouped shows one dial per app, n
 
 ## A glance that stays small
 
-The glance shows every enabled dial, up to 8, in order. Up to three keep their size. Four or more get smaller dials, four to a row, in two rows at most, inside the same 400-point width. Holding ⌘ to drag works in one row only; Settings can always reorder.
+The glance shows every enabled dial, up to 8, in order. They are all the same size, four to a row, in two rows at most. Dials used to shrink from the fourth on, to stay inside 400 points, but one more provider made all of them look different. So a row of four widens the panel by one column, to 524 points, and a fifth dial starts a second row. Holding ⌘ to drag works in one row only; Settings can always reorder.
 
 ## Left out
 
-- **Gemini app:** the app keeps one Google session of its own (ADR 0005). A second one means a second set of Google cookies on disk, which isn't worth it yet.
-- **Antigravity:** read through `agy`, which keeps one login and has no documented setting for another folder. Running it with another `HOME` could make it write there.
+- **Antigravity:** it keeps one Google login at a time, and tools that switch accounts do it by writing another login over it, which Headroom never does. It's read through `agy`, which keeps one login and has no documented setting for another folder. Running it with another `HOME` could make it write there.
 - **Cursor:** one desktop app (`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`) and one browser cookie (`cursor.com`), with no config folder for a second login.
 
 ## Adding one
 
-Someone with Claude, Codex, Copilot or Grok found sees one line in Settings: **Another login** with a "+ Claude", "+ Codex", "+ Copilot" or "+ Grok" button for each one that's found. Once a provider has two accounts, their rows get a menu to rename and remove, and Settings shows the Group switch.
+Someone with Claude, Codex, Gemini, Copilot or Grok Build found sees one line in Settings: **Add an account**. **Add** opens into a small button for each app that wasn't found on this Mac and for another login of each that was, sliding out of it along the same row.
+
+Every row has a switch and a **Remove** button, which asks first, in the row itself. The switch hides a dial and always keeps its row, even for a provider that was added by hand and never found. A click on the name does nothing, as it may be the start of a drag or a double-click. **Remove** takes the row away and puts the provider back under **Add**, where it stays even if its login is still found. It never touches another app's login; it deletes only what's Headroom's own, an added login's history and a Gemini sign-in. A right-click offers **Rename** and **Remove** as well. ⌘Z brings a removed login back, with its place, name and history, until Settings closes, and ⇧⌘Z removes it again. A Gemini sign-in still leaves the disk at once and waits in memory only. An added login's history is deleted when Settings closes or the app quits, or at the next launch if it ended some other way. Once a provider has two accounts, Settings shows the Group switch.

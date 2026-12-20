@@ -153,7 +153,7 @@ public enum Paths {
         ]
         let t3Base = home.appendingPathComponent(".t3/userdata/providers/antigravity", isDirectory: true)
         if let entries = try? FileManager.default.contentsOfDirectory(atPath: t3Base.path) {
-            for entry in entries.sorted() {
+            for entry in entries.inOrder(<) {
                 candidates.append(
                     t3Base.appendingPathComponent(entry, isDirectory: true)
                         .appendingPathComponent("antigravity-acp/conversations", isDirectory: true))

@@ -24,11 +24,17 @@ import Testing
     #expect(drag.shift(of: "gone") == 0)
 }
 
+private struct UndoProbe: View {
+    var tell: (UndoManager?) -> Void
+    @Environment(\.undoManager) private var undoManager
+    var body: some View { Color.clear.onAppear { tell(undoManager) }.onChange(of: undoManager) { tell($1) } }
+}
+
 @MainActor struct Dragging {
-    private func event(_ type: NSEvent.EventType, _ point: CGPoint, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+    private func event(_ type: NSEvent.EventType, _ point: CGPoint, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1, in window: NSWindow) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: 1))
+            eventNumber: 0, clickCount: clicks, pressure: 1))
     }
 
     /// Three apps in their usual order.
@@ -99,6 +105,46 @@ import Testing
         controller.close()
     }
 
+    @Test func commandZInSettingsBringsARemovedRowBackAndAClickElsewhereKeepsAName() async throws {
+        try await withThree { model in
+            let preferences = Preferences.shared, saved = (preferences.removedGauges, preferences.gaugeNames, preferences.shownGauges)
+            defer { (preferences.removedGauges, preferences.gaugeNames, preferences.shownGauges) = saved }
+            var given: UndoManager?
+            let host = NSHostingView(rootView: SettingsView(model: model).background { UndoProbe { given = $0 } })
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            @MainActor func all<V: NSView>(_ type: V.Type, _ view: NSView) -> [V] { (view as? V).map { [$0] } ?? view.subviews.flatMap { all(type, $0) } }
+            // Views are given the window's own, which is the one ⌘Z reaches.
+            try await until { given != nil }
+            #expect(given != nil && given === window.undoManager)
+            SettingsView.remove(try #require(model.foundSources.first { $0.id == "gemini" }), from: model, undo: given)
+            #expect(model.foundSources.map(\.id) == ["claude", "antigravity"])
+            // What the menu's ⌘Z sends.
+            #expect(window.tryToPerform(Selector(("undo:")), with: nil))
+            try await until { model.foundSources.count == 3 }
+            #expect(model.foundSources.map(\.id) == ["claude", "gemini", "antigravity"])
+            // Again, and back once more.
+            #expect(window.tryToPerform(Selector(("redo:")), with: nil))
+            #expect(model.foundSources.map(\.id) == ["claude", "antigravity"] && given?.canRedo == false)
+            #expect(window.tryToPerform(Selector(("undo:")), with: nil))
+            #expect(model.foundSources.map(\.id) == ["claude", "gemini", "antigravity"] && given?.canRedo == true)
+
+            try await until { all(DragArea.Area.self, host).count == 3 }
+            try #require(all(DragArea.Area.self, host).first).doubleClick()
+            try await until { !all(ClickOutside.Area.self, host).isEmpty }
+            let field = try #require(all(ClickOutside.Area.self, host).first)
+            field.clicked(try event(.leftMouseDown, field.convert(CGPoint(x: 4, y: 4), to: nil), in: window))
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(!all(ClickOutside.Area.self, host).isEmpty)
+            field.clicked(try event(.leftMouseDown, CGPoint(x: 2, y: 2), in: window))
+            try await until { all(ClickOutside.Area.self, host).isEmpty }
+            #expect(all(ClickOutside.Area.self, host).isEmpty)
+            window.close()
+        }
+    }
+
     @Test func draggingARowInSettingsReordersItWithoutMovingTheWindow() async throws {
         try await withThree { model in
             let host = NSHostingView(rootView: SettingsView(model: model))
@@ -108,8 +154,8 @@ import Testing
             host.layoutSubtreeIfNeeded()
             @MainActor func areas(_ view: NSView) -> [DragArea.Area] { (view as? DragArea.Area).map { [$0] } ?? view.subviews.flatMap(areas) }
             let found = areas(host).map { (area: $0, frame: $0.convert($0.bounds, to: nil)) }.sorted { ($0.frame.midY, -$0.frame.minX) > ($1.frame.midY, -$1.frame.minX) }
-            // A name and a grip on each of three rows.
-            #expect(found.count == 6)
+            // The name on each of three rows.
+            try #require(found.count == 3)
             #expect(found.allSatisfy { $0.frame.height >= 36 })
             let start = CGPoint(x: found[0].frame.midX, y: found[0].frame.midY)
             let row = try #require(host.hitTest(start))
@@ -122,13 +168,18 @@ import Testing
             row.mouseUp(with: try event(.leftMouseUp, CGPoint(x: start.x, y: start.y - 60), in: window))
             try await until { model.foundSources.map(\.id) == ["gemini", "claude", "antigravity"] }
             #expect(model.foundSources.map(\.id) == ["gemini", "claude", "antigravity"])
-            // A drag isn't a click, which still switches it off.
-            #expect(model.visibleGauges.count == 3)
-            let other = found[4].area
+            // Neither a drag nor a click on a name switches anything. Two clicks rename it, and so does its menu.
+            let other = found[2].area
             let point = other.convert(CGPoint(x: other.bounds.midX, y: other.bounds.midY), to: nil)
             other.mouseDown(with: try event(.leftMouseDown, point, in: window))
             other.mouseUp(with: try event(.leftMouseUp, point, in: window))
-            #expect(model.visibleGauges.map(\.id) == ["gemini", "claude"])
+            #expect(model.visibleGauges.count == 3 && areas(host).count == 3)
+            let menu = try #require(other.menu(for: try event(.rightMouseDown, point, in: window)))
+            #expect(menu.items.map(\.title) == ["Rename", "Remove"])
+            other.mouseUp(with: try event(.leftMouseUp, point, clicks: 2, in: window))
+            // The name is a field now, so nothing covers it.
+            try await until { areas(host).count == 2 }
+            #expect(areas(host).count == 2 && model.visibleGauges.count == 3)
             window.close()
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A provider's login after its first, kept by its CLI in a config folder of its own (ADR 0020).
-public struct Account: Codable, Sendable, Hashable, Identifiable {
+public struct Account: Codable, Sendable, Equatable, Identifiable {
     /// The gauge's id: the provider and a number, such as "claude-2". The first login keeps "claude".
     public var id: String
     public var provider: ProviderID
@@ -22,7 +22,14 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
         .grok: "GROK_HOME",
     ]
 
-    public static func supports(_ provider: ProviderID) -> Bool { folderVariables[provider] != nil }
+    /// Gemini's is a sign-in of Headroom's own, so its folder is Headroom's too.
+    public static func supports(_ provider: ProviderID) -> Bool { provider == .gemini || folderVariables[provider] != nil }
+
+    /// Another Gemini login, which no CLI keeps a folder for.
+    public static func gemini(after accounts: [Account], in support: URL = Paths.appSupport) -> Account {
+        let id = nextID(for: .gemini, after: accounts)
+        return Account(id: id, provider: .gemini, folder: support.appendingPathComponent(id, isDirectory: true).path)
+    }
 
     public var folderURL: URL { URL(fileURLWithPath: folder, isDirectory: true) }
 
@@ -94,6 +101,7 @@ public struct Account: Codable, Sendable, Hashable, Identifiable {
         case .codex: return CodexProvider(session: session, authFile: folderURL.appendingPathComponent("auth.json"))
         case .copilot: return CopilotProvider(folder: folderURL, session: session)
         case .grok: return GrokProvider(folder: folderURL, session: session)
+        case .gemini: return GeminiSessionProvider(urls: session, file: GeminiSession.file(of: self))
         default: return nil
         }
     }

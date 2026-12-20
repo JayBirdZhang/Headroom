@@ -11,7 +11,7 @@ import Foundation
 ///   every line whose timestamp is not after the fork's `session_meta` timestamp belongs to the parent;
 /// - rewrite replay: when a file is rewritten in place, lines up to `replayThrough` are replayed
 ///   only to rebuild model/total context without counting tokens or activity again.
-public struct CodexLogParser: Sendable, Codable, Equatable {
+public struct CodexLogParser: Sendable, Equatable {
     public private(set) var model: String?
     private var forkInstant: Date?
     private var lastTotal: [Int64]?

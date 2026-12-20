@@ -101,7 +101,7 @@ struct DashboardView: View {
         let hour = openDay == nil ? nil : pointedHour
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 10) {
-                RollingText(measure.text(hour.map { measure.of(total, hour: $0) } ?? measure.of(total))).font(.figure(42))
+                RollingText(measure.text(hour.map { measure.of(total, hour: $0) } ?? measure.of(total)), font: .figure(42))
                 Spacer()
                 Segments(options: Measure.allCases, chosen: $preferences.measure, name: \.name)
                 Segments(options: DashboardRange.allCases, chosen: $range, name: \.label)
@@ -273,7 +273,7 @@ struct Stat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            RollingText(value).font(.figure(20))
+            RollingText(value, font: .figure(20))
             HStack(spacing: 8) {
                 Text(label).foregroundStyle(Surface.secondary)
                 if added + removed > 0 {
@@ -356,15 +356,28 @@ struct SegmentBar: View, Animatable {
     }
 
     var body: some View {
+        let count = Self.count
+        let lit = share > 0 ? max(Int((share * Double(count)).rounded()), 1) : 0
         let unlit = Surface.unlit
-        Canvas { context, size in
-            let step = (size.width + 1.5) / CGFloat(Self.count)
-            let tileWidth = step - 1.5
-            let lit = share > 0 ? max(Int((share * Double(Self.count)).rounded()), 1) : 0
-            for i in 0..<Self.count {
-                context.fill(Path(tile: CGRect(x: CGFloat(i) * step, y: 0, width: tileWidth, height: size.height)), with: .color(i < lit ? color : unlit))
-            }
+        ZStack {
+            DrawnShape { rect in
+                let step = (rect.width + 1.5) / CGFloat(count), tileWidth = step - 1.5
+                var path = Path()
+                for i in lit..<count {
+                    path.addTile(CGRect(x: CGFloat(i) * step, y: 0, width: tileWidth, height: rect.height))
+                }
+                return path
+            }.fill(unlit)
+            DrawnShape { rect in
+                let step = (rect.width + 1.5) / CGFloat(count), tileWidth = step - 1.5
+                var path = Path()
+                for i in 0..<min(lit, count) {
+                    path.addTile(CGRect(x: CGFloat(i) * step, y: 0, width: tileWidth, height: rect.height))
+                }
+                return path
+            }.fill(color)
         }
+        .transaction { $0.animation = nil }
     }
 }
 
@@ -424,7 +437,7 @@ struct ModelList: View {
                 Tile().fill(color).frame(width: 9, height: 9)
                 Text(family.name)
                 Spacer()
-                RollingText(text).monospacedDigit().foregroundStyle(Surface.secondary)
+                RollingText(text, font: .monospacedDigitSystemFont(ofSize: 13, weight: .regular)).foregroundStyle(Surface.secondary)
             }
             SegmentBar(share: share, color: color).frame(height: 5)
         }

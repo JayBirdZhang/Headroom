@@ -143,13 +143,10 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(UsageModel.moving(app: "claude", to: "claude", in: ids) == ids)
 }
 
-@MainActor @Test func manyDialsGetSmallerInEvenRows() {
+@MainActor @Test func dialsKeepTheirSizeInEvenRows() {
     #expect((0...8).map { DialGrid(count: $0).rows } == [[], [1], [2], [3], [4], [3, 2], [3, 3], [4, 3], [4, 4]])
-    #expect(!DialGrid(count: 3).isCompact)
-    #expect(DialGrid(count: 4).isCompact)
     #expect(DialGrid(count: 6).ranges == [0..<3, 3..<6])
 
-    // Two rows inside the same 400 points.
     let grid = DialGrid(count: 5), width = GlanceView.width
     let bottomRow = DialGrid.bottom + DialGrid.rowHeight / 2
     let topRow = bottomRow + DialGrid.rowHeight + DialGrid.rowGap
@@ -160,15 +157,16 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(grid.index(at: CGPoint(x: left2 + 1.5 * DialGrid.pitch, y: bottomRow), width: width) == 4)
     #expect(grid.index(at: CGPoint(x: 5, y: bottomRow), width: width) == nil)
     #expect(grid.index(at: CGPoint(x: width / 2, y: 2), width: width) == nil)
-    #expect(DialGrid(count: 3).index(at: CGPoint(x: 200, y: 50), width: width) == nil)
 
-    let gauges = (1...5).map { gauge($0 == 1 ? "claude" : "claude-\($0)", "C\($0)", fiveHour: 0.1, week: 0.1) }
-    #expect(GlanceView.width(for: gauges) == GlanceView.width)
-    #expect(GlanceView.plainHeight(for: gauges) == 12 + grid.height + DialGrid.bottom)
-    #expect(GlanceView.sentenceHeight(for: gauges) - GlanceView.plainHeight(for: gauges) == GlanceView.sentenceHeight - GlanceView.plainHeight)
-    #expect(GlanceView.dial(at: CGPoint(x: left2 + 10, y: bottomRow), gauges: gauges, width: width)?.gauge.id == "claude-4")
-    // Three keep their size.
-    #expect(GlanceView.plainHeight(for: Array(gauges.prefix(3))) == GlanceView.plainHeight)
+    // Every dial has the same column. A fourth in a row widens the panel, and a second row makes it taller.
+    let gauges = (1...8).map { gauge($0 == 1 ? "claude" : "claude-\($0)", "C\($0)", fiveHour: 0.1, week: 0.1) }
+    for count in 3...8 {
+        let some = Array(gauges.prefix(count)), widest = DialGrid(count: count).rows.max() ?? 0
+        #expect(GlanceView.width(for: some) == CGFloat(widest) * DialGrid.pitch + 2 * GlanceView.padding)
+        #expect(GlanceView.plainHeight(for: some) == GlanceView.plainHeight + (count > 4 ? DialGrid.rowHeight + DialGrid.rowGap : 0))
+        #expect(GlanceView.sentenceHeight(for: some) - GlanceView.plainHeight(for: some) == GlanceView.sentenceHeight - GlanceView.plainHeight)
+    }
+    #expect(GlanceView.dial(at: CGPoint(x: left2 + 10, y: bottomRow), gauges: Array(gauges.prefix(5)), width: width)?.gauge.id == "claude-4")
 }
 
 @MainActor @Test func theSentenceLooksAtEveryAccountOfAGroup() {
@@ -325,7 +323,7 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     #expect(abs((mixed[0].week.used ?? 0) - 0.5) < 1e-9)
 }
 
-@MainActor @Test func glanceWidthAndCompactLayoutHandleAllProvidersAndAccounts() {
+@MainActor @Test func glanceWidthHandlesAllProvidersAndAccounts() {
     let all = [
         gauge("claude", "Claude", fiveHour: 0.4, week: 0.2),
         gauge("claude-2", "Claude Work", fiveHour: 0.1, week: 0.5),
@@ -339,14 +337,14 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
     ]
     let fit = LimitCache.fitting(all, grouped: false)
     #expect(fit.count == LimitCache.maxDials)
-    #expect(GlanceView.width(for: fit, notch: CGSize(width: 185, height: 32)) == GlanceView.width)
-    #expect(GlanceView.width(for: fit, notch: CGSize(width: 185, height: 6)) == GlanceView.width)
+    #expect(GlanceView.width(for: fit, notch: CGSize(width: 185, height: 32)) == GlanceView.width + DialGrid.pitch)
+    #expect(GlanceView.width(for: fit, notch: CGSize(width: 185, height: 6)) == GlanceView.width + DialGrid.pitch)
     #expect(DialGrid(count: fit.count).rows == [4, 4])
-    // Grouped: 7 providers fit in 2 compact rows (4 + 3), still capped at 400 pt.
+    // Grouped: 7 providers fit in 2 rows (4 + 3).
     let grouped = LimitCache.fitting(all, grouped: true)
     #expect(grouped.count == 7)
     #expect(DialGrid(count: grouped.count).rows == [4, 3])
-    #expect(GlanceView.width(for: grouped) == GlanceView.width)
+    #expect(GlanceView.width(for: grouped) == GlanceView.width + DialGrid.pitch)
     // Provider accent colors work for added accounts too.
     #expect(all[1].accent == all[0].accent)
     #expect(all[8].accent == all[7].accent)
@@ -390,5 +388,186 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
         copilotModel.signInWithTerminal(.copilot)
         finish?()
         #expect(prefs.shownGauges.contains("copilot"))
+    }
+}
+
+@Test func grokBuildIsOneNameUnlessBothLoginsAreHere() throws {
+    let sources = LimitCache.sources
+    let cursor = try #require(sources.first { $0.provider == .cursor }), grok = try #require(sources.first { $0.provider == .grok })
+    var limits = LimitCache()
+    limits.detected = [.cursor]
+    #expect(limits.named(cursor, names: [:]).name == "Grok Build")
+    limits.detected = [.cursor, .grok]
+    #expect(limits.named(cursor, names: [:]).name == "Cursor plan")
+    #expect(limits.named(grok, names: [:]).name == "Grok Build")
+    #expect(limits.named(cursor, names: ["cursor": "Mine"]).name == "Mine")
+}
+
+/// A second Gemini login keeps its cookies in a folder of its own, which goes when it's removed. The same account isn't added twice.
+@MainActor @Test func aSecondGeminiLoginIsKeptApartAndForgotten() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder)
+        defer { (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder) = saved }
+        (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder) = ([], [:], [], [], [])
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-gemini-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        var cache = LimitCache()
+        cache.usesGemini = true
+        cache.geminiEmail = "one@example.com"
+        cache.snapshots[.gemini] = snapshot(.gemini, 10, 10)
+        var forgotten = 0
+        let model = UsageModel(limits: cache, makeProviders: { _, _ in [] }, forgetGemini: { forgotten += 1 })
+        func session(_ email: String) -> GeminiSession { GeminiSession(email: email, cookies: ["__Secure-1PSID": email]) }
+
+        #expect(model.saveGemini(session("one@example.com"), snapshot(.gemini, 1, 1), for: nil, in: support) == "Headroom already reads one@example.com.")
+        #expect(prefs.accounts.isEmpty && !FileManager.default.fileExists(atPath: support.path))
+
+        #expect(model.saveGemini(session("two@example.com"), snapshot(.gemini, 55, 20), for: nil, in: support) == nil)
+        let account = try #require(prefs.accounts.first)
+        let file = support.appendingPathComponent("gemini-2/gemini-session.json")
+        #expect(account.id == "gemini-2" && account.defaultName == "Gemini 2")
+        #expect(GeminiSession.load(from: file) == session("two@example.com"))
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+        #expect(model.gauges.map(\.id) == ["gemini", "gemini-2"])
+        #expect(model.gauges.last?.fiveHour.used == 0.55)
+        let source = try #require(model.orderedSources.first { $0.id == "gemini-2" })
+        #expect(model.email(source) == "two@example.com" && model.hasAccounts(.gemini))
+        #expect(account.makeProvider()?.isConfigured() == true)
+
+        // Its switch only hides it. Signing in again keeps it one login.
+        model.setProviderEnabled(source, false)
+        #expect(FileManager.default.fileExists(atPath: file.path) && model.gemini == .signedIn("one@example.com"))
+        #expect(model.saveGemini(session("two@example.com"), snapshot(.gemini, 60, 20), for: account, in: support) == nil)
+        #expect(prefs.accounts.count == 1)
+
+        model.removeAccount("gemini-2")
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+        #expect(prefs.accounts.isEmpty && model.gemini == .signedIn("one@example.com"))
+
+        // The first one's switch keeps its sign-in too. Only Remove ends it.
+        let first = try #require(model.orderedSources.first { $0.id == "gemini" })
+        defer { prefs.removedGauges = [] }
+        model.setProviderEnabled(first, false)
+        #expect(model.gemini == .signedIn("one@example.com") && forgotten == 0)
+        #expect(model.gauges.isEmpty && model.foundSources.contains { $0.id == "gemini" })
+        model.setProviderEnabled(first, true)
+        #expect(model.gauges.map(\.id) == ["gemini"])
+        model.remove(first)
+        #expect(model.gemini == .off && forgotten == 1)
+        #expect(model.sourcesToAdd.contains { $0.id == "gemini" })
+    }
+}
+
+/// Grok Build is offered once, and not at all when an older Cursor plan is here already.
+@MainActor @Test func grokBuildIsOfferedOnce() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.accounts, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder)
+        defer { (prefs.accounts, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder) = saved }
+        (prefs.accounts, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder) = ([], [], [], [])
+        @MainActor func offered(_ found: Set<ProviderID>) -> [ProviderID] {
+            var cache = LimitCache()
+            cache.detected = found
+            return UsageModel(limits: cache, makeProviders: { _, _ in [] }).sourcesToAdd.map(\.provider)
+        }
+        #expect(offered([]) == [.claude, .codex, .gemini, .antigravity, .copilot, .grok])
+        #expect(!offered([.cursor]).contains(.grok) && !offered([.cursor]).contains(.cursor))
+        #expect(!offered([.grok]).contains(.cursor))
+
+        // Removed, an older plan can come back, after Grok Build when both were.
+        defer { prefs.removedGauges = [] }
+        prefs.removedGauges = ["cursor"]
+        #expect(offered([.cursor]).contains(.cursor) && !offered([.cursor]).contains(.grok))
+        #expect(offered([.cursor, .grok]).contains(.cursor))
+        prefs.removedGauges = ["cursor", "grok"]
+        #expect(offered([.cursor, .grok]).contains(.grok) && !offered([.cursor, .grok]).contains(.cursor))
+    }
+}
+
+/// The switch only hides: a provider added by hand but never found keeps its row until it's removed. And a name that's emptied goes back.
+@MainActor @Test func switchingOffKeepsTheRowUntilItsRemoved() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.accounts, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.gaugeNames)
+        defer { (prefs.accounts, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.gaugeNames) = saved }
+        (prefs.accounts, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.gaugeNames) = ([], [], [], [], [], [:])
+        let model = UsageModel(limits: LimitCache(), makeProviders: { _, _ in [] })
+        let copilot = try #require(model.sourcesToAdd.first { $0.id == "copilot" })
+        for _ in 0..<2 {
+            model.setProviderEnabled(copilot, true)
+            #expect(model.foundSources.map(\.id) == ["copilot"] && model.isProviderEnabled(copilot))
+            model.setProviderEnabled(copilot, false)
+            #expect(model.foundSources.map(\.id) == ["copilot"] && !model.isProviderEnabled(copilot) && model.gauges.isEmpty)
+            #expect(!model.sourcesToAdd.contains { $0.id == "copilot" })
+            // Off also takes back the leave to look in the Keychain.
+            #expect(!prefs.shownGauges.contains("copilot"))
+        }
+        model.rename("copilot", to: " Work ")
+        #expect(model.foundSources.map(\.name) == ["Work"] && model.defaultName(copilot) == "Copilot")
+        model.rename("copilot", to: "")
+        #expect(model.foundSources.map(\.name) == ["Copilot"])
+        model.remove(copilot)
+        #expect(model.foundSources.isEmpty && model.sourcesToAdd.contains { $0.id == "copilot" })
+    }
+}
+
+/// ⌘Z puts a removed login back as it was: its place, its name, its readings and a Gemini sign-in. Its history goes only once Settings closes.
+@MainActor @Test func aRemovedLoginComesBack() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.removedHistory)
+        defer { (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.removedHistory) = saved }
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-undo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: support) }
+        let work = Account(id: "claude-2", provider: .claude, folder: "/nowhere/.claude-work")
+        (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.removedGauges, prefs.removedHistory) = ([work], ["claude-2": "Job", "claude": "Mine"], [], [], [], [])
+        prefs.gaugeOrder = ["claude-2", "gemini", "claude"]
+
+        var cache = LimitCache()
+        cache.detected = [.claude]
+        cache.usesGemini = true
+        cache.geminiEmail = "one@example.com"
+        cache.snapshots = [.claude: snapshot(.claude, 10, 10), .gemini: snapshot(.gemini, 30, 10)]
+        cache.record("claude-2", snapshot: snapshot(.claude, 55, 20))
+        var erased: [String] = [], isSignedIn = true
+        let model = UsageModel(
+            limits: cache, makeProviders: { _, _ in [] }, forgetGemini: { isSignedIn = false },
+            holdGemini: { { isSignedIn = true } }, forgetHistory: { erased.append($0) })
+        let gemini = GeminiSession(email: "two@example.com", cookies: ["__Secure-1PSID": "x"])
+        #expect(model.saveGemini(gemini, snapshot(.gemini, 70, 20), for: nil, in: support) == nil)
+        let file = support.appendingPathComponent("gemini-2/gemini-session.json")
+        let before = model.gauges
+        #expect(before.map(\.name).contains("Job") && before.count == 4 && !model.canUndoRemove)
+
+        for id in ["claude-2", "claude", "gemini", "gemini-2"] {
+            model.remove(try #require(model.foundSources.first { $0.id == id }))
+            #expect(!model.foundSources.contains { $0.id == id })
+        }
+        // Signed out on disk at once, while the history waits.
+        #expect(model.gauges.isEmpty && !isSignedIn && !FileManager.default.fileExists(atPath: file.path) && erased.isEmpty)
+        // A login added meanwhile doesn't take an id that may come back.
+        #expect(model.addAccount(.claude, folder: URL(fileURLWithPath: "/nowhere/.claude-new")) == nil)
+        #expect(prefs.accounts.map(\.id) == ["claude-3"] && erased == ["claude-3"])
+        model.removeAccount("claude-3")
+
+        for _ in 0..<4 { model.undoRemove() }
+        #expect(!model.canUndoRemove && isSignedIn && GeminiSession.load(from: file) == gemini)
+        #expect(model.gauges.map(\.id) == before.map(\.id) && model.gauges.map(\.name) == before.map(\.name))
+        #expect(model.gauges.map(\.fiveHour.used) == before.map(\.fiveHour.used))
+        #expect(model.gemini == .signedIn("one@example.com"))
+        model.undoRemove()
+
+        erased = []
+        model.remove(try #require(model.foundSources.first { $0.id == "claude-2" }))
+        model.forgetRemoved()
+        #expect(Set(erased) == ["claude-2", "claude-3"] && !model.canUndoRemove && prefs.removedHistory.isEmpty)
+        model.undoRemove()
+        #expect(!model.foundSources.contains { $0.id == "claude-2" })
     }
 }

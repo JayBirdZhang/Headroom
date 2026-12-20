@@ -16,13 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     init(hasOldSettings: Bool = false) { self.hasOldSettings = hasOldSettings }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = makeMainMenu()
         // Dark, like the notch it belongs to.
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        _ = alerts
-        if hasOldSettings, Preferences.shared.sendsAlerts {
-            // Permission to notify belonged to the old app ID.
-            Task { if await !alerts.turnOn() { Preferences.shared.sendsAlerts = false } }
+        if Preferences.shared.sendsAlerts {
+            _ = alerts
+            if hasOldSettings {
+                // Permission to notify belonged to the old app ID.
+                Task { if await !alerts.turnOn() { Preferences.shared.sendsAlerts = false } }
+            }
         }
         notch = NotchController(
             model: model,
@@ -43,7 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--check-updates") { updates?.checkNow() }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.cancelSignIn() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.cancelSignIn()
+        model.forgetRemoved()
+    }
 
     /// Opening the app again (Spotlight, Finder) shows the dashboard: there's no Dock or menu bar icon.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -91,7 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func makeWindow(_ view: some View, title: String) -> NSWindow {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        makeWindow(controller: NSHostingController(rootView: view), title: title)
+    }
+
+    @inline(never)
+    private func makeWindow(controller: NSViewController, title: String) -> NSWindow {
+        let window = NSWindow(contentViewController: controller)
         window.title = title
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         // The page runs up behind the title bar, and any empty spot on it moves the window.
@@ -114,8 +123,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func show(_ window: NSWindow?) {
+        ensureMainMenu()
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Built once the first window opens: setting an Edit menu at launch pulls in Writing Tools,
+    /// SFSymbols and LaunchServices before any window or menu shortcut can be used.
+    func ensureMainMenu() {
+        if NSApp.mainMenu == nil { NSApp.mainMenu = makeMainMenu() }
     }
 
     /// The red button and Command-W go the same way as Done.
@@ -129,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === settings {
             settings = nil
+            model.forgetRemoved()
         } else if notification.object as? NSWindow === firstRun {
             firstRun = nil
             notch?.greet()
@@ -160,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // For the Google sign-in page.
         let edit = NSMenu(title: "Edit")
         for (title, action, key) in [
-            ("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a"),
+            ("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a"),
         ] { edit.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key) }
         let menu = NSMenu()
         menu.addItem(withTitle: "Headroom", action: nil, keyEquivalent: "").submenu = app

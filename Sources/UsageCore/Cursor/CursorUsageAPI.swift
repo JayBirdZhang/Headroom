@@ -7,7 +7,7 @@ enum CursorUsageAPI {
 
     // MARK: Wire types
 
-    struct Summary: Decodable {
+    struct Summary {
         var billingCycleStart: String?
         var billingCycleEnd: String?
         var membershipType: String?
@@ -16,19 +16,19 @@ enum CursorUsageAPI {
         var teamUsage: Team?
     }
 
-    struct Individual: Decodable {
+    struct Individual {
         var plan: Plan?
         var onDemand: Amount?
         var overall: Amount?
     }
 
-    struct Team: Decodable {
+    struct Team {
         var onDemand: Amount?
         var pooled: Amount?
     }
 
     /// Money values are in cents; `*PercentUsed` are already percentages (0.36 means 0.36%).
-    struct Plan: Decodable {
+    struct Plan {
         var enabled: Bool?
         var used: Int?
         var limit: Int?
@@ -37,7 +37,7 @@ enum CursorUsageAPI {
         var totalPercentUsed: Double?
     }
 
-    struct Amount: Decodable {
+    struct Amount {
         var enabled: Bool?
         var used: Int?
         var limit: Int?
@@ -46,23 +46,46 @@ enum CursorUsageAPI {
     // MARK: Fetch
 
     static func fetch(cookieHeader: String, source: DataSource, session: URLSession) async throws -> ProviderSnapshot {
-        var request = URLRequest(
-            url: baseURL.appendingPathComponent("api/usage-summary"),
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 15)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Headroom", forHTTPHeaderField: "User-Agent")
-        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        let data = try await HTTP.send(request, session: session, providerName: "Cursor")
-        let summary: Summary
-        do {
-            summary = try JSONDecoder().decode(Summary.self, from: data)
-        } catch {
-            throw ProviderError.unexpectedFormat("invalid JSON")
-        }
+        let request = HTTP.jsonRequest(
+            baseURL.appendingPathComponent("api/usage-summary"),
+            headers: [("Cookie", cookieHeader)])
+        let data = try await HTTP.send(request, session: session, providerName: "Grok Build")
+        let summary = try decode(data)
         var snapshot = try limitedSnapshot(from: summary)
         snapshot.source = source
         return snapshot
+    }
+
+    static func decode(_ data: Data) throws -> Summary {
+        guard let root = JSON.object(data) else { throw ProviderError.unexpectedFormat("invalid JSON") }
+        func amount(_ raw: Any?) throws -> Amount? {
+            guard let d = try JSON.optional(raw, JSON.dict) else { return nil }
+            return Amount(
+                enabled: try JSON.optional(d["enabled"], JSON.bool), used: try JSON.optional(d["used"], JSON.int),
+                limit: try JSON.optional(d["limit"], JSON.int))
+        }
+        func plan(_ raw: Any?) throws -> Plan? {
+            guard let d = try JSON.optional(raw, JSON.dict) else { return nil }
+            return Plan(
+                enabled: try JSON.optional(d["enabled"], JSON.bool), used: try JSON.optional(d["used"], JSON.int),
+                limit: try JSON.optional(d["limit"], JSON.int),
+                autoPercentUsed: try JSON.optional(d["autoPercentUsed"], JSON.double),
+                apiPercentUsed: try JSON.optional(d["apiPercentUsed"], JSON.double),
+                totalPercentUsed: try JSON.optional(d["totalPercentUsed"], JSON.double))
+        }
+        let individual = try JSON.optional(root["individualUsage"], JSON.dict).map {
+            Individual(plan: try plan($0["plan"]), onDemand: try amount($0["onDemand"]), overall: try amount($0["overall"]))
+        }
+        let team = try JSON.optional(root["teamUsage"], JSON.dict).map {
+            Team(onDemand: try amount($0["onDemand"]), pooled: try amount($0["pooled"]))
+        }
+        return Summary(
+            billingCycleStart: try JSON.optional(root["billingCycleStart"], JSON.string),
+            billingCycleEnd: try JSON.optional(root["billingCycleEnd"], JSON.string),
+            membershipType: try JSON.optional(root["membershipType"], JSON.string),
+            isUnlimited: try JSON.optional(root["isUnlimited"], JSON.bool),
+            individualUsage: individual,
+            teamUsage: team)
     }
 
     // MARK: Mapping

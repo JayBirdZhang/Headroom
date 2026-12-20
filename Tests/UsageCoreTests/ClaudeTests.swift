@@ -20,16 +20,16 @@ import Testing
     #expect(ProviderID.antigravity.displayName == "Antigravity")
     #expect(ProviderID.antigravity.cliCommand == "agy")
     #expect(!ProviderID.antigravity.hasActivity)
-    #expect(ProviderID.cursor.displayName == "Cursor")
+    #expect(ProviderID.cursor.displayName == "Grok Build")
     #expect(ProviderID.cursor.cliCommand == nil)
     #expect(ProviderID.cursor.signInCommand == nil)
-    #expect(ProviderID.cursor.loginHint == "open Cursor or sign in at cursor.com")
+    #expect(ProviderID.cursor.loginHint == "open Grok Build or sign in at cursor.com")
     #expect(!ProviderID.cursor.hasActivity)
     #expect(ProviderID.copilot.displayName == "Copilot")
     #expect(ProviderID.copilot.cliCommand == "copilot")
     #expect(ProviderID.copilot.loginHint == "run `copilot login` or `gh auth login`")
     #expect(!ProviderID.copilot.hasActivity)
-    #expect(ProviderID.grok.displayName == "Grok")
+    #expect(ProviderID.grok.displayName == "Grok Build")
     #expect(ProviderID.grok.cliCommand == "grok")
     #expect(ProviderID.grok.loginHint == "run `grok` once to refresh, or `grok login`")
     #expect(!ProviderID.grok.hasActivity)
@@ -141,7 +141,7 @@ private func tempRoot() throws -> (URL, URL) {
      "seven_day_sonnet":{"utilization":5},
      "extra_usage":{"is_enabled":true,"monthly_limit":2050,"used_credits":325}}
     """#.utf8)
-    let usage = try JSONDecoder().decode(ClaudeUsageAPI.UsageResponse.self, from: json)
+    let usage = try ClaudeUsageAPI.decodeUsage(json)
     let s = ClaudeUsageAPI.snapshot(from: usage, plan: "Max 5x")
     #expect(s.windows.map(\.id) == ["session", "weekly", "sonnet-weekly"])
     #expect(s.windows[0].remainingPercent == 87.5)
@@ -156,7 +156,7 @@ private func tempRoot() throws -> (URL, URL) {
      "seven_day_opus":{"utilization":50},
      "limits":[{"kind":"weekly_scoped","group":"weekly","percent":40,"resets_at":"2025-12-31T00:00:00Z","scope":{"model":{"display_name":"Fable"}}}]}
     """#.utf8)
-    let usage = try JSONDecoder().decode(ClaudeUsageAPI.UsageResponse.self, from: json)
+    let usage = try ClaudeUsageAPI.decodeUsage(json)
     let s = ClaudeUsageAPI.snapshot(from: usage, plan: nil)
     #expect(s.windows.map(\.title) == ["5-hour", "Fable Weekly"])
 }
@@ -174,7 +174,7 @@ private func tempRoot() throws -> (URL, URL) {
       {"kind":"weekly_scoped","group":"weekly","percent":34,"scope":{"model":{"display_name":"Fable"}}},
       {"kind":"daily_scoped","group":"daily","percent":50,"scope":{"model":{"display_name":"Opus"}}}]}
     """#.utf8)
-    let usage = try JSONDecoder().decode(ClaudeUsageAPI.UsageResponse.self, from: json)
+    let usage = try ClaudeUsageAPI.decodeUsage(json)
     let s = ClaudeUsageAPI.snapshot(from: usage, plan: "Enterprise")
     #expect(s.windows.map(\.id) == ["session", "fable-weekly"])
     #expect(s.windows[1].usedPercent == 33)

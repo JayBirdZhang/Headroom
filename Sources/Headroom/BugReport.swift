@@ -60,7 +60,7 @@ struct BugReport: Equatable, Sendable {
                     name: source.account.map { "\($0.provider.displayName) \($0.number)" }
                         ?? LimitCache.sources.first { $0.id == source.id }?.name ?? source.provider.displayName,
                     isBeta: source.isBeta,
-                    usesBrowser: source.provider == .gemini && model.gemini == .browser,
+                    usesBrowser: source.provider == .gemini && source.account == nil && model.gemini == .browser,
                     problem: model.problem(source),
                     fetchedAt: fetched[source.id] ?? nil)
             }

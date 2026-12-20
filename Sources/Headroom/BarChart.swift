@@ -34,10 +34,10 @@ struct BarChart: View {
     var body: some View {
         let peak = Self.peakValue(in: values)
         let shown = isSnapshot || reduceMotion ? 1 : progress
-        ChartFrame(count: values.count, peak: peak, measure: measure, labels: labels, name: name, pointed: $pointed, open: open, segments: segments) { _, scale, slot in
+        ChartFrame(count: values.count, peak: peak, measure: measure, labels: labels, name: name, pointed: $pointed, open: open, segments: segments) { size, scale, slot in
             Bars(
                 ends: Steps(stacking: values, block: scale.block), rows: scale.rows, progress: shown, width: Self.barWidth(slot: slot),
-                colors: ModelFamily.allCases.map(Preferences.shared.palette.color), pointed: pointed)
+                colors: ModelFamily.allCases.map(Preferences.shared.palette.color), pointed: pointed, plotSize: size)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: values)
                 .animation(.linear(duration: 0.32), value: shown)
         }
@@ -228,6 +228,7 @@ private struct Bars: View, Animatable {
     var width: CGFloat
     var colors: [Color]
     var pointed: Int?
+    var plotSize: CGSize
 
     nonisolated var animatableData: AnimatablePair<Steps, AnimatablePair<Double, Double>> {
         get { .init(ends, .init(rows, progress)) }
@@ -236,35 +237,39 @@ private struct Bars: View, Animatable {
 
     var body: some View {
         let unlit = Surface.unlit
-        Canvas { (context: inout GraphicsContext, size: CGSize) in
+        VectorDrawing(size: plotSize) { layers in
             let parts = colors.count, bars = ends.values.count / parts
             guard bars > 0, rows > 0 else { return }
-            let slot: CGFloat = size.width / CGFloat(bars), step: CGFloat = size.height / CGFloat(rows)
+            let slot: CGFloat = plotSize.width / CGFloat(bars), step: CGFloat = plotSize.height / CGFloat(rows)
             let tileHeight: CGFloat = step - 1.5
             let totalRows = Int(rows)
+            var partPaths = Array(repeating: Path(), count: parts)
+            var unlitPath = Path()
             for bar in 0..<bars {
                 let base = bar * parts
                 // Each bar starts a little after the one before it and climbs at the same speed.
                 let wait: Double = 0.6 * Double(bar) / Double(bars)
                 let reach = Int(((progress * 1.6 - wait) * rows).rounded())
                 let x: CGFloat = slot * (CGFloat(bar) + 0.5) - width / 2
-                func segments(_ range: Range<Int>) -> Path {
-                    Path { path in
-                        for i in range {
-                            let y: CGFloat = size.height - CGFloat(i + 1) * step + 0.75
-                            path.addTile(CGRect(x: x, y: y, width: width, height: tileHeight))
-                        }
+                func addSegments(_ range: Range<Int>, to path: inout Path) {
+                    for i in range {
+                        let y: CGFloat = plotSize.height - CGFloat(i + 1) * step + 0.75
+                        path.addTile(CGRect(x: x, y: y, width: width, height: tileHeight))
                     }
                 }
                 var from = 0
                 for part in 0..<parts {
                     let end = Int(ends.values[base + part].rounded())
                     let to = min(end, reach)
-                    if to > from { context.fill(segments(from..<to), with: .color(colors[part])) }
+                    if to > from { addSegments(from..<to, to: &partPaths[part]) }
                     from = max(from, to)
                 }
-                if bar == pointed, from < totalRows { context.fill(segments(from..<totalRows), with: .color(unlit)) }
+                if bar == pointed, from < totalRows { addSegments(from..<totalRows, to: &unlitPath) }
             }
+            for part in 0..<parts {
+                layers.fill(partPaths[part], with: colors[part])
+            }
+            layers.fill(unlitPath, with: unlit)
         }
     }
 }

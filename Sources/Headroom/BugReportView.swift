@@ -14,7 +14,7 @@ struct BugReportSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        AnyView(VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Report a bug").font(.figure(20))
                 Text("Edit or remove anything below. Headroom sends nothing itself.")
@@ -43,7 +43,7 @@ struct BugReportSheet: View {
                 RowActionButton(title: "Google Form, no account needed", isEnabled: true) { send(report.formURL()) }
                 RowActionButton(title: "GitHub", isEnabled: true) { send(report.issueURL()) }
             }
-        }
+        })
         .font(.system(size: 13))
         .foregroundStyle(Surface.primary)
         .padding(24)
@@ -51,8 +51,8 @@ struct BugReportSheet: View {
         .background(Color.black)
     }
 
-    private func fieldRow(_ label: String, text: Binding<String>) -> some View {
-        HStack(spacing: 10) {
+    private func fieldRow(_ label: String, text: Binding<String>) -> AnyView {
+        AnyView(HStack(spacing: 10) {
             Text(label)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Surface.secondary)
@@ -65,7 +65,7 @@ struct BugReportSheet: View {
                 .frame(height: 28)
                 .background(Surface.raised, in: .rect(cornerRadius: 7))
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.hairline) }
-        }
+        })
     }
 
     private func editorBlock(
@@ -74,8 +74,8 @@ struct BugReportSheet: View {
         text: Binding<String>,
         monospaced: Bool,
         height: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    ) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(label)
                     .font(.system(size: 12, weight: .medium))
@@ -95,7 +95,7 @@ struct BugReportSheet: View {
                 .frame(height: height)
                 .background(Surface.raised, in: .rect(cornerRadius: 8))
                 .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Surface.hairline) }
-        }
+        })
     }
 
     private func send(_ url: URL) {

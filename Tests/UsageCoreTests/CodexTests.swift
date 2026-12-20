@@ -328,11 +328,10 @@ struct CodexTests {
         #expect(forkRecords[0].model == "gpt-5.4")
         #expect(forkRecords[0].tokens == TokenCounts(input: 400, output: 30, cacheRead: 100))
 
-        // State round-trip via both fast state encoding and Foundation Codable.
+        // State round-trip via fast state encoding.
         let fastBytes = parser.encodeState()
-        let fastDecoded = try #require(fastBytes.withUnsafeBytes { CodexLogParser.decodeState($0) })
-        #expect(fastDecoded == parser)
-        var resumed = try JSONDecoder().decode(CodexLogParser.self, from: JSONEncoder().encode(parser))
+        var resumed = try #require(fastBytes.withUnsafeBytes { CodexLogParser.decodeState($0) })
+        #expect(resumed == parser)
         let dupAfterResume = resumed.consume(line: Data(tokenCountLine("2026-09-25T10:00:08.000Z", total: (250, 100, 25), last: (150, 40, 15)).utf8))
         #expect(dupAfterResume == nil)
         let nextAfterResume = resumed.consume(line: Data(tokenCountLine("2026-09-25T10:00:09.000Z", total: (300, 100, 30), last: (50, 0, 5)).utf8))

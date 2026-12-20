@@ -191,17 +191,65 @@ private struct HeatGridContent: View {
     private static let weekdayNames = Calendar(identifier: .gregorian).weekdaySymbols
     private static let gap: CGFloat = 4
     private static let label: CGFloat = 32
-    /// Padding around the Canvas so the -2.5pt selection border on row 0 or column 23 is never clipped.
+    /// Padding around the ring overlay so the -2.5pt selection border on row 0 or column 23 is never clipped.
     private static let canvasPad: CGFloat = 3
     /// How strong each step of the colour is. Four and an empty one, like GitHub.
     private static let steps = [0.38, 0.56, 0.78, 1]
 
-    private func snappedRect(x: CGFloat, y: CGFloat, size: CGFloat, scale: CGFloat) -> CGRect {
+    private static func snappedRect(x: CGFloat, y: CGFloat, size: CGFloat, scale: CGFloat) -> CGRect {
         let minX = (x * scale).rounded() / scale
         let maxX = ((x + size) * scale).rounded() / scale
         let minY = (y * scale).rounded() / scale
         let maxY = ((y + size) * scale).rounded() / scale
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    private struct Cells: View, Equatable {
+        var matrix: HeatGrid.Matrix
+        var palette: Palette
+        var step: CGFloat
+        var tileSize: CGFloat
+        var scale: CGFloat
+        var size: CGSize
+
+        var body: some View {
+            let unlit = Surface.unlit
+            let familyHexes = ModelFamily.allCases.map(palette.hex)
+            VectorDrawing(size: size) { layers in
+                var unlitPath = Path()
+                var buckets = Array(repeating: Path(), count: familyHexes.count * 4)
+                for day in 0..<7 {
+                    let y = CGFloat(day) * step
+                    for hour in 0..<24 {
+                        let rect = HeatGridContent.snappedRect(
+                            x: HeatGridContent.label + CGFloat(hour) * step, y: y, size: tileSize, scale: scale)
+                        let entry = matrix[day, hour]
+                        if entry.total > 0, let leader = entry.leader {
+                            // On a square root, so that one huge hour doesn't wash out the rest.
+                            let level = min(max(Int((sqrt(entry.total / matrix.peak) * 4).rounded(.up)), 1), 4)
+                            buckets[leader.rawValue * 4 + (level - 1)].addTile(rect)
+                        } else {
+                            unlitPath.addTile(rect)
+                        }
+                    }
+                }
+                layers.fill(unlitPath, with: unlit)
+                for family in 0..<familyHexes.count {
+                    let hex = familyHexes[family]
+                    let r = Double(hex >> 16 & 0xFF) / 255
+                    let g = Double(hex >> 8 & 0xFF) / 255
+                    let b = Double(hex & 0xFF) / 255
+                    for level in 0..<4 {
+                        let path = buckets[family * 4 + level]
+                        if !path.isEmpty {
+                            // Pre-composited over Surface.page (black) so each cell needs one fill instead of two.
+                            let a = HeatGridContent.steps[level]
+                            layers.fill(path, with: Color(.sRGB, red: r * a, green: g * a, blue: b * a))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -210,7 +258,6 @@ private struct HeatGridContent: View {
         let unlit = Surface.unlit
         let primary = Surface.primary
         let secondary = Surface.secondary
-        let familyColors = ModelFamily.allCases.map(palette.color)
         let keyColor = (only ?? matrix.singleFamily).map(palette.color) ?? .white.opacity(0.85)
         let scale = max(displayScale, 1)
 
@@ -220,41 +267,28 @@ private struct HeatGridContent: View {
                 let tileSize = step - Self.gap
                 let pad = Self.canvasPad
                 ZStack(alignment: .topLeading) {
-                    Canvas { context, _ in
-                        context.translateBy(x: pad, y: pad)
-                        for day in 0..<7 {
-                            let y = CGFloat(day) * step
-                            for hour in 0..<24 {
-                                let rect = snappedRect(x: Self.label + CGFloat(hour) * step, y: y, size: tileSize, scale: scale)
-                                let tile = Path(tile: rect)
-                                context.fill(tile, with: .color(page))
-                                let entry = matrix[day, hour]
-                                if entry.total > 0, let leader = entry.leader {
-                                    // On a square root, so that one huge hour doesn't wash out the rest.
-                                    let level = min(max(Int((sqrt(entry.total / matrix.peak) * 4).rounded(.up)), 1), 4)
-                                    context.fill(tile, with: .color(familyColors[leader.rawValue].opacity(Self.steps[level - 1])))
-                                } else {
-                                    context.fill(tile, with: .color(unlit))
-                                }
+                    Cells(matrix: matrix, palette: palette, step: step, tileSize: tileSize, scale: scale, size: geo.size)
+                        .equatable()
+
+                    if open != nil || pointed != nil {
+                        VectorDrawing(size: CGSize(width: geo.size.width + 2 * pad, height: geo.size.height + 2 * pad)) { layers in
+                            // The open square keeps its ring while pointing at others.
+                            for (cell, strength) in [(open, 1.0), (pointed == open ? nil : pointed, open == nil ? 1 : 0.5)] {
+                                guard let cell else { continue }
+                                let rect = Self.snappedRect(
+                                    x: Self.label + CGFloat(cell.hour) * step,
+                                    y: CGFloat(cell.day) * step,
+                                    size: tileSize,
+                                    scale: scale)
+                                    .offsetBy(dx: pad, dy: pad)
+                                let ring = RoundedRectangle(cornerRadius: Tile.most + 2)
+                                    .inset(by: 0.75)
+                                    .path(in: rect.insetBy(dx: -2.5, dy: -2.5))
+                                layers.stroke(ring, with: primary.opacity(strength), lineWidth: 1.5)
                             }
                         }
-
-                        // The open square keeps its ring while pointing at others.
-                        for (cell, strength) in [(open, 1.0), (pointed == open ? nil : pointed, open == nil ? 1 : 0.5)] {
-                            guard let cell else { continue }
-                            let rect = snappedRect(
-                                x: Self.label + CGFloat(cell.hour) * step,
-                                y: CGFloat(cell.day) * step,
-                                size: tileSize,
-                                scale: scale)
-                            let ring = RoundedRectangle(cornerRadius: Tile.most + 2)
-                                .inset(by: 0.75)
-                                .path(in: rect.insetBy(dx: -2.5, dy: -2.5))
-                            context.stroke(ring, with: .color(primary.opacity(strength)), lineWidth: 1.5)
-                        }
+                        .offset(x: -pad, y: -pad)
                     }
-                    .frame(width: geo.size.width + 2 * pad, height: geo.size.height + 2 * pad)
-                    .offset(x: -pad, y: -pad)
 
                     ForEach(0..<7, id: \.self) { day in
                         Text(Self.names[day])

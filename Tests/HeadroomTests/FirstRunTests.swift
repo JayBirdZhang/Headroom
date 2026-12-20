@@ -60,12 +60,12 @@ private final class NotedDefaults: UserDefaults {
 @MainActor @Test func firstRunNamesWhatItFoundAndWarnsOnlyAboutClaude() {
     func found(_ ids: String...) -> (title: String, detail: String) { FirstRunView.found(LimitCache.sources.filter { ids.contains($0.id) }) }
     #expect(found("claude", "codex", "antigravity").title == "Found Claude, Codex, Antigravity")
-    #expect(found("claude", "cursor").title == "Found Claude, Cursor (Beta)")
+    #expect(found("claude", "cursor").title == "Found Claude, Cursor plan (Beta)")
     #expect(found("claude").detail.contains("macOS may ask"))
     #expect(found("claude", "codex").detail.contains("macOS may ask"))
     #expect(!found("codex", "antigravity").detail.contains("macOS"))
     #expect(found().title == "Nothing found yet")
-    for name in ["Claude Code", "Codex", "Antigravity", "Cursor", "Copilot", "Grok"] { #expect(found().detail.contains(name)) }
+    for name in ["Claude Code", "Codex", "Antigravity", "Grok Build", "Copilot"] { #expect(found().detail.contains(name)) }
     #expect(FirstRunView.place(hasNotch: true).contains("notch"))
     #expect(!FirstRunView.place(hasNotch: false).contains("notch"))
 }
@@ -77,5 +77,13 @@ private final class NotedDefaults: UserDefaults {
         let size = NSHostingView(rootView: FirstRunView(model: UsageModel(showing: shown), hasNotch: false)).fittingSize
         #expect(size.width == 560)
         #expect(size.height > 500 && size.height < 680)
+    }
+}
+
+@Test func everyProviderHasALogoThatFillsItsSquare() {
+    for provider in ProviderID.allCases {
+        let box = provider.logo.boundingRect
+        #expect(CGRect(x: -0.1, y: -0.1, width: 24.2, height: 24.2).contains(box), "\(provider)")
+        #expect(max(box.width, box.height) > 19, "\(provider)")
     }
 }

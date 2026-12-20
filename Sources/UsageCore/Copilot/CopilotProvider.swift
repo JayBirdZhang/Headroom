@@ -120,7 +120,7 @@ struct CopilotLogins: Sendable {
     private func editorLogin() -> Login? {
         for file in ["apps.json", "hosts.json"] {
             guard let entries = Self.json(editorConfig.appendingPathComponent(file)) else { continue }
-            for key in entries.keys.sorted() {
+            for key in entries.keys.inOrder(<) {
                 guard let entry = entries[key] as? [String: Any], let token = Self.text(entry["oauth_token"]),
                       let host = key.split(separator: ":").first,
                       CopilotUsageAPI.origin(host: "https://\(host)") != nil

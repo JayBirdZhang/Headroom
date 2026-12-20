@@ -32,16 +32,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## CodexBar
+## Lobe Icons
 
-The shape of the request and response for the Gemini app's limits (`GeminiAppAPI.swift`) comes from the
-`gemini-web` plugin in [CodexBar](https://github.com/steipete/CodexBar), and Cursor's login lookup order
-(`CursorProvider.swift`) follows CodexBar as well.
+The outlines of the providers' logos (`ProviderLogo.swift`) come from
+[Lobe Icons](https://github.com/lobehub/lobe-icons). The logos themselves are their owners' trademarks.
 
 ```
 MIT License
 
-Copyright (c) 2026 Peter Steinberger
+Copyright (c) 2023 LobeHub
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -62,14 +61,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Catppuccin
+## CodexBar
 
-The Catppuccin palette uses colors from [Catppuccin](https://github.com/catppuccin/catppuccin).
+The shape of the request and response for the Gemini app's limits (`GeminiAppAPI.swift`) comes from the
+`gemini-web` plugin in [CodexBar](https://github.com/steipete/CodexBar), and Cursor's login lookup order
+(`CursorProvider.swift`) follows CodexBar as well.
 
 ```
 MIT License
 
-Copyright (c) 2021 Catppuccin
+Copyright (c) 2026 Peter Steinberger
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

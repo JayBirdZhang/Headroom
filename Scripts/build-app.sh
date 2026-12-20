@@ -11,6 +11,8 @@ FLAGS=(
   -c release --product Headroom
   -Xswiftc -Osize
   -Xswiftc -Xfrontend -Xswiftc -internalize-at-link
+  -Xswiftc -Xfrontend -Xswiftc -disable-reflection-names
+  -Xswiftc -Xfrontend -Xswiftc -mergeable-traps
   -Xlinker -dead_strip
   -Xlinker -exported_symbols_list -Xlinker /dev/null
 )

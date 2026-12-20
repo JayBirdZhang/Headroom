@@ -65,7 +65,12 @@ These came from them directly, about the thing named:
   make room as it passes them halfway. Arrow buttons were dropped.
 - Both looks side by side in Settings, like in the first-run window, instead of a switch between two words.
 - Chart bars without rounded tops, with a line at zero, and a highlight the size of the bar.
-- Palettes near a muted Catppuccin. Makers is the favourite and the default; the others stay for now.
+- Muted palettes, all about as vivid as Makers (the favourite and the default) and Tokyo Night. Catppuccin and
+  Apple were dropped as too close to Tokyo Night, and Lagoon was softened.
+- Only a dial's graphic turns it to the week, not its name or time.
+- A glance that's closing can only be opened again from the notch itself, and a pointer passing along the menu bar doesn't open it.
+- One **Add an account** row in Settings whose button opens into one outlined strip of providers, logo and name, sliding out of it to the left while the words make room and the button turns into a cross. The row keeps its height, instead of a button for every app or a system menu. The same one-colour logos sit beside the names under "In the notch". Those rows are dragged by their names, with a hand pointer and a line of text to say so, as a grip on each was one control too many. Removing one turns its row into the question, not a system alert.
+- Numbers that only ever slide. A new digit never fades in.
 - Segmented bars, with segments a little thicker than the first version.
 - The hour grid after GitHub's contribution graph, and the same corners elsewhere.
 - An icon that clearly measures usage, in the palette's colors. The notch, bar, letter and doorway icons

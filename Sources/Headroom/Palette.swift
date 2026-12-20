@@ -2,20 +2,22 @@ import SwiftUI
 
 /// The dashboard's colors: one for each model, and a green and red for lines added and removed.
 ///
-/// Catppuccin and Tokyo Night are published palettes (credits in the README) and Apple is the system's
-/// own colours. In those two some pairs look alike to colour-blind eyes, so the dashboard always
-/// names the models too.
+/// Tokyo Night is a published palette (credits in the README). Some pairs in it look alike to
+/// colour-blind eyes, so the dashboard always names the models too.
 enum Palette: String, CaseIterable, Identifiable {
-    case makers, catppuccin, tokyoNight, lagoon, orchid, apple
+    case makers, tokyoNight, lagoon, orchid
+
+    /// The one saved in Settings. Catppuccin and Apple went in 1.2.0, as Tokyo Night is close to both.
+    init?(saved: String) {
+        self.init(rawValue: ["catppuccin", "apple"].contains(saved) ? "tokyoNight" : saved)
+    }
 
     var id: String { rawValue }
     var name: String {
         switch self {
-        case .catppuccin: "Catppuccin"
         case .tokyoNight: "Tokyo Night"
         case .lagoon: "Lagoon"
         case .orchid: "Orchid"
-        case .apple: "Apple"
         case .makers: "Makers"
         }
     }
@@ -23,14 +25,10 @@ enum Palette: String, CaseIterable, Identifiable {
     /// In `ModelFamily` order: Opus, Sonnet, Fable, Neon, Carbon, GPT, Grok.
     private var hues: [UInt32] {
         switch self {
-        // Frappé, the softer of Catppuccin's dark flavours.
-        case .catppuccin: [0xCA9EE6, 0x81C8BE, 0xEA999C, 0x8CAAEE, 0xE5C890, 0xA6D189, 0xEF9F76]
         case .tokyoNight: [0x7AA2F7, 0x73DACA, 0xF7768E, 0xBB9AF7, 0xE0AF68, 0x9ECE6A, 0xFF9E64]
         // Lagoon & Orchid keep every pair of models separated across protanopia, deuteranopia and tritanopia.
-        case .lagoon: [0x09C9B2, 0x8D65D4, 0xD63190, 0x4FA8FB, 0xC8AF3D, 0x4C905C, 0xD88490]
+        case .lagoon: [0x44CBB4, 0x866BBE, 0xAD5582, 0x5DA5EA, 0xC4AF52, 0x558F61, 0xD38A94]
         case .orchid: [0x8560E4, 0xD95198, 0x9AB3F7, 0x3694C2, 0x58D5C4, 0xE6C255, 0x6C8448]
-        // System blue, mint, orange, purple, yellow, green and pink.
-        case .apple: [0x0091FF, 0x00DAC3, 0xFF9230, 0xDB34F2, 0xFFD600, 0x32D74B, 0xFF375F]
         // Warm for Claude, blue for Google, green for OpenAI, violet for xAI.
         case .makers: [0xD97757, 0xE8C07D, 0xB3536A, 0x5B8DEF, 0x86C5DA, 0x5CB88A, 0x9E86E8]
         }
@@ -38,20 +36,16 @@ enum Palette: String, CaseIterable, Identifiable {
 
     var added: Color {
         switch self {
-        case .catppuccin: Color(hex: 0x9BDD6E)
         case .tokyoNight: Color(hex: 0x95DB4F)
         case .lagoon, .orchid: Color(hex: 0x4FD98F)
-        case .apple: Color(hex: 0x30D158)
         case .makers: Color(hex: 0x7FD45F)
         }
     }
 
     var removed: Color {
         switch self {
-        case .catppuccin: Color(hex: 0xF76D70)
         case .tokyoNight: Color(hex: 0xFF5F7C)
         case .lagoon, .orchid: Color(hex: 0xFA6A8A)
-        case .apple: Color(hex: 0xFF5A50)
         case .makers: Color(hex: 0xF5655A)
         }
     }
@@ -120,6 +114,10 @@ extension Path {
 extension Font {
     /// Figures are set wide, like the lettering on audio gear.
     static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold).width(.expanded) }
+}
+
+extension NSFont {
+    static func figure(_ size: CGFloat) -> NSFont { .systemFont(ofSize: size, weight: .semibold, width: .expanded) }
 }
 
 /// The models the app tells apart, in the order they stack.

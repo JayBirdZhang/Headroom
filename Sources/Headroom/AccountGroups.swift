@@ -79,30 +79,26 @@ private extension Gauge {
     subscript(window: Limit.Window) -> Limit { window == .week ? week : fiveHour }
 }
 
-/// Where the dials stand. Up to three keep their size in one row. More get smaller, four to a row,
-/// in rows as even as they can be, inside the same width.
+/// Where the dials stand: up to four in a row, all the same size, in rows as even as they can be.
 struct DialGrid: Equatable {
     /// How many dials in each row, top first.
     var rows: [Int]
 
-    var count: Int { rows.reduce(0, +) }
-    var isCompact: Bool { count > 3 }
-
     static let perRow = 4
-    /// A small dial's column, and its row.
-    static let pitch: CGFloat = 93, rowHeight: CGFloat = 112, rowGap: CGFloat = 10
-    /// Below the last row, as with the large dials.
+    /// A dial's column, and its row with the name and the time.
+    static let pitch: CGFloat = 124, rowHeight: CGFloat = 142, rowGap: CGFloat = 14
+    /// Below the last row.
     static let bottom: CGFloat = 14
 
     init(count: Int) {
-        guard count > 3 else { rows = count > 0 ? [count] : []; return }
+        guard count > 0 else { rows = []; return }
         let rowCount = (count + Self.perRow - 1) / Self.perRow
         let small = count / rowCount, extra = count % rowCount
         rows = (0..<rowCount).map { $0 < extra ? small + 1 : small }
     }
 
-    /// The small dials' rows, gaps included.
-    var height: CGFloat { CGFloat(rows.count) * Self.rowHeight + CGFloat(max(rows.count - 1, 0)) * Self.rowGap }
+    /// What the rows after the first add.
+    var extraHeight: CGFloat { CGFloat(max(rows.count - 1, 0)) * (Self.rowHeight + Self.rowGap) }
 
     /// The dials of each row, as ranges of their order.
     var ranges: [Range<Int>] {
@@ -110,9 +106,8 @@ struct DialGrid: Equatable {
         return rows.map { n in defer { start += n }; return start..<start + n }
     }
 
-    /// Which small dial is at a point measured from the bottom left of the panel.
+    /// Which dial is at a point measured from the bottom left of the panel.
     func index(at point: CGPoint, width: CGFloat) -> Int? {
-        guard isCompact else { return nil }
         let fromBottom = point.y - Self.bottom + Self.rowGap / 2
         guard fromBottom >= 0 else { return nil }
         let up = Int(fromBottom / (Self.rowHeight + Self.rowGap))

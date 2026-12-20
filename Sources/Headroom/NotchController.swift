@@ -28,6 +28,8 @@ final class NotchController {
     private var hasSwiftUIHost = false
     private var greetingView: GreetingPanelView?
     private var session = 0
+    /// On its way back into the notch, so only the notch itself can open it again.
+    private var isClosing = false
     private var drops = 0
     nonisolated(unsafe) private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     /// Called once the notch is back to its own size.
@@ -35,6 +37,8 @@ final class NotchController {
 
     /// Long enough that a pointer crossing to a menu doesn't open it.
     private static let dwell = Duration.milliseconds(70)
+    /// Sideways in one dwell. A pointer that fast is on its way along the menu bar.
+    nonisolated private static let crossing: CGFloat = 24
     private static let linger = Duration.milliseconds(160)
     private static let closing = Duration.milliseconds(180)
 
@@ -97,7 +101,7 @@ final class NotchController {
             guard let self, activeScreenID == id else { return false }
             return grab(at: point)
         }
-        panel.sensor.onDrag = { [weak self] in self?.state.drag?.move(by: $0) }
+        panel.sensor.onDrag = { [weak self] in self?.state.drag?.follow($0) }
         panel.sensor.onDrop = { [weak self] in self?.drop() }
         panel.sensor.makeMenu = menu
         return panel
@@ -206,6 +210,11 @@ final class NotchController {
     }
 
     private func pointerEntered(on id: String) {
+        if isShown, id == activeScreenID, let screen = Self.live(id) {
+            guard Self.comesBack(
+                NSEvent.mouseLocation, closed: Self.closedFrame(on: screen),
+                bar: GlanceView.bar(screen.notchSize.height), isClosing: isClosing) else { return }
+        }
         cancelPending()
         if isShown, let active = activeScreenID, active != id {
             // Open on another display: that one goes at once, and this one opens.
@@ -215,19 +224,45 @@ final class NotchController {
         }
         pendingScreenID = id
         pending = Task { [weak self] in
-            try? await Task.sleep(for: Self.dwell)
-            guard !Task.isCancelled else { return }
+            var last = NSEvent.mouseLocation, isCrossing = true
+            while isCrossing {
+                try? await Task.sleep(for: Self.dwell)
+                guard !Task.isCancelled else { return }
+                let now = NSEvent.mouseLocation
+                isCrossing = Self.isCrossing(from: last, to: now)
+                last = now
+            }
             self?.open(on: id)
         }
     }
 
+    /// Leaving the notch stops the wait, so this only puts off opening until the pointer slows down on it.
+    nonisolated static func isCrossing(from: CGPoint, to: CGPoint) -> Bool { abs(to.x - from.x) > crossing }
+
+    /// Where a closed display's sensor is. `NSRect.contains` leaves out the top edge, where the pointer stops.
+    static func isOnNotch(_ point: CGPoint, closed: CGRect) -> Bool {
+        point.x >= closed.minX && point.x <= closed.maxX && point.y >= closed.minY && point.y <= closed.maxY
+    }
+
+    /// Whether a pointer that left the panel and is over it again wants it back. From below it slipped off the edge.
+    /// Beside the notch it's on its way to the menu bar, and while the panel closes only the notch itself counts.
+    static func comesBack(_ point: CGPoint, closed: CGRect, bar: CGFloat, isClosing: Bool) -> Bool {
+        isOnNotch(point, closed: closed) || (!isClosing && point.y < closed.maxY - bar)
+    }
+
+    private func isOnNotch(_ id: String) -> Bool {
+        Self.live(id).map { Self.isOnNotch(NSEvent.mouseLocation, closed: Self.closedFrame(on: $0)) } ?? false
+    }
+
     private func pointerLeft(from id: String) {
+        // Already on its way, and nothing is waiting to open it again.
+        if isClosing, pendingScreenID == nil { return }
         if isShown, id == activeScreenID {
             cancelPending()
             pending = Task { [weak self] in
                 try? await Task.sleep(for: Self.linger)
                 guard !Task.isCancelled else { return }
-                self?.close()
+                self?.close(leaving: true)
             }
         } else if pendingScreenID == id {
             cancelPending()
@@ -240,7 +275,7 @@ final class NotchController {
     func grab(at point: CGPoint) -> Bool {
         settle()
         let gauges = model.visibleGauges, width = state.content.width
-        // Small dials in two rows are reordered in Settings.
+        // Dials in two rows are reordered in Settings.
         guard isShown, !state.isGreeting, gauges.count > 1, DialGrid(count: Dial.make(gauges).count).rows.count == 1, let gauge = GlanceShell.gauge(atPanel: point, gauges: gauges, width: width),
               let from = gauges.firstIndex(where: { $0.id == gauge.id }) else { return false }
         let column = (width - 2 * GlanceView.padding) / CGFloat(gauges.count)
@@ -301,6 +336,7 @@ final class NotchController {
         let token = session
         activeScreenID = id
         let panel = self.panel(for: id, on: screen)
+        takeMouse(panel)
         // First, because it also brings the saved readings up to date, and they decide the size.
         model.refreshLimits()
         model.collectHistoryIfStale()
@@ -376,6 +412,7 @@ final class NotchController {
         let token = session
         activeScreenID = id
         let panel = self.panel(for: id, on: screen)
+        takeMouse(panel)
         state.isGreeting = true
         state.notch = notch
         state.content = Greeting.size
@@ -425,8 +462,17 @@ final class NotchController {
         }
     }
 
-    func close() {
+    /// The sensor gets the mouse again after a close that let it through.
+    private func takeMouse(_ panel: NotchPanel) {
+        isClosing = false
+        panel.ignoresMouseEvents = false
+    }
+
+    /// `leaving` when the pointer has gone. What's under the panel gets the mouse at once then, the menu bar's icons among it.
+    func close(leaving: Bool = false) {
         cancelPending()
+        isClosing = isShown
+        if leaving { activePanel?.ignoresMouseEvents = true }
         settle()
         session &+= 1
         state.isOpen = false
@@ -458,20 +504,26 @@ final class NotchController {
         hasSwiftUIHost = false
         greetingView = nil
         state.isGreeting = false
+        // While it let the mouse through, nothing said whether the pointer came back.
+        let returned = activePanel?.ignoresMouseEvents == true ? activeScreenID.flatMap { isOnNotch($0) ? $0 : nil } : nil
         if let id = activeScreenID, let panel = panels[id] {
             panel.sensor.toolTip = nil
             panel.sensor.show(nil)
             if let screen = Self.live(id) { placeClosed(panel, on: screen) }
+            takeMouse(panel)
         }
+        isClosing = false
         activeScreenID = nil
         malloc_zone_pressure_relief(nil, 0)
         onClosed()
+        if let returned { pointerEntered(on: returned) }
     }
 
-    private func placeClosed(_ panel: NotchPanel, on screen: NSScreen) {
-        // Without a notch, a thin strip at the very top does the same job and covers nothing.
-        let size = screen.hasNotch ? screen.notchSize : CGSize(width: 200, height: 3)
-        panel.setFrame(screen.topCentre(size), display: true)
+    private func placeClosed(_ panel: NotchPanel, on screen: NSScreen) { panel.setFrame(Self.closedFrame(on: screen), display: true) }
+
+    /// Without a notch, a thin strip at the very top does the same job and covers nothing.
+    private static func closedFrame(on screen: NSScreen) -> CGRect {
+        screen.topCentre(screen.hasNotch ? screen.notchSize : CGSize(width: 200, height: 3))
     }
 
     /// Where the greeting is once it's open on a display, without the curves at its top corners.
@@ -544,7 +596,7 @@ struct GlanceShell: View {
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-                    isOpen: state.isOpen, hover: state.hover, pointed: state.pointed, drag: { state.drag }, width: state.content.width, height: state.content.height)
+                    isOpen: state.isOpen, travel: (open.width - Self.closed(state.notch).width) / 2, hover: state.hover, pointed: state.pointed, drag: { state.drag }, width: state.content.width, height: state.content.height)
             }
         }
             .opacity(state.isOpen ? 1 : 0)

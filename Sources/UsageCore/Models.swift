@@ -15,9 +15,9 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         case .codex: "Codex"
         case .gemini: "Gemini"
         case .antigravity: "Antigravity"
-        case .cursor: "Cursor"
+        case .cursor: "Grok Build" // Cursor's name since 30 November 2026.
         case .copilot: "Copilot"
-        case .grok: "Grok"
+        case .grok: "Grok Build"
         }
     }
 
@@ -49,7 +49,7 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
         switch self {
         case .claude, .codex, .antigravity: "run `\(cliCommand!)` once to refresh"
         case .gemini: "sign in at gemini.google.com"
-        case .cursor: "open Cursor or sign in at cursor.com"
+        case .cursor: "open Grok Build or sign in at cursor.com"
         case .copilot: "run `copilot login` or `gh auth login`"
         case .grok: "run `grok` once to refresh, or `grok login`"
         }
@@ -63,14 +63,14 @@ public enum ProviderID: String, Codable, Sendable, CaseIterable, Comparable {
     }
 }
 
-public enum WindowKind: String, Codable, Sendable {
+public enum WindowKind: Sendable {
     case session  // 5-hour
     case weekly
     case other
 }
 
 /// A period in which a Provider caps usage.
-public struct LimitWindow: Codable, Sendable, Hashable, Identifiable {
+public struct LimitWindow: Codable, Sendable, Equatable, Identifiable {
     /// Stable within a Provider, e.g. "session", "weekly", "sonnet-weekly".
     public var id: String
     public var title: String
@@ -136,7 +136,7 @@ extension WindowKind {
 }
 
 /// Claude's pay-as-you-go spend beyond the subscription ("extra usage"), in currency units.
-public struct ExtraUsageSpend: Codable, Sendable, Hashable {
+public struct ExtraUsageSpend: Codable, Sendable, Equatable {
     public var used: Double
     public var limit: Double?
     public var currency: String
@@ -149,13 +149,13 @@ public struct ExtraUsageSpend: Codable, Sendable, Hashable {
 }
 
 /// Where a snapshot came from.
-public enum DataSource: String, Codable, Sendable, Hashable {
+public enum DataSource: String, Codable, Sendable, Equatable {
     case cli        // the CLI's stored OAuth login
     case cliProcess // a short-lived official CLI process
     case browser    // browser session cookies
 }
 
-public struct ProviderSnapshot: Codable, Sendable, Hashable {
+public struct ProviderSnapshot: Codable, Sendable, Equatable {
     public var provider: ProviderID
     public var plan: String?
     public var windows: [LimitWindow]
@@ -215,7 +215,7 @@ public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
         case .notInstalled: "Not installed"
         case .notConfigured: "Not signed in"
         case .apiKeyOnly: "API key has no limits to show"
-        case .keychainConsentRequired: "Cursor's login is encrypted. Turn Cursor on in Settings to allow Keychain access."
+        case .keychainConsentRequired: "Grok Build's login is encrypted. Turn it on in Settings to allow Keychain access."
         case .keychainDenied: "Allow Keychain access for 'Cursor Safe Storage' and relaunch Headroom."
         case let .noPlan(tag):
             switch tag {
@@ -248,7 +248,7 @@ public protocol UsageProvider: Sendable {
 }
 
 /// Token counts in the shape Headroom prices them.
-public struct TokenCounts: Sendable, Hashable, Codable {
+public struct TokenCounts: Sendable, Equatable {
     /// Uncached input tokens.
     public var input: Int64 = 0
     public var output: Int64 = 0
@@ -288,7 +288,7 @@ public struct TokenCounts: Sendable, Hashable, Codable {
 }
 
 /// One model response from a local log or database.
-public struct UsageRecord: Sendable, Hashable {
+public struct UsageRecord: Sendable, Equatable {
     public var timestamp: Date
     public var model: String
     public var tokens: TokenCounts

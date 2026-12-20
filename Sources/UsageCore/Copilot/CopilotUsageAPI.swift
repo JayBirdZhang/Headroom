@@ -5,67 +5,56 @@ import Foundation
 enum CopilotUsageAPI {
     // MARK: Wire types
 
-    struct Report: Decodable {
+    struct Report {
         var sku: String?
         var plan: String?
         var tokenBasedBilling: Bool?
         var quotaResetDateUTC: String?
         var quotaResetDate: String?
         var limitedUserResetDate: String?
-        var snapshots: [String: Entry]?
-        var monthlyQuotas: [String: LossyNumber]?
-        var limitedUserQuotas: [String: LossyNumber]?
-
-        enum CodingKeys: String, CodingKey {
-            case sku = "access_type_sku"
-            case plan = "copilot_plan"
-            case tokenBasedBilling = "token_based_billing"
-            case quotaResetDateUTC = "quota_reset_date_utc"
-            case quotaResetDate = "quota_reset_date"
-            case limitedUserResetDate = "limited_user_reset_date"
-            case snapshots = "quota_snapshots"
-            case monthlyQuotas = "monthly_quotas"
-            case limitedUserQuotas = "limited_user_quotas"
-        }
+        var snapshots: [String: Quota]?
+        var monthlyQuotas: [String: Double]?
+        var limitedUserQuotas: [String: Double]?
     }
 
-    /// A quota that is null or unreadable is one quota lost, not the report.
-    struct Entry: Decodable {
-        var quota: Quota?
-
-        init(from decoder: any Decoder) throws {
-            quota = try? Quota(from: decoder)
-        }
-    }
-
-    struct Quota: Decodable {
+    struct Quota {
         var unlimited: Bool?
-        var entitlement: LossyNumber?
-        var remaining: LossyNumber?
-        var percentRemaining: LossyNumber?
-        var resetAt: LossyNumber?
+        var entitlement: Double?
+        var remaining: Double?
+        var percentRemaining: Double?
+        var resetAt: Double?
 
         /// The SDK documents an entitlement of -1 as this too.
-        var isUnlimited: Bool { unlimited == true || entitlement?.value == -1 }
-
-        enum CodingKeys: String, CodingKey {
-            case unlimited
-            case entitlement
-            case remaining
-            case percentRemaining = "percent_remaining"
-            case resetAt = "quota_reset_at"
-        }
+        var isUnlimited: Bool { unlimited == true || entitlement == -1 }
     }
 
-    /// A number, sometimes as a string. Anything else counts as absent rather than failing the report.
-    struct LossyNumber: Decodable {
-        var value: Double?
-
-        init(from decoder: any Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            let number = (try? container.decode(Double.self)) ?? (try? container.decode(String.self)).flatMap(Double.init)
-            value = number.flatMap { $0.isFinite ? $0 : nil }
+    static func decode(_ data: Data) throws -> Report {
+        guard let root = JSON.object(data) else { throw ProviderError.unexpectedFormat("invalid JSON") }
+        func numbers(_ raw: Any?) throws -> [String: Double]? {
+            try JSON.optional(raw, JSON.dict)?.compactMapValues(JSON.lossyDouble)
         }
+        // A quota that is null or unreadable is one quota lost, not the report.
+        let snapshots: [String: Quota]? = try JSON.optional(root["quota_snapshots"], JSON.dict)?.compactMapValues { raw in
+            guard let q = JSON.dict(raw) else { return nil }
+            let unlimited = JSON.bool(q["unlimited"])
+            if unlimited == nil, let flag = q["unlimited"], !(flag is NSNull) { return nil }
+            return Quota(
+                unlimited: unlimited,
+                entitlement: JSON.lossyDouble(q["entitlement"]),
+                remaining: JSON.lossyDouble(q["remaining"]),
+                percentRemaining: JSON.lossyDouble(q["percent_remaining"]),
+                resetAt: JSON.lossyDouble(q["quota_reset_at"]))
+        }
+        return Report(
+            sku: try JSON.optional(root["access_type_sku"], JSON.string),
+            plan: try JSON.optional(root["copilot_plan"], JSON.string),
+            tokenBasedBilling: try JSON.optional(root["token_based_billing"], JSON.bool),
+            quotaResetDateUTC: try JSON.optional(root["quota_reset_date_utc"], JSON.string),
+            quotaResetDate: try JSON.optional(root["quota_reset_date"], JSON.string),
+            limitedUserResetDate: try JSON.optional(root["limited_user_reset_date"], JSON.string),
+            snapshots: snapshots,
+            monthlyQuotas: try numbers(root["monthly_quotas"]),
+            limitedUserQuotas: try numbers(root["limited_user_quotas"]))
     }
 
     // MARK: Fetch
@@ -101,13 +90,9 @@ enum CopilotUsageAPI {
 
     /// Not through `HTTP.send`: telling a 403 rate limit from a refusal takes its body and headers.
     static func fetch(origin: URL, token: String, session: URLSession) async throws -> ProviderSnapshot {
-        var request = URLRequest(
-            url: origin.appendingPathComponent("copilot_internal/user"),
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 15)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Headroom", forHTTPHeaderField: "User-Agent")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let request = HTTP.jsonRequest(
+            origin.appendingPathComponent("copilot_internal/user"),
+            headers: [("Authorization", "Bearer \(token)")])
         let data: Data
         let response: URLResponse
         do {
@@ -132,10 +117,7 @@ enum CopilotUsageAPI {
         case 429: throw ProviderError.rateLimited(retryAfter: retryAfter)
         default: throw HTTP.failure(providerName: "GitHub", status: http.statusCode)
         }
-        guard let report = try? JSONDecoder().decode(Report.self, from: data) else {
-            throw ProviderError.unexpectedFormat("invalid JSON")
-        }
-        return try snapshot(from: report)
+        return try snapshot(from: try decode(data))
     }
 
     // MARK: Mapping
@@ -154,7 +136,7 @@ enum CopilotUsageAPI {
 
         // A seat billed by tokens, or on a pool with no budget per user, has no share to report.
         guard !windows.isEmpty else {
-            let unmetered = billedByTokens || report.snapshots?.values.contains { $0.quota?.isUnlimited == true } == true
+            let unmetered = billedByTokens || report.snapshots?.values.contains { $0.isUnlimited } == true
             throw ProviderError.noPlan(unmetered ? "unlimited" : "no copilot plan")
         }
         return ProviderSnapshot(
@@ -162,18 +144,18 @@ enum CopilotUsageAPI {
     }
 
     private static func window(_ report: Report, key: String, id: String, title: String, reset: Date?) -> LimitWindow? {
-        let quota = report.snapshots?[key]?.quota
+        let quota = report.snapshots?[key]
         if quota?.isUnlimited == true { return nil }
         var remaining: Double?
         var ends = reset
         // A snapshot decides, unless it has no entitlement to speak of, as on Free's premium
         // requests. Under token billing `has_quota` is always false, so it says nothing.
-        if let quota, quota.entitlement?.value != 0 {
-            remaining = quota.percentRemaining?.value ?? share(quota.remaining?.value, of: quota.entitlement?.value)
-            if let at = quota.resetAt?.value, at > 0 { ends = Date(timeIntervalSince1970: at) }
+        if let quota, quota.entitlement != 0 {
+            remaining = quota.percentRemaining ?? share(quota.remaining, of: quota.entitlement)
+            if let at = quota.resetAt, at > 0 { ends = Date(timeIntervalSince1970: at) }
         } else {
             // Older Free accounts report what's left beside the month's allotment.
-            remaining = share(report.limitedUserQuotas?[key]?.value, of: report.monthlyQuotas?[key]?.value)
+            remaining = share(report.limitedUserQuotas?[key], of: report.monthlyQuotas?[key])
         }
         guard let remaining else { return nil }
         return LimitWindow(

@@ -168,7 +168,7 @@ private final class CopilotServer: URLProtocol, @unchecked Sendable {
 
 @Suite struct CopilotTests {
     private func snapshot(_ json: String) throws -> ProviderSnapshot {
-        try CopilotUsageAPI.snapshot(from: try JSONDecoder().decode(CopilotUsageAPI.Report.self, from: Data(json.utf8)))
+        try CopilotUsageAPI.snapshot(from: try CopilotUsageAPI.decode(Data(json.utf8)))
     }
 
     private func fetch(token: String, host: String = "https://github.com") async throws -> ProviderSnapshot {
@@ -623,6 +623,18 @@ private final class CopilotServer: URLProtocol, @unchecked Sendable {
         for (token, error) in answers {
             await #expect(throws: error, "\(token)") { try await fetch(token: token) }
         }
+    }
+
+    @Test func anUnreadableFieldFailsTheReportButAnUnreadableQuotaIsOnlyItself() throws {
+        for json in [#"{"token_based_billing":"yes"}"#, #"{"copilot_plan":4}"#, #"{"quota_snapshots":[]}"#, #"{"monthly_quotas":7}"#] {
+            #expect(throws: ProviderError.unexpectedFormat("invalid JSON"), "\(json)") { try CopilotUsageAPI.decode(Data(json.utf8)) }
+        }
+        let report = try CopilotUsageAPI.decode(Data(#"""
+        {"copilot_plan":null,"quota_snapshots":{"chat":null,"completions":{"unlimited":"no","percent_remaining":50},
+         "premium_interactions":{"unlimited":false,"entitlement":"300","percent_remaining":40}}}
+        """#.utf8))
+        #expect(report.snapshots?.keys.sorted() == ["premium_interactions"])
+        #expect(report.snapshots?["premium_interactions"]?.entitlement == 300)
     }
 
     @Test func aBrokenTokenOrAStrangeHostNeverLeaves() async {

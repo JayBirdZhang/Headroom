@@ -38,9 +38,13 @@ final class Preferences {
     /// What the dashboard counts.
     var measure: Measure { didSet { store?.set(measure.rawValue, forKey: "measure") } }
     /// Gauges the user explicitly turned off in Settings, by id.
-    var hiddenGauges: Set<String> { didSet { store?.set(Array(hiddenGauges).sorted(), forKey: "hiddenGauges") } }
+    /// Taken out of Settings' list, and back under "Add" (ADR 0020). Hidden too.
+    var removedGauges: Set<String> { didSet { store?.set(removedGauges.inOrder(<), forKey: "removedGauges") } }
+    /// Removed logins whose history goes once it can't be undone any more.
+    var removedHistory: Set<String> { didSet { store?.set(removedHistory.inOrder(<), forKey: "removedHistory") } }
+    var hiddenGauges: Set<String> { didSet { store?.set(hiddenGauges.inOrder(<), forKey: "hiddenGauges") } }
     /// Gauges the user explicitly turned on in Settings, by id. Always wins over auto-detection.
-    var shownGauges: Set<String> { didSet { store?.set(Array(shownGauges).sorted(), forKey: "shownGauges") } }
+    var shownGauges: Set<String> { didSet { store?.set(shownGauges.inOrder(<), forKey: "shownGauges") } }
     /// Preferred order of gauge ids. Unknown ids are ignored; missing ones follow default order.
     var gaugeOrder: [String] { didSet { store?.set(gaugeOrder, forKey: "gaugeOrder") } }
     /// Slides the pointer out from behind the notch when the glance opens.
@@ -61,10 +65,12 @@ final class Preferences {
 
     init(store: UserDefaults = .standard) {
         self.store = store
-        palette = store.string(forKey: "palette").flatMap(Palette.init) ?? .makers
+        palette = store.string(forKey: "palette").flatMap(Palette.init(saved:)) ?? .makers
         layout = store.string(forKey: "layout").flatMap(GlanceLayout.init) ?? .rings
         chart = store.string(forKey: "chart").flatMap(ChartStyle.init) ?? .line
         measure = store.string(forKey: "measure").flatMap(Measure.init) ?? .cost
+        removedGauges = Set(store.stringArray(forKey: "removedGauges") ?? [])
+        removedHistory = Set(store.stringArray(forKey: "removedHistory") ?? [])
         hiddenGauges = Set(store.stringArray(forKey: "hiddenGauges") ?? [])
         shownGauges = Set(store.stringArray(forKey: "shownGauges") ?? [])
         gaugeOrder = store.stringArray(forKey: "gaugeOrder") ?? []

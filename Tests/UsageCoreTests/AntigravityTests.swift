@@ -230,7 +230,7 @@ private func withFakeAgy(_ body: String, test: (String, URL) async throws -> Voi
     wait
     """) { executable, root in
         let start = Date()
-        let ok = await AntigravityCLI.signIn(executable: executable, timeout: 0.6)
+        let ok = await AntigravityCLI.signIn(executable: executable, timeout: 2)
         #expect(!ok)
         #expect(Date().timeIntervalSince(start) < 3)
         let pid = try #require(Int32(String(contentsOf: root.appendingPathComponent("agy.pid"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))

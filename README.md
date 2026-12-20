@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Your AI usage, in the notch.</b><br>
-  See how much of your Claude, Codex, Gemini, Antigravity, Cursor, Copilot and Grok limits you've used, and whether they're on track for the reset.
+  See how much of your Claude, Codex, Gemini, Antigravity, Grok Build and Copilot limits you've used, and whether they're on track for the reset.
 </p>
 
 <p align="center">
@@ -26,12 +26,11 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 
 ## Features
 
-- **Every limit at a glance.** Five hours first, and the week when you hover over it. Monthly plans (Cursor, Copilot, Grok) show their month directly. With one provider you see both limits, and pointing shows which models used them.
+- **Every limit at a glance.** Five hours first, and the week when you hover over it. Monthly plans (Copilot, older Cursor plans) show their month directly. With one provider you see both limits, and pointing shows which models used them.
 - **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
-- **More than one login.** Work and personal Claude, Codex, Copilot or Grok logins: a dial each, or one per app.
-- **Any display.** Follows your pointer across screens by default, or pins to one display in Settings (falling back when your lid is closed).
+- **More than one login.** Work and personal Claude, Codex, Gemini, Copilot or Grok Build logins: a dial each, or one per provider.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
-- **Yours to look at.** Rings or meters, lines or bars, and six palettes.
+- **Yours to look at.** Rings or meters, lines or bars, and four palettes.
 - **Tiny.** 2.5 MB to download, and no CPU use while it waits.
 
 <table>
@@ -52,7 +51,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
     <td align="center">Meters instead of rings</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/glance-accounts.png" alt="Five smaller dials in two rows: two Claude logins, two Codex logins and Antigravity"></td>
+    <td width="50%"><img src="docs/images/glance-accounts.png" alt="Five dials in two rows: two Claude logins, two Codex logins and Antigravity"></td>
     <td width="50%"><img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each showing their total, with ×2 or ×3"></td>
   </tr>
   <tr>
@@ -84,7 +83,7 @@ model to see it alone. Click a square in the hours grid to see which models used
 ## Palettes
 
 <p align="center">
-  <img src="docs/images/palettes.png" width="884" alt="The same chart in the Makers, Catppuccin, Tokyo Night, Lagoon, Orchid and Apple palettes">
+  <img src="docs/images/palettes.png" width="586" alt="The same chart in the Makers, Tokyo Night, Lagoon and Orchid palettes">
 </p>
 
 Lagoon and Orchid maintain clarity even if you're color blind.
@@ -114,7 +113,9 @@ It keeps itself up to date after that. You can turn that off in Settings.
 |---|---|
 | See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
 | Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
-| Add another login | **Another login** in Settings (Claude, Codex, Copilot or Grok) |
+| Rename one | Double-click its name in Settings |
+| Bring back one you removed | Press ⌘Z before closing Settings |
+| Add another login | **Add an account** in Settings (Claude, Codex, Gemini, Copilot or Grok Build) |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
 
@@ -142,21 +143,15 @@ open /Applications/Headroom.app
 | **Codex** | Codex's login | Codex's history |
 | **Gemini app** | A Google sign-in, if you turn it on | Not available |
 | **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
-| **Cursor** (Beta) | Cursor's stored login (Keychain or browser opt-in if encrypted) | Not available |
+| **Older Cursor plans** (Beta) | Cursor's stored login (Keychain or browser opt-in if encrypted) | Not available |
 | **Copilot** (Beta) | Copilot CLI, editor plugins, or `gh` (when turned on) | Not available |
-| **Grok** (Beta) | Grok CLI's `~/.grok/auth.json` | Grok CLI's `~/.grok/sessions` |
+| **Grok Build** (Beta) | Its CLI's `~/.grok/auth.json` | Its CLI's `~/.grok/sessions` |
 
 <p align="center">
-  <img src="docs/images/glance-providers.png" width="580" alt="Seven compact dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for Cursor, Copilot and Grok">
+  <img src="docs/images/glance-providers.png" width="580" alt="Seven dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for an older Cursor plan, Copilot and Grok Build">
 </p>
 
-Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second Claude, Codex, Copilot or Grok login, use **Another login** in Settings and choose its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `GROK_HOME`). Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
-
-> [!IMPORTANT]
-> **These limits have no official way in.** To read Claude's, Headroom uses Claude Code's login and identifies itself
-> as Claude Code. Anthropic means that login for its own apps, and its terms don't clearly allow this. Headroom only
-> asks how much you've used, and never sends a prompt, but Anthropic could block it or act on an account. If that
-> worries you, turn Claude off in Settings. Codex, Gemini, Cursor, Copilot and Grok limits aren't official either.
+Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second login, use **Add an account** in Settings. Gemini asks you to sign in to Google; for Claude, Codex, Copilot or Grok Build, choose its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `GROK_HOME`). Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
 
 ## Privacy
 
@@ -164,7 +159,7 @@ Sign in to those apps as usual and Headroom finds them (Keychain-backed logins w
   [models.dev](https://models.dev) for API prices, and GitHub for updates.
 - **Your history stays on your Mac.** Headroom keeps token counts and totals, never your prompts or the replies.
 - **Your logins are only read,** never renewed, changed or shown. For Gemini, Headroom keeps a Google
-  session of its own, in an unencrypted file only your user account can read. Turning Gemini off deletes it.
+  session of its own, in an unencrypted file only your user account can read. Removing Gemini in Settings deletes it.
 
 [SECURITY.md](SECURITY.md) lists what it reads and every address it contacts.
 
@@ -206,11 +201,11 @@ swift test                    # run the tests, which use only made-up data
 ## Credits
 
 Headroom started from [Tinybar](https://github.com/ThiloReintjes/tinybar) by Thilo Reintjes and contributors.
-Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). Two palettes come from
-[Catppuccin](https://catppuccin.com) and [Tokyo Night](https://github.com/folke/tokyonight.nvim).
+Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). One palette comes from
+[Tokyo Night](https://github.com/folke/tokyonight.nvim).
 
 Headroom is an independent project. It isn't made or endorsed by Anthropic, Cursor, GitHub, Google, OpenAI or xAI, and their product names
-are their trademarks.
+and logos are their trademarks. The logos are drawn from [Lobe Icons](https://github.com/lobehub/lobe-icons).
 
 ## License
 

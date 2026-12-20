@@ -32,62 +32,48 @@ public enum ServiceStatus {
     }
 
     static func isIncident(_ data: Data) -> Bool {
-        struct Page: Decodable {
-            struct Status: Decodable { var indicator: String }
-            var status: Status
-        }
-        guard let indicator = (try? JSONDecoder().decode(Page.self, from: data))?.status.indicator else { return false }
-        return ["minor", "major", "critical"].contains(indicator)
+        guard let root = jsonObject(data),
+              let status = root["status"] as? [String: Any],
+              let indicator = status["indicator"] as? String
+        else { return false }
+        return indicator == "minor" || indicator == "major" || indicator == "critical"
     }
 
     static func isCopilotIncident(_ data: Data) -> Bool {
-        struct Summary: Decodable {
-            struct Component: Decodable {
-                var name: String
-                var status: String
+        guard let root = jsonObject(data) else { return false }
+        func isBad(_ components: Any?) -> Bool {
+            guard let list = components as? [[String: Any]] else { return false }
+            return list.contains { item in
+                guard let name = item["name"] as? String, name.contains("Copilot"),
+                      let status = item["status"] as? String
+                else { return false }
+                return status == "degraded_performance" || status == "partial_outage"
+                    || status == "major_outage" || status == "full_outage"
             }
-            struct Incident: Decodable {
-                var status: String?
-                var impact: String?
-                var components: [Component]?
-            }
-            var components: [Component]?
-            var incidents: [Incident]?
         }
-        guard let summary = try? JSONDecoder().decode(Summary.self, from: data) else { return false }
-        let badStatuses: Set<String> = ["degraded_performance", "partial_outage", "major_outage", "full_outage"]
-        if summary.components?.contains(where: { $0.name.contains("Copilot") && badStatuses.contains($0.status) }) == true {
-            return true
-        }
-        for incident in summary.incidents ?? [] where incident.status != "resolved" {
-            let listed = incident.components ?? []
-            if listed.contains(where: { $0.name.contains("Copilot") && badStatuses.contains($0.status) }) {
-                return true
-            }
+        if isBad(root["components"]) { return true }
+        for incident in root["incidents"] as? [[String: Any]] ?? [] where incident["status"] as? String != "resolved" {
+            if isBad(incident["components"]) { return true }
         }
         return false
     }
 
     static func isXAIIncident(_ data: Data) -> Bool {
-        struct StatusPage: Decodable {
-            struct Product: Decodable {
-                var id: String?
-                var components: [Component]?
-            }
-            struct Component: Decodable {
-                var id: String?
-                var status: String?
-            }
-            var products: [Product]?
-        }
-        guard let page = try? JSONDecoder().decode(StatusPage.self, from: data),
-              let grok = page.products?.first(where: { $0.id == "grok" }),
-              let site = grok.components?.first(where: { $0.id == "grok-com" }),
-              let status = site.status?.lowercased()
+        guard let root = jsonObject(data),
+              let products = root["products"] as? [[String: Any]],
+              let grok = products.first(where: { $0["id"] as? String == "grok" }),
+              let components = grok["components"] as? [[String: Any]],
+              let site = components.first(where: { $0["id"] as? String == "grok-com" }),
+              let status = (site["status"] as? String)?.lowercased()
         else { return false }
         if status == "available" || status == "operational" || status.contains("maintenance") {
             return false
         }
-        return ["degraded", "partial", "outage", "unavailable", "down"].contains { status.contains($0) }
+        return status.contains("degraded") || status.contains("partial") || status.contains("outage")
+            || status.contains("unavailable") || status.contains("down")
+    }
+
+    private static func jsonObject(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 }

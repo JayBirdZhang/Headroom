@@ -19,6 +19,13 @@ struct Reorder: Equatable {
         offset = min(max(distance, -lengths[..<from].reduce(0, +)), lengths[(from + 1)...].reduce(0, +))
     }
 
+    /// Follows the pointer, with a tap on the trackpad at each place it passes.
+    @MainActor mutating func follow(_ distance: CGFloat) {
+        let before = target
+        move(by: distance)
+        if target != before { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
+    }
+
     /// The place it would take now. It passes a neighbour halfway.
     var target: Int {
         var passed: CGFloat = 0, place = from
@@ -75,44 +82,64 @@ private struct Reordering: ViewModifier {
         let drag = drag(), shift = drag?.shift(of: id) ?? 0, isMoving = drag?.isMoving(id) == true
         // As one piece: text that never animates would otherwise be there before the rest.
         content.geometryGroup()
-            .background { if isMoving { cover } }
+            .background { if isMoving, axis == .vertical { cover } }
             .offset(x: axis == .horizontal ? shift : 0, y: axis == .vertical ? shift : 0)
             // Only the others glide. Once it's let go everything is where it belongs, so nothing may.
             .animation(drag == nil ? nil : .reorder, value: isMoving ? 0 : shift)
             .zIndex(isMoving ? 1 : 0)
     }
 
-    /// Hides what it passes over, without a hard edge on its way.
+    /// Hides the rows it passes over, without a hard edge on its way. Dials pass over each other as they are.
     private var cover: some View {
         let clear = Color.black.opacity(0)
         return LinearGradient(
             stops: [.init(color: clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 0.88), .init(color: clear, location: 1)],
-            startPoint: axis == .horizontal ? .leading : .top, endPoint: axis == .horizontal ? .trailing : .bottom)
-            .padding(axis == .horizontal ? .horizontal : .vertical, -8)
+            startPoint: .top, endPoint: .bottom)
+            .padding(.vertical, -8)
     }
 }
 
-/// Where a row can be picked up. It's AppKit's, because a drag on a SwiftUI view would move the window instead.
+/// Something to do with a row, for its menu and for VoiceOver.
+struct RowAction: Identifiable {
+    var name: String
+    var run: () -> Void
+    var id: String { name }
+}
+
+/// Where a row can be picked up, renamed with a double-click, or asked for its menu. It's AppKit's, because a drag on
+/// a SwiftUI view would move the window instead.
 struct DragArea: NSViewRepresentable {
-    var click: () -> Void = {}
-    /// How far down it has been dragged, then nil once it's let go.
-    var drag: (CGFloat?) -> Void
+    var doubleClick: () -> Void = {}
+    var menu: [RowAction] = []
+    /// How far down it has been dragged, then nil once it's let go. Nil for a row with no other place to go.
+    var drag: ((CGFloat?) -> Void)?
 
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) { (view.click, view.drag) = (click, drag) }
+    func updateNSView(_ view: Area, context: Context) {
+        let couldDrag = view.drag != nil
+        (view.doubleClick, view.actions, view.drag) = (doubleClick, menu, drag)
+        if couldDrag != (drag != nil) { view.window?.invalidateCursorRects(for: view) }
+    }
 
     final class Area: NSView {
-        var click: () -> Void = {}
-        var drag: (CGFloat?) -> Void = { _ in }
+        var doubleClick: () -> Void = {}
+        var actions: [RowAction] = []
+        var drag: ((CGFloat?) -> Void)?
         private var start: CGFloat?
         private var isDragging = false
 
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func isAccessibilityElement() -> Bool { false }
-        override func mouseDown(with event: NSEvent) { (start, isDragging) = (event.locationInWindow.y, false) }
+        /// The only sign on the row itself that it can be dragged.
+        override func resetCursorRects() { if drag != nil { addCursorRect(bounds, cursor: .openHand) } }
+        override func mouseDown(with event: NSEvent) {
+            // Ends a rename in another row.
+            window?.makeFirstResponder(nil)
+            (start, isDragging) = (event.locationInWindow.y, false)
+        }
         override func mouseDragged(with event: NSEvent) {
-            guard let start else { return }
+            guard let start, let drag else { return }
             let distance = start - event.locationInWindow.y
             if isDragging { return drag(distance) }
             guard abs(distance) > 3 else { return }
@@ -121,9 +148,19 @@ struct DragArea: NSViewRepresentable {
             drag(0)
         }
         override func mouseUp(with event: NSEvent) {
-            if isDragging { drag(nil) } else if bounds.contains(convert(event.locationInWindow, from: nil)) { click() }
+            if isDragging { drag?(nil) } else if event.clickCount == 2 { doubleClick() }
             (start, isDragging) = (nil, false)
         }
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let menu = NSMenu()
+            for (index, action) in actions.enumerated() {
+                let item = NSMenuItem(title: action.name, action: #selector(choose), keyEquivalent: "")
+                (item.target, item.tag) = (self, index)
+                menu.addItem(item)
+            }
+            return actions.isEmpty ? nil : menu
+        }
+        @objc private func choose(_ item: NSMenuItem) { if actions.indices.contains(item.tag) { actions[item.tag].run() } }
     }
 }
 
@@ -151,5 +188,41 @@ private struct PointerArea: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func mouseEntered(with event: NSEvent) { tell(true) }
         override func mouseExited(with event: NSEvent) { tell(false) }
+    }
+}
+
+/// Says when there's a click anywhere but here, or another window takes over. Only this app's clicks, and only while it's shown.
+struct ClickOutside: NSViewRepresentable {
+    var tell: () -> Void
+
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) { view.tell = tell }
+    static func dismantleNSView(_ view: Area, coordinator: ()) { view.stop() }
+
+    final class Area: NSView {
+        var tell: () -> Void = {}
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            stop()
+            guard let window else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                self?.clicked(event)
+                return event
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(left), name: NSWindow.didResignKeyNotification, object: window)
+        }
+
+        func clicked(_ event: NSEvent) {
+            if event.window !== window || !bounds.contains(convert(event.locationInWindow, from: nil)) { tell() }
+        }
+        @objc private func left() { tell() }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            NotificationCenter.default.removeObserver(self)
+        }
     }
 }

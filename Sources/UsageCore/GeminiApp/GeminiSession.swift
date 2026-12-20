@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Whoever has these cookies is signed in to that Google account, so the file is the user's alone, stays
 /// out of backups, and holds as few of them as Google accepts.
-public struct GeminiSession: Codable, Sendable, Equatable {
+public struct GeminiSession: Sendable, Equatable {
     public var email: String?
     var cookies: [String: String]
 
@@ -84,12 +84,22 @@ public struct GeminiSession: Codable, Sendable, Equatable {
     private static let turn = NSLock()
 
     static var file: URL { Paths.appSupport.appendingPathComponent("gemini-session.json") }
+    /// An added login's (ADR 0020).
+    static func file(of account: Account) -> URL { account.folderURL.appendingPathComponent("gemini-session.json") }
 
     static func load(from file: URL = file) -> GeminiSession? {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(GeminiSession.self, from: $0) }
+        guard let data = try? Data(contentsOf: file),
+              let root = JSON.object(data),
+              let cookies = root["cookies"] as? [String: String]
+        else { return nil }
+        return GeminiSession(email: JSON.string(root["email"]), cookies: cookies)
     }
 
+    /// What's saved, for a login that may be put back after it's removed.
+    public static func saved(for account: Account? = nil) -> GeminiSession? { load(from: account.map(file(of:)) ?? file) }
+
     public func save() throws { try save(to: Self.file) }
+    public func save(for account: Account) throws { try save(to: Self.file(of: account)) }
 
     func save(to file: URL) throws { try Self.turn.withLock { try write(to: file) } }
 
@@ -103,8 +113,11 @@ public struct GeminiSession: Codable, Sendable, Equatable {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         var draft = folder.appendingPathComponent(".gemini-session-\(UUID().uuidString)")
         defer { try? files.removeItem(at: draft) }
+        var payload: [String: Any] = ["cookies": cookies]
+        if let email { payload["email"] = email }
+        let encoded = try JSONSerialization.data(withJSONObject: payload)
         // Private from its first byte, then swapped in.
-        guard files.createFile(atPath: draft.path, contents: try JSONEncoder().encode(self), attributes: [.posixPermissions: 0o600]) else {
+        guard files.createFile(atPath: draft.path, contents: encoded, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }
         var values = URLResourceValues()
@@ -114,6 +127,12 @@ public struct GeminiSession: Codable, Sendable, Equatable {
     }
 
     public static func forget() { forget(file) }
+    /// Takes the folder too, which holds nothing else.
+    public static func forget(_ account: Account) {
+        guard account.provider == .gemini else { return }
+        forget(file(of: account))
+        rmdir(account.folder)
+    }
     static func forget(_ file: URL) { turn.withLock { try? FileManager.default.removeItem(at: file) } }
 }
 

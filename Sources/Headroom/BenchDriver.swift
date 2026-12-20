@@ -131,7 +131,7 @@ enum BenchSandbox {
 
         let preferences = Preferences.shared
         preferences.isTemporary = true
-        preferences.palette = .catppuccin
+        preferences.palette = .tokyoNight
         preferences.layout = .meters
         // Never the app's own default, so a build is only compared on the same chart.
         preferences.chart = BenchOptions.string("chart").flatMap(ChartStyle.init) ?? .line
@@ -874,7 +874,7 @@ enum BenchLimitData {
     static func cache(now: Date = now) throws -> LimitCache {
         var cache = LimitCache()
         cache.usesGemini = true
-        cache.snapshots[.claude] = ClaudeUsageAPI.snapshot(from: try JSONDecoder().decode(ClaudeUsageAPI.UsageResponse.self, from: filled(claude, now: now)), plan: "max", now: now)
+        cache.snapshots[.claude] = ClaudeUsageAPI.snapshot(from: try ClaudeUsageAPI.decodeUsage(filled(claude, now: now)), plan: "max", now: now)
         cache.snapshots[.antigravity] = try AntigravityCLI.snapshot(fromUsageReport: filled(antigravity, now: now), now: now)
         cache.snapshots[.gemini] = ProviderSnapshot(provider: .gemini, plan: nil, windows: try GeminiAppAPI.windows(from: filled(gemini, now: now)) ?? [], source: .browser, fetchedAt: now)
         return cache

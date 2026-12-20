@@ -6,7 +6,14 @@ enum DashboardLoader {
     private static let pricing = PricingService()
     private static let hourTokensPrefixBytes = StatKey.hourTokensPrefix.utf8.count
 
-    /// nil only if the history store can't be opened.
+    /// Asks for new prices when the saved ones are a day old. Returns whether there are any.
+    static func refreshPrices() async -> Bool {
+        guard await pricing.isDue() else { return false }
+        let before = await pricing.current().fetchedAt
+        return await pricing.refreshIfNeeded().fetchedAt != before
+    }
+
+    /// With the prices there are: a download never holds up the dashboard. nil only if the history store can't be opened.
     static func load(_ range: DashboardRange, accounts: [Account] = []) async -> DashboardData? {
         let main = HistoryImport.mainStoreURL
         guard let store = try? UsageStore(path: main) else { return nil }
@@ -24,7 +31,7 @@ enum DashboardLoader {
             }
         }
         if usage.isEmpty { return empty(range: range) }
-        return build(usage: usage, stats: stats, prices: await pricing.refreshIfNeeded(), range: range)
+        return build(usage: usage, stats: stats, prices: await pricing.current(), range: range)
     }
 
     static func empty(range: DashboardRange, now: Date = Date(), calendar: Calendar = .current) -> DashboardData {
