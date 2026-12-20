@@ -245,7 +245,7 @@ extension UsageStore {
             let grossChanged = deductions.folded && (row[8].text == nil || gross != previousGross)
             guard grossChanged || net != previous else { return false }
             if grossChanged {
-                try db.run("UPDATE grok_key SET gross = ? WHERE key = ?", [try Self.grokGrossValue(gross), key])
+                try db.run("UPDATE grok_key SET gross = ? WHERE key = ?", [Self.grokGrossValue(gross), key])
             }
             try updateGrok(
                 row[0], day: row[1].text ?? day, hour: Int(row[2].int), model: model, old: previous, new: net,
@@ -257,7 +257,7 @@ extension UsageStore {
                 [.text(day), .int(Int64(hour)), .text(model)] + net.grokBindings)
             try db.run(
                 "INSERT INTO grok_key (key, record, turn, session, millis, gross) VALUES (?, last_insert_rowid(), ?, ?, ?, ?)",
-                [key, .text(turn), .text(session), .int(millis), try Self.grokGrossValue(deductions.folded ? spend : nil)])
+                [key, .text(turn), .text(session), .int(millis), Self.grokGrossValue(deductions.folded ? spend : nil)])
             if !net.tokens.isZero {
                 tokens.addTokens(day: day, provider: .grok, model: model, net.tokens)
                 stats.add(day: day, provider: .grok, model: model, key: StatKey.hourTokens(hour), value: net.tokens.total)
@@ -291,13 +291,27 @@ extension UsageStore {
             new.grokBindings + [id])
     }
 
-    private static func grokGross(_ value: SQLiteDB.Value) -> GrokSpend? {
-        value.text.flatMap { try? JSONDecoder().decode(GrokSpend.self, from: Data($0.utf8)) }
+    static func grokGross(_ value: SQLiteDB.Value) -> GrokHistory.Spend? {
+        guard let text = value.text,
+              let root = JSON.object(Data(text.utf8)),
+              let t = JSON.dict(root["tokens"]),
+              let input = JSON.int64(t["input"]), let output = JSON.int64(t["output"]),
+              let cacheWrite = JSON.int64(t["cacheWrite"]), let cacheRead = JSON.int64(t["cacheRead"])
+        else { return nil }
+        let cacheWrite1h = JSON.int64(t["cacheWrite1h"]) ?? 0
+        let ticks = JSON.int64(root["ticks"])
+        return GrokSpend(
+            tokens: TokenCounts(
+                input: input, output: output, cacheWrite: cacheWrite, cacheWrite1h: cacheWrite1h, cacheRead: cacheRead),
+            ticks: ticks)
     }
 
-    private static func grokGrossValue(_ spend: GrokSpend?) throws -> SQLiteDB.Value {
+    static func grokGrossValue(_ spend: GrokHistory.Spend?) -> SQLiteDB.Value {
         guard let spend else { return .null }
-        return .text(String(decoding: try JSONEncoder().encode(spend), as: UTF8.self))
+        let t = spend.tokens
+        let ticks = spend.ticks.map { ",\"ticks\":\($0)" } ?? ""
+        return .text(
+            "{\"tokens\":{\"input\":\(t.input),\"output\":\(t.output),\"cacheWrite\":\(t.cacheWrite),\"cacheWrite1h\":\(t.cacheWrite1h),\"cacheRead\":\(t.cacheRead)}\(ticks)}")
     }
 
     /// Grok's own costs by day and model from `since` on, in USD. `known` is nil when no turn reported

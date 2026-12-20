@@ -320,8 +320,7 @@ enum MonotoneSpline {
     }
 }
 
-/// The names of the lines, each after a bit of its stroke. One drawing, as stacks of texts and shapes took longer than
-/// all the lines together, and compared, as pointing at a day changes nothing in it.
+/// The names of the lines, each after a bit of its stroke. Compared so pointing at a day changes nothing in it.
 private struct Key: View, Equatable {
     struct Item: Equatable {
         var name: String
@@ -332,29 +331,27 @@ private struct Key: View, Equatable {
     var items: [Item]
 
     var body: some View {
-        Canvas { context, size in
-            var x = size.width
-            for item in items.reversed() {
-                let text = context.resolve(Text(item.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Surface.secondary))
-                let width = (text.measure(in: size).width * context.environment.displayScale).rounded(.up) / context.environment.displayScale
-                x -= width
-                context.draw(text, at: CGPoint(x: x, y: size.height / 2), anchor: .leading)
-                x -= 5
-                if item.dash.isEmpty {
-                    x -= 10
-                    context.fill(Capsule().path(in: CGRect(x: x, y: size.height / 2 - 1, width: 10, height: 2)), with: .color(item.color))
-                } else {
-                    let isDashDot = item.dash.count > 2, length: CGFloat = isDashDot ? 16 : 14
-                    x -= length
-                    var line = Path()
-                    line.move(to: CGPoint(x: x + 1.5, y: size.height / 2))
-                    line.addLine(to: CGPoint(x: x + length - 1.5, y: size.height / 2))
-                    let keyDash: [CGFloat] = isDashDot ? [5, 4, 0.5, 4] : item.dash[0] <= 1 ? [0.5, 4.5] : [4.5, 4.5]
-                    context.stroke(line, with: .color(item.color), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: keyDash))
+        HStack(spacing: items.count > 3 ? 11 : 14) {
+            ForEach(items, id: \.name) { item in
+                HStack(spacing: 5) {
+                    if item.dash.isEmpty {
+                        Capsule().fill(item.color).frame(width: 10, height: 2)
+                    } else {
+                        let isDashDot = item.dash.count > 2, length: CGFloat = isDashDot ? 16 : 14
+                        let keyDash: [CGFloat] = isDashDot ? [5, 4, 0.5, 4] : item.dash[0] <= 1 ? [0.5, 4.5] : [4.5, 4.5]
+                        VectorDrawing(size: CGSize(width: length, height: 14)) { layers in
+                            var line = Path()
+                            line.move(to: CGPoint(x: 1.5, y: 7))
+                            line.addLine(to: CGPoint(x: length - 1.5, y: 7))
+                            layers.stroke(line, with: item.color, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: keyDash))
+                        }
+                    }
+                    Text(item.name).fixedSize()
                 }
-                x -= items.count > 3 ? 11 : 14
             }
         }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(Surface.secondary)
         .frame(height: 14)
     }
 }
@@ -379,21 +376,22 @@ private struct LinePlot: View, Animatable {
 
     var body: some View {
         let bleed = Self.bleed
+        let canvasSize = CGSize(width: plotSize.width + bleed * 2, height: plotSize.height + bleed * 2)
 
-        // Keep layout frame exact and center the slightly larger Canvas so (bleed, bleed) maps to (0, 0).
+        // Keep layout frame exact and center the slightly larger drawing so (bleed, bleed) maps to (0, 0).
         Color.clear
             .frame(width: plotSize.width, height: plotSize.height)
             .overlay {
-                Canvas { context, _ in
+                VectorDrawing(size: canvasSize) { layers in
                     guard count > 0, plotSize.width > 0, plotSize.height > 0 else { return }
                     let slot = plotSize.width / CGFloat(count)
                     let baseline = plotSize.height
-                    context.translateBy(x: bleed, y: bleed)
+                    let baselineY = baseline + bleed
 
                     // Left-to-right entrance clip for fills and strokes.
                     if progress < 0.999 {
                         let width = plotSize.width * CGFloat(min(max(progress, 0), 1))
-                        context.clip(to: Path(CGRect(x: -bleed, y: -bleed, width: width + bleed, height: plotSize.height + bleed * 2)))
+                        layers.clipRect = CGRect(x: 0, y: 0, width: width + bleed, height: canvasSize.height)
                     }
 
                     for series in order {
@@ -402,26 +400,30 @@ private struct LinePlot: View, Animatable {
                         let points = (0..<count).map { i in
                             let place = series * count + i
                             let height = place < heights.values.count ? min(max(heights.values[place], 0), 1) : 0
-                            return CGPoint(x: slot * (CGFloat(i) + 0.5), y: baseline * (1 - CGFloat(height)))
+                            return CGPoint(x: slot * (CGFloat(i) + 0.5) + bleed, y: baseline * (1 - CGFloat(height)) + bleed)
                         }
-                        var layer = context
-                        layer.opacity = opacity
                         let color = colors[series]
                         if count == 1 {
-                            layer.fill(Path(ellipseIn: CGRect(x: points[0].x - 3.5, y: points[0].y - 3.5, width: 7, height: 7)), with: .color(color))
+                            layers.fill(
+                                Path(ellipseIn: CGRect(x: points[0].x - 3.5, y: points[0].y - 3.5, width: 7, height: 7)),
+                                with: color, opacity: opacity)
                             continue
                         }
-                        let segments = MonotoneSpline.segments(for: points), top = points.reduce(baseline) { min($0, $1.y) }
+                        let segments = MonotoneSpline.segments(for: points)
+                        let top = points.reduce(baselineY) { min($0, $1.y) }
                         let gradient = Gradient(colors: [color.opacity(0.22), color.opacity(0.02)])
-                        layer.fill(
-                            MonotoneSpline.fillPath(for: segments, baseline: baseline),
-                            with: .linearGradient(gradient, startPoint: CGPoint(x: 0, y: max(top, 0)), endPoint: CGPoint(x: 0, y: baseline)))
-                        layer.stroke(
-                            MonotoneSpline.strokePath(for: segments), with: .color(color),
-                            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dashes[series]))
+                        layers.fill(
+                            MonotoneSpline.fillPath(for: segments, baseline: baselineY),
+                            gradient: gradient,
+                            start: UnitPoint(x: 0, y: max(top, bleed) / canvasSize.height),
+                            end: UnitPoint(x: 0, y: baselineY / canvasSize.height),
+                            opacity: opacity)
+                        layers.stroke(
+                            MonotoneSpline.strokePath(for: segments), with: color,
+                            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dashes[series]),
+                            opacity: opacity)
                     }
                 }
-                .frame(width: plotSize.width + bleed * 2, height: plotSize.height + bleed * 2)
             }
     }
 }
@@ -444,25 +446,22 @@ private struct PointedSlot: View, Animatable {
     var body: some View {
         let hairline = Surface.secondary.opacity(0.45), ring = Surface.page, bleed = LinePlot.bleed
         let middle = plotSize.width / CGFloat(count) * (CGFloat(slot) + 0.5), left = middle.rounded() - bleed
-        Canvas { context, _ in
-            context.translateBy(x: -left, y: bleed)
+        let localX = middle - left
+        VectorDrawing(size: CGSize(width: bleed * 2, height: plotSize.height + bleed * 2)) { layers in
             var line = Path()
-            line.move(to: CGPoint(x: middle, y: 0))
-            line.addLine(to: CGPoint(x: middle, y: plotSize.height))
-            context.stroke(line, with: .color(hairline), lineWidth: 1)
+            line.move(to: CGPoint(x: localX, y: bleed))
+            line.addLine(to: CGPoint(x: localX, y: bleed + plotSize.height))
+            layers.stroke(line, with: hairline, lineWidth: 1)
 
             for series in order {
                 let place = series * count + slot
                 let opacity = series < visibility.values.count ? min(max(visibility.values[series], 0), 1) : 0
                 guard opacity > 0.005, place < heights.values.count else { continue }
-                let y = plotSize.height * (1 - min(max(heights.values[place], 0), 1))
-                var dot = context
-                dot.opacity = opacity
-                dot.fill(Path(ellipseIn: CGRect(x: middle - 5, y: y - 5, width: 10, height: 10)), with: .color(ring))
-                dot.fill(Path(ellipseIn: CGRect(x: middle - 3.25, y: y - 3.25, width: 6.5, height: 6.5)), with: .color(colors[series]))
+                let y = bleed + plotSize.height * (1 - min(max(heights.values[place], 0), 1))
+                layers.fill(Path(ellipseIn: CGRect(x: localX - 5, y: y - 5, width: 10, height: 10)), with: ring, opacity: opacity)
+                layers.fill(Path(ellipseIn: CGRect(x: localX - 3.25, y: y - 3.25, width: 6.5, height: 6.5)), with: colors[series], opacity: opacity)
             }
         }
-        .frame(width: bleed * 2, height: plotSize.height + bleed * 2)
         .offset(x: left, y: -bleed)
         .transaction { $0.animation = nil }
     }

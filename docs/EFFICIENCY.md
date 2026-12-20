@@ -104,3 +104,29 @@ take as long as before: it only looks at a drag while ⌘ is held, with no monit
 **What made it smaller:** windows share one page that hides its type, because SwiftUI writes a page's whole type down again for each modifier. Short lists share one sort, because Swift compiles another 3 KB for every type it sorts. Long lists keep their own: sharing made loading the dashboard 7% slower.
 
 **Decided against:** drawing tiles of one color as one shape saved 3% on the rings and nothing elsewhere, and changed every picture a little. Turning off Swift's exclusivity checks saves 6.5 KB and gives up a safety check.
+
+## 1.2.0
+
+Against 1.1.0, with `Scripts/bench --quick --awake` on the same M4. Apple Silicon only.
+
+| | 1.1.0 | 1.2.0 |
+|---|---:|---:|
+| Memory, glance open, meters / rings | 129.4 / 88.7 MB | **17.1 / 17.4 MB** |
+| Memory, dashboard open, 30 / 90 days | 121.6 / 122.8 MB | **30.8 / 33.1 MB** |
+| Memory while waiting | 13.7 MB | **12.1 MB** |
+| Glance animation, CPU, meters / rings | 198 / 201 ms | **80 / 77 ms** |
+| Glance, frames missed | 2 | **0** |
+| Launch, CPU | 71 ms | **62 ms** |
+| First dashboard, ready | 75 ms | **64 ms** |
+| Zipped | 1.58 MB | **1.57 MB** |
+| Glance, main-thread CPU, first / later (meters) | **69 / 81 ms** | 99 / 95 ms |
+| Changing the dashboard's range, first drawing (bars / lines) | **17 / 20 ms** | 30 / 31 ms |
+| Changing the dashboard's range, CPU in all (bars / lines) | 298 / 292 ms | **155 / 175 ms** |
+| Cost and tokens, the slowest of 20 changes (bars) | **11 ms** | 19 ms |
+
+The benchmark marked its memory part as not valid, because it thought the windows were covered. Three runs gave much the same numbers.
+
+**What got slower, and why it stays:**
+- **Changing the range** draws its first frame 12 ms later. A probe in a window that never showed found the new drawing takes 40% fewer instructions (74 M to 44 M) and less time than the old, but either build draws 1.5 to 2 times slower after a rest than after being busy. The old build was still animating when the next change came and the new one rests, so the likely cause is a processor that has slowed down to save power. The only cure would be keeping it busy. The probe didn't cover loading the data, where 8 of the 12 ms are and the code has hardly changed.
+- **Cost and tokens** probably has the same cause: half the instructions in two thirds of the CPU time.
+- **The glance** does 11 to 45% more work on the main thread, where its shapes are now made. It's less in total, its first frame comes just as soon and none are missed.

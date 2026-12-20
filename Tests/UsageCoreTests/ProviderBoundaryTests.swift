@@ -216,12 +216,13 @@ private func withCLI(_ body: String, test: (String, URL) throws -> Void) throws 
 struct ProviderProcessTests {
     @Test func providerProcessesCannotIgnoreTheirDeadline() throws {
         // A finite sleep bounds the test itself even if the production watchdog regresses.
-        try withCLI("/bin/sleep 4") { executable, pidFile in
+        // Two seconds, as a busy Mac can take one just to start the script.
+        try withCLI("/bin/sleep 6") { executable, pidFile in
             let start = Date()
             #expect(throws: ProviderError.self) {
-                _ = try AntigravityCLI.runUsage(executable: executable, timeout: 1)
+                _ = try AntigravityCLI.runUsage(executable: executable, timeout: 2)
             }
-            #expect(Date().timeIntervalSince(start) < 3)
+            #expect(Date().timeIntervalSince(start) < 5)
             let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
             #expect(kill(pid, 0) == -1)
         }

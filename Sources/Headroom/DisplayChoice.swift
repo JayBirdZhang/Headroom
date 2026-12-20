@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import UsageCore
 
 /// A display as the notch sees it, with a hardware ID when serial numbers exist (identical serial-less monitors disambiguate left-to-right).
 struct ScreenDescriptor: Equatable, Sendable, Identifiable {
@@ -59,7 +60,7 @@ enum DisplaySelection {
         for key in Set(bases) {
             let same = bases.indices.filter { bases[$0] == key }
             guard same.count > 1 else { continue }
-            let ordered = same.sorted {
+            let ordered = same.inOrder {
                 let a = shown[$0], b = shown[$1]
                 return (a.frame.minX, a.frame.minY, a.displayID) < (b.frame.minX, b.frame.minY, b.displayID)
             }

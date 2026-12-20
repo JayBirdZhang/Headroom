@@ -10,6 +10,8 @@ struct GlanceView: View {
     /// The height hidden behind the notch itself.
     var notchHeight: CGFloat
     var isOpen: Bool
+    /// How far each side of the panel goes as it opens. The buttons go as far in the same animation, so they stay put beside the edge.
+    var travel: CGFloat = 0
     var hover = GlanceHover.none
     /// The dial being pointed at: a provider id (shows its week) or a one-provider dial id (shows its models).
     var pointed: Dial.ID?
@@ -28,14 +30,10 @@ struct GlanceView: View {
     /// Two dials or fewer fit in a smaller panel with an icon Dashboard button beside the notch.
     static func isNarrow(_ gauges: [Gauge]) -> Bool { Dial.make(gauges).count <= 2 }
     static func plainHeight(for gauges: [Gauge]) -> CGFloat {
-        let grid = DialGrid(count: Dial.make(gauges).count)
-        // Small dials: the same space above and below as the large ones.
-        if grid.isCompact { return 12 + grid.height + DialGrid.bottom }
-        return isNarrow(gauges) ? narrowPlainHeight : plainHeight
+        isNarrow(gauges) ? narrowPlainHeight : plainHeight + DialGrid(count: Dial.make(gauges).count).extraHeight
     }
     static func sentenceHeight(for gauges: [Gauge]) -> CGFloat {
-        DialGrid(count: Dial.make(gauges).count).isCompact ? plainHeight(for: gauges) + sentenceHeight - plainHeight
-            : isNarrow(gauges) ? narrowSentenceHeight : sentenceHeight
+        plainHeight(for: gauges) + sentenceHeight - plainHeight
     }
 
     /// The row beside the notch, with the buttons. Displays without a notch get one as well.
@@ -44,7 +42,8 @@ struct GlanceView: View {
     /// Width that fits the dials and clears the real notch on both sides.
     static func width(for gauges: [Gauge], notch: CGSize = CGSize(width: 185, height: 32)) -> CGFloat {
         let count = Dial.make(gauges).count
-        guard count <= 2 else { return width }
+        // A fourth beside the others needs a column more (ADR 0020).
+        guard count <= 2 else { return width + CGFloat(max((DialGrid(count: count).rows.max() ?? 0) - 3, 0)) * DialGrid.pitch }
         let needed: CGFloat = count == 2 ? 300 : count == 1 ? 228 : 240
         guard notch.height > 12 else { return needed }
         // Right buttons reach 66 pt from the right edge; keep clear space on both sides of the notch.
@@ -100,7 +99,7 @@ struct GlanceView: View {
         let limitY = plainHeight(for: gauges)
         guard !dials.isEmpty, point.y > 0, point.y < limitY else { return nil }
         let grid = DialGrid(count: dials.count)
-        if grid.isCompact { return grid.index(at: point, width: w).map { dials[$0] } }
+        if grid.rows.count > 1 { return grid.index(at: point, width: w).map { dials[$0] } }
         if Dial.arePair(dials) {
             let span = 2 * GaugeRow.pairPitch, left = (w - span) / 2
             guard point.x >= left, point.x < left + span else { return nil }
@@ -114,9 +113,28 @@ struct GlanceView: View {
         dial(at: point, gauges: gauges, width: width)?.gauge
     }
 
+    /// Whether a point measured from the bottom left corner is on a dial's graphic, not its name, its time or the space around them.
+    static func isOnGraphic(_ point: CGPoint, gauges: [Gauge], width: CGFloat) -> Bool {
+        let dials = Dial.make(gauges), grid = DialGrid(count: dials.count), plain = plainHeight(for: gauges)
+        func hit(_ index: Int, of count: Int, pitch: CGFloat, top: CGFloat, _ size: CGSize) -> Bool {
+            let middle = width / 2 + (CGFloat(index) - CGFloat(count - 1) / 2) * pitch
+            return abs(point.x - middle) <= size.width / 2 && point.y <= top && point.y >= top - size.height
+        }
+        let pitch = Dial.arePair(dials) ? GaugeRow.pairPitch : (width - 2 * padding) / CGFloat(max(dials.count, 1))
+        let size = CGSize(width: GaugeGraphic.width, height: GaugeGraphic.size)
+        if grid.rows.count > 1 {
+            return grid.rows.indices.contains { row in
+                let top = plain - 12 - CGFloat(row) * (DialGrid.rowHeight + DialGrid.rowGap)
+                return (0..<grid.rows[row]).contains { hit($0, of: grid.rows[row], pitch: DialGrid.pitch, top: top, size) }
+            }
+        }
+        return dials.indices.contains { hit($0, of: dials.count, pitch: pitch, top: plain - (isNarrow(gauges) ? 8 : 12), size) }
+    }
+
     /// Which dial reacts to pointing: swaps a multi-provider gauge to its week, or shows a one-provider dial's models.
     static func pointed(at point: CGPoint, gauges: [Gauge], width: CGFloat? = nil) -> Dial.ID? {
-        guard let hit = dial(at: point, gauges: gauges, width: width) else { return nil }
+        guard let hit = dial(at: point, gauges: gauges, width: width),
+              isOnGraphic(point, gauges: gauges, width: width ?? Self.width(for: gauges)) else { return nil }
         if hit.showsModelsOnHover { return hit.canShowModels ? hit.id : nil }
         return hit.inView ? nil : hit.id
     }
@@ -164,14 +182,19 @@ struct GlanceView: View {
             }
             .frame(width: dash.upperBound - dash.lowerBound, height: 22)
             .background(hover == .dashboard ? Surface.pressed : Surface.button, in: .rect(cornerRadius: 7))
+            .animation(.easeOut(duration: 0.12), value: hover)
+            .offset(x: isOpen ? 0 : travel)
             .padding(.leading, width - dash.upperBound - Self.padding)
             .accessibilityLabel("Dashboard")
             Spacer(minLength: 0)
-            button("gearshape", .settings)
-            button("power", .quit)
+            Group {
+                button("gearshape", .settings)
+                button("power", .quit)
+            }
+            .animation(.easeOut(duration: 0.12), value: hover)
+            .offset(x: isOpen ? 0 : -travel)
         }
         .padding(.trailing, Self.power.lowerBound - Self.padding)
-        .animation(.easeOut(duration: 0.12), value: hover)
     }
 
     private func button(_ symbol: String, _ target: GlanceHover) -> some View {
@@ -322,36 +345,28 @@ struct GaugeRow: View {
         let grid = DialGrid(count: dials.count)
         if Dial.arePair(dials) {
             pair(dials)
-        } else if grid.isCompact {
-            // Small dials in even rows (ADR 0020). ⌘-dragging works in one row only.
+        } else {
+            // ⌘-dragging works in one row only (ADR 0020).
+            let isOneRow = grid.rows.count == 1
             VStack(spacing: DialGrid.rowGap) {
                 ForEach(grid.ranges, id: \.lowerBound) { range in
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(dials[range]) { dial in
-                            GaugeColumn(dial: dial, layout: layout, isFilled: isFilled, pointed: pointed, isCompact: true)
-                                .frame(width: DialGrid.pitch, height: DialGrid.rowHeight, alignment: .top)
+                            GaugeColumn(dial: dial, layout: layout, isFilled: isFilled, pointed: pointed)
+                                .frame(maxWidth: isOneRow ? .infinity : DialGrid.pitch)
+                                .frame(height: isOneRow ? nil : DialGrid.rowHeight, alignment: .top)
                                 .contentShape(.rect)
-                                .onHover { point($0 && !dial.inView ? dial.id : nil) }
-                                .reorders(dial.gauge.id, .horizontal, grid.rows.count == 1 ? drag : { nil })
+                                .onHover { hovering in
+                                    if !hovering { point(nil); return }
+                                    if dial.showsModelsOnHover { point(dial.canShowModels ? dial.id : nil) }
+                                    else { point(dial.inView ? nil : dial.id) }
+                                }
+                                .reorders(dial.gauge.id, .horizontal, isOneRow ? drag : { nil })
                         }
                     }
                 }
             }
             .frame(maxWidth: .infinity)
-        } else {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(dials) { dial in
-                    GaugeColumn(dial: dial, layout: layout, isFilled: isFilled, pointed: pointed)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(.rect)
-                        .onHover { hovering in
-                            if !hovering { point(nil); return }
-                            if dial.showsModelsOnHover { point(dial.canShowModels ? dial.id : nil) }
-                            else { point(dial.inView ? nil : dial.id) }
-                        }
-                        .reorders(dial.gauge.id, .horizontal, drag)
-                }
-            }
         }
     }
 
@@ -406,38 +421,28 @@ struct GaugeColumn: View {
     var layout: GlanceLayout
     var isFilled: Bool
     var pointed: Dial.ID?
-    /// Four dials or more (ADR 0020).
-    var isCompact = false
 
     var body: some View {
         let gauge = dial.gauge
         let showingModels = dial.showsModels(pointed: pointed)
         VStack(spacing: 0) {
-            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [], isCompact: isCompact)
+            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [])
             VStack(spacing: 1) {
-                GaugeName(name: gauge.name, count: gauge.count, isCompact: isCompact)
+                GaugeName(name: gauge.name, count: gauge.count)
                 if showingModels {
                     PartsSummary(parts: dial.parts).frame(height: 14).switchesAtOnce()
                 } else {
-                    Text(Self.shortened(dial.status(pointed: pointed), isCompact))
-                        .font(.system(size: isCompact ? 10 : 11)).foregroundStyle(dial.warns(pointed: pointed) ? Surface.warning : Surface.secondary)
-                        .minimumScaleFactor(isCompact ? 0.8 : 1)
-                        .frame(height: isCompact ? 13 : 14)
+                    Text(dial.status(pointed: pointed))
+                        .font(.system(size: 11)).foregroundStyle(dial.warns(pointed: pointed) ? Surface.warning : Surface.secondary)
+                        .frame(height: 14)
                 }
             }
-            .padding(.top, isCompact ? 6 : 8)
-            .padding(.horizontal, isCompact ? 2 : 0)
+            .padding(.top, 8)
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(gauge.spokenName)
         .accessibilityValue(Self.spoken(dial))
-    }
-
-    /// A small dial says when, without "Resets in": its graphic already says which limit.
-    static func shortened(_ status: String, _ isCompact: Bool) -> String {
-        guard isCompact, status.hasPrefix("Resets in ") else { return status }
-        return String(status.dropFirst("Resets in ".count))
     }
 
     /// Everything the graphic shows, for VoiceOver, which can't point at it or see that it's coral.
@@ -464,13 +469,12 @@ struct GaugeColumn: View {
 struct GaugeName: View {
     var name: String
     var count = 0
-    var isCompact = false
 
     var body: some View {
         HStack(spacing: 3) {
-            Text(name).font(.system(size: isCompact ? 11 : 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
+            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
             if count > 0 {
-                Text("×\(count)").font(.system(size: isCompact ? 10 : 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
+                Text("×\(count)").font(.system(size: 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
             }
         }
     }
@@ -511,11 +515,9 @@ struct GaugeGraphic: View {
     var isFilled: Bool
     var isWeek = false
     var modelParts: [Gauge.Part] = []
-    var isCompact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let size: CGFloat = 104, compactSize: CGFloat = 78
-    private var size: CGFloat { isCompact ? Self.compactSize : Self.size }
+    static let size: CGFloat = 104, width: CGFloat = 110
 
     private var limit: Limit { isWeek ? gauge.week : gauge.fiveHour }
     private var bands: [(Color, Double)] {
@@ -530,7 +532,7 @@ struct GaugeGraphic: View {
             case .meters: meter
             }
         }
-        .frame(width: isCompact ? DialGrid.pitch - 4 : 110, height: size)
+        .frame(width: Self.width, height: Self.size)
         .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.22), value: isWeek)
         .animation(reduceMotion || !isFilled ? nil : .easeOut(duration: 0.16), value: modelParts)
     }
@@ -542,39 +544,39 @@ struct GaugeGraphic: View {
 
     private var window: some View {
         Text(limit.windowLabel)
-            .font(.system(size: isCompact ? 9 : 11, weight: isWeek ? .semibold : .regular))
+            .font(.system(size: 11, weight: isWeek ? .semibold : .regular))
             .foregroundStyle(isWeek ? Color(hex: gauge.accent) : Surface.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .switchesAtOnce()
     }
-    private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent).font(.figure(size)).foregroundStyle(.white) }
+    private func percent(_ size: CGFloat) -> some View { RollingText(limit.percent, font: .figure(size)).foregroundStyle(.white) }
 
     private var ring: some View {
-        let count = isCompact ? RingTicks.compactCount : RingTicks.count
+        let count = RingTicks.count
         let lit = limit.lit(of: count)
         return RingTicks(
             level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0,
-            accent: gauge.accent, bands: bands, peak: peak(of: count), isCompact: isCompact)
+            accent: gauge.accent, bands: bands, peak: peak(of: count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
-            .frame(width: size)
-            .overlay { VStack(spacing: isCompact ? 0.5 : 1) { percent(isCompact ? 12 : 16); window }.frame(maxWidth: isCompact ? 48 : 66) }
+            .frame(width: Self.size)
+            .overlay { VStack(spacing: 1) { percent(16); window }.frame(maxWidth: 66) }
     }
 
     private var meter: some View {
-        let count = isCompact ? MeterBlocks.compactCount : MeterBlocks.count
+        let count = MeterBlocks.count
         let lit = limit.lit(of: count)
-        return VStack(alignment: .leading, spacing: isCompact ? 4 : 6) {
-            HStack(alignment: .firstTextBaseline, spacing: isCompact ? 4 : 5) { percent(isCompact ? 13 : 17); window }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) { percent(17); window }
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 // Keep wide labels such as "100% Completions" inside the column so they never collide with neighbors.
-                .frame(width: isCompact ? 76 : 100, height: isCompact ? 16 : 20, alignment: .leading)
+                .frame(width: 100, height: 20, alignment: .leading)
                 // The pace mark sits outside, so the number lines up with the blocks.
                 .padding(.leading, MeterBlocks.margin)
             MeterBlocks(
                 level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0,
-                accent: gauge.accent, bands: bands, peak: peak(of: count), isCompact: isCompact)
+                accent: gauge.accent, bands: bands, peak: peak(of: count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
@@ -600,20 +602,19 @@ private struct Filling: ViewModifier {
     }
 }
 
-private func bandColor(at place: Double, bands: [(Color, Double)], fallback: Color) -> Color {
-    guard !bands.isEmpty else { return fallback }
+private nonisolated func bandIndex(at place: Double, shares: [Double]) -> Int? {
+    guard !shares.isEmpty else { return nil }
     var sum = 0.0
-    for (color, share) in bands {
+    for (index, share) in shares.enumerated() {
         sum += share
-        if place <= sum { return color }
+        if place <= sum { return index }
     }
-    return bands.last?.0 ?? fallback
+    return shares.count - 1
 }
 
-/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top (32 lighter ticks when compact).
+/// Forty lines around a circle, 2.5% each, lighting up clockwise from the top.
 private struct RingTicks: View, Animatable {
     static let count = 40
-    static let compactCount = 32
 
     var level: Double
     var lit: Int
@@ -623,63 +624,90 @@ private struct RingTicks: View, Animatable {
     var accent: UInt32
     var bands: [(Color, Double)] = []
     var peak: Peak?
-    var isCompact = false
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
         set { level = newValue.first.first; if pace != nil { pace = newValue.first.second }; week = newValue.second }
     }
 
+    private nonisolated static func addTick(to path: inout Path, index i: Int, count: Int, in rect: CGRect, inset: CGFloat, spoke: CGFloat) {
+        let middle = CGPoint(x: rect.midX, y: rect.midY), outer = rect.width / 2 - inset
+        let turn = Double(i) / Double(count)
+        let x = sin(turn * 2 * .pi), y = -cos(turn * 2 * .pi)
+        path.move(to: CGPoint(x: middle.x + x * (outer - spoke), y: middle.y + y * (outer - spoke)))
+        path.addLine(to: CGPoint(x: middle.x + x * outer, y: middle.y + y * outer))
+    }
+
     var body: some View {
-        let count = isCompact ? Self.compactCount : Self.count
+        let count = Self.count
         let base = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         let span = max(Double(lit), level, 1)
-        let inset: CGFloat = isCompact ? 5.5 : 7
-        let spoke: CGFloat = isCompact ? 7.5 : 10
-        let stroke: CGFloat = isCompact ? 2.25 : 3
-        Canvas { context, size in
-            let middle = CGPoint(x: size.width / 2, y: size.height / 2), outer = size.width / 2 - inset
-            func line(at turn: Double, from inner: CGFloat, to outer: CGFloat) -> Path {
-                let x = sin(turn * 2 * .pi), y = -cos(turn * 2 * .pi)
-                return Path {
-                    $0.move(to: CGPoint(x: middle.x + x * inner, y: middle.y + y * inner))
-                    $0.addLine(to: CGPoint(x: middle.x + x * outer, y: middle.y + y * outer))
+        let inset: CGFloat = 7
+        let spoke: CGFloat = 10
+        let stroke: CGFloat = 3
+        let level = level, peakSegment = peak?.segment, shares = bands.map(\.1)
+        ZStack {
+            DrawnShape { rect in
+                var path = Path()
+                for i in 0..<count where i != peakSegment && level < Double(i) + 0.5 {
+                    Self.addTick(to: &path, index: i, count: count, in: rect, inset: inset, spoke: spoke)
+                }
+                return path
+            }.stroke(unlit, lineWidth: stroke)
+            if bands.isEmpty {
+                DrawnShape { rect in
+                    var path = Path()
+                    for i in 0..<count where i != peakSegment && level >= Double(i) + 0.5 {
+                        Self.addTick(to: &path, index: i, count: count, in: rect, inset: inset, spoke: spoke)
+                    }
+                    return path
+                }.stroke(base, lineWidth: stroke)
+            } else {
+                ForEach(bands.indices, id: \.self) { band in
+                    DrawnShape { rect in
+                        var path = Path()
+                        for i in 0..<count where i != peakSegment && level >= Double(i) + 0.5 {
+                            if bandIndex(at: (Double(i) + 0.5) / span, shares: shares) == band {
+                                Self.addTick(to: &path, index: i, count: count, in: rect, inset: inset, spoke: spoke)
+                            }
+                        }
+                        return path
+                    }.stroke(bands[band].0, lineWidth: stroke)
                 }
             }
-            for i in 0..<count {
-                let color: Color = if i == peak?.segment {
-                    peak!.color
-                } else if level >= Double(i) + 0.5 {
-                    bandColor(at: (Double(i) + 0.5) / span, bands: bands, fallback: base)
-                } else {
-                    unlit
-                }
-                context.stroke(line(at: Double(i) / Double(count), from: outer - spoke, to: outer), with: .color(color),
-                               lineWidth: stroke)
+            if let peak {
+                DrawnShape { rect in
+                    var path = Path()
+                    if peak.segment >= 0, peak.segment < count {
+                        Self.addTick(to: &path, index: peak.segment, count: count, in: rect, inset: inset, spoke: spoke)
+                    }
+                    return path
+                }.stroke(peak.color, lineWidth: stroke)
             }
             if let pace {
                 // Outside, like the meters' mark, so it's never lost among lit segments.
-                var mark = context
-                mark.translateBy(x: middle.x, y: middle.y)
-                mark.rotate(by: .degrees(min(max(pace, 0), 1) * 360 + 90))
-                let markRect = isCompact ? CGRect(x: -size.width / 2, y: -2.75, width: 4, height: 5.5) : CGRect(x: -size.width / 2, y: -3.5, width: 5, height: 7)
-                mark.fill(PaceMark().path(in: markRect), with: .color(.white))
+                DrawnShape { rect in
+                    let angle = (min(max(pace, 0), 1) * 360 + 90) * .pi / 180
+                    let transform = CGAffineTransform(translationX: rect.midX, y: rect.midY).rotated(by: angle)
+                    let markRect = CGRect(x: -rect.width / 2, y: -3.5, width: 5, height: 7)
+                    return PaceMark().path(in: markRect).applying(transform)
+                }.fill(.white)
             }
         }
+        .transaction { $0.animation = nil }
     }
 }
 
-/// Fifteen blocks, switching on from the bottom (twelve when compact).
+/// Fifteen blocks, switching on from the bottom.
 private struct MeterBlocks: View, Animatable {
     static let count = 15
-    static let compactCount = 12
-    private static let gap: CGFloat = 1.5
-    static func row(_ i: Int, of total: Int, in size: CGSize) -> CGRect {
+    private nonisolated static let gap: CGFloat = 1.5
+    nonisolated static func row(_ i: Int, of total: Int, in size: CGSize) -> CGRect {
         let step = (size.height + gap) / CGFloat(total)
         return CGRect(x: 0, y: size.height - CGFloat(i + 1) * step + gap, width: size.width, height: step - gap)
     }
 
     /// Room beside the blocks for the pace mark.
-    static let margin: CGFloat = 8
+    nonisolated static let margin: CGFloat = 8
 
     var level: Double
     var lit: Int
@@ -689,35 +717,68 @@ private struct MeterBlocks: View, Animatable {
     var accent: UInt32
     var bands: [(Color, Double)] = []
     var peak: Peak?
-    var isCompact = false
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
         set { level = newValue.first.first; if pace != nil { pace = newValue.first.second }; week = newValue.second }
     }
 
+    private nonisolated static func tileRect(_ i: Int, of count: Int, in rect: CGRect) -> CGRect {
+        let row = Self.row(i, of: count, in: rect.size)
+        return CGRect(x: Self.margin, y: row.minY, width: rect.width - Self.margin, height: row.height)
+    }
+
     var body: some View {
-        let count = isCompact ? Self.compactCount : Self.count
+        let count = Self.count
         let base = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         let span = max(Double(lit), level, 1)
-        Canvas { context, size in
-            let left = Self.margin, wide = size.width - left
-            for i in 0..<count {
-                let row = Self.row(i, of: count, in: size), y = row.minY, height = row.height
-                let color: Color = if i == peak?.segment {
-                    peak!.color
-                } else if level >= Double(i) + 0.5 {
-                    bandColor(at: (Double(i) + 0.5) / span, bands: bands, fallback: base)
-                } else {
-                    unlit
+        let level = level, peakSegment = peak?.segment, shares = bands.map(\.1)
+        ZStack {
+            DrawnShape { rect in
+                var path = Path()
+                for i in 0..<count where i != peakSegment && level < Double(i) + 0.5 {
+                    path.addTile(Self.tileRect(i, of: count, in: rect))
                 }
-                context.fill(Path(tile: CGRect(x: left, y: y, width: wide, height: height)), with: .color(color))
+                return path
+            }.fill(unlit)
+            if bands.isEmpty {
+                DrawnShape { rect in
+                    var path = Path()
+                    for i in 0..<count where i != peakSegment && level >= Double(i) + 0.5 {
+                        path.addTile(Self.tileRect(i, of: count, in: rect))
+                    }
+                    return path
+                }.fill(base)
+            } else {
+                ForEach(bands.indices, id: \.self) { band in
+                    DrawnShape { rect in
+                        var path = Path()
+                        for i in 0..<count where i != peakSegment && level >= Double(i) + 0.5 {
+                            if bandIndex(at: (Double(i) + 0.5) / span, shares: shares) == band {
+                                path.addTile(Self.tileRect(i, of: count, in: rect))
+                            }
+                        }
+                        return path
+                    }.fill(bands[band].0)
+                }
+            }
+            if let peak {
+                DrawnShape { rect in
+                    var path = Path()
+                    if peak.segment >= 0, peak.segment < count {
+                        path.addTile(Self.tileRect(peak.segment, of: count, in: rect))
+                    }
+                    return path
+                }.fill(peak.color)
             }
             if let pace {
-                let y = size.height * (1 - min(max(pace, 0), 1))
-                let markRect = isCompact ? CGRect(x: 0.5, y: min(max(y - 2.75, 0), size.height - 5.5), width: 4, height: 5.5) : CGRect(x: 0, y: min(max(y - 3.5, 0), size.height - 7), width: 5, height: 7)
-                context.fill(PaceMark().path(in: markRect), with: .color(.white))
+                DrawnShape { rect in
+                    let y = rect.height * (1 - min(max(pace, 0), 1))
+                    let markRect = CGRect(x: 0, y: min(max(y - 3.5, 0), rect.height - 7), width: 5, height: 7)
+                    return PaceMark().path(in: markRect)
+                }.fill(.white)
             }
         }
+        .transaction { $0.animation = nil }
     }
 }
 

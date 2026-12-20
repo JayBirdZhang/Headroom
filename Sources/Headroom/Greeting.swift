@@ -65,14 +65,26 @@ struct Greeting: View {
         }
 
         var body: some View {
-            let unlit = Surface.unlit
-            Canvas { context, size in
-                let step = (size.height + 1.5) / CGFloat(Greeting.rows)
-                for i in 0..<Greeting.rows {
-                    let row = CGRect(x: 0, y: size.height + 1.5 - CGFloat(i + 1) * step, width: size.width, height: step - 1.5)
-                    context.fill(Path(tile: row), with: .color(level >= Double(i) + 0.5 ? color : unlit))
-                }
+            let level = level, rows = Greeting.rows, unlit = Surface.unlit
+            ZStack {
+                DrawnShape { rect in
+                    let step = (rect.height + 1.5) / CGFloat(rows)
+                    var path = Path()
+                    for i in 0..<rows where level < Double(i) + 0.5 {
+                        path.addTile(CGRect(x: 0, y: rect.height + 1.5 - CGFloat(i + 1) * step, width: rect.width, height: step - 1.5))
+                    }
+                    return path
+                }.fill(unlit)
+                DrawnShape { rect in
+                    let step = (rect.height + 1.5) / CGFloat(rows)
+                    var path = Path()
+                    for i in 0..<rows where level >= Double(i) + 0.5 {
+                        path.addTile(CGRect(x: 0, y: rect.height + 1.5 - CGFloat(i + 1) * step, width: rect.width, height: step - 1.5))
+                    }
+                    return path
+                }.fill(color)
             }
+            .transaction { $0.animation = nil }
         }
     }
 }

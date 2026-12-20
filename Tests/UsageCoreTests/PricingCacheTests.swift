@@ -88,3 +88,30 @@ private final class FailedPricesProtocol: URLProtocol, @unchecked Sendable {
     let empty = await PricingService(cacheURL: cache).current()
     #expect(empty.fetchedAt == nil)
 }
+
+private final class StuckPricesProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+}
+
+/// The dashboard draws with `current()`, so a download that never ends can't hold it up.
+@Test func savedPricesAreThereWhileNewOnesDownload() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = dir.appendingPathComponent("prices.json"), old = Date().addingTimeInterval(-25 * 3600).timeIntervalSinceReferenceDate
+    try Data(#"{"format":5,"fetchedAt":\#(old),"lastAttempt":\#(old),"prices":{"claude":{"m":{"input":2,"output":10}}}}"#.utf8).write(to: cache)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StuckPricesProtocol.self]
+    let session = URLSession(configuration: configuration)
+    let service = PricingService(cacheURL: cache, session: session)
+    #expect(await service.isDue())
+    let download = Task { await service.refreshIfNeeded() }
+    // Once it has started, nothing else asks again.
+    while await service.isDue() { await Task.yield() }
+    #expect(await service.current().price(provider: .claude, model: "m")?.input == 2)
+    session.invalidateAndCancel()
+    #expect(await download.value.price(provider: .claude, model: "m")?.input == 2)
+}

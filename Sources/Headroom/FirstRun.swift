@@ -7,7 +7,7 @@ enum FirstRun {
     static let shown = "firstRunShown"
     /// Anything the app saves once it's used. What an update or a move to a new app ID leaves behind isn't here.
     static let traces = [
-        "layout", "chart", "palette", "measure", "range", "hiddenGauges", "shownGauges", "gaugeOrder",
+        "layout", "chart", "palette", "measure", "range", "hiddenGauges", "removedGauges", "removedHistory", "shownGauges", "gaugeOrder",
         "movesPointer", "sendsAlerts", "display", "accounts", "gaugeNames", "groupsAccounts", "alertsSent", "historyReadAt",
     ]
 
@@ -77,7 +77,7 @@ struct FirstRunView: View {
     /// The first reading comes with the first glance. Claude's login is usually in the Keychain, so that's when macOS could ask.
     static func found(_ sources: [LimitCache.Source]) -> (title: String, detail: String) {
         guard !sources.isEmpty else {
-            return ("Nothing found yet", "Works with Claude Code, Codex, Antigravity, Cursor, Copilot and Grok. Sign in to one and Headroom finds it.")
+            return ("Nothing found yet", "Works with Claude Code, Codex, Antigravity, Grok Build and Copilot. Sign in to one and Headroom finds it.")
         }
         let names = sources.map { $0.isBeta ? "\($0.name) (Beta)" : $0.name }.joined(separator: ", ")
         let asks = sources.contains { $0.provider == .claude }

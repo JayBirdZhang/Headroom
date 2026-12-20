@@ -179,6 +179,8 @@ enum Snapshot {
         var fiveHourOnly = sampleGauges(now)[0]; fiveHourOnly.windows = [.fiveHour]
         write(glance([fiveHourOnly], layout: .rings, notch: CGSize(width: 185, height: 6)), to: folder, "one-single-no-notch-rings")
         writeWindow(SettingsView(model: UsageModel(showing: [sampleGauges(now)[0]])), to: folder, "one-settings")
+        writeWindow(SettingsView(model: UsageModel(showing: [sampleGauges(now)[0]]), isAdding: true), to: folder, "adding-settings")
+        writeWindow(SettingsView(model: UsageModel(showing: Array(sampleGauges(now).prefix(3))), removing: "claude"), to: folder, "removing-settings")
         // Claude, Codex and Antigravity; Claude alone; and nothing, on a Mac without a notch.
         var codex = sampleGauges(now)[1]
         (codex.id, codex.name) = ("codex", "Codex")
@@ -219,7 +221,8 @@ enum Snapshot {
         state.pointed = pointed
         state.drag = drag
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
-            .frame(width: 540, height: 330)
+            // Two rows of dials need more.
+            .frame(width: 540, height: state.content.height > 250 ? 400 : 330)
             .background(CommandLine.arguments.contains("--clear") ? .clear : Color(hex: 0x8FA3AD))
     }
 
@@ -342,9 +345,9 @@ enum Snapshot {
             fiveHour("claude-2", "Claude Home", used: 0.18, week: 0.45, resetIn: 4 * 3600, pace: 0.2),
             fiveHour("codex", "Codex", used: 0.35, week: 0.22, resetIn: 3 * 3600 + 1200, pace: 0.4),
             samples[2],
-            monthly("cursor", "Cursor", used: 0.42, daysLeft: 12, pace: 0.6),
+            monthly("cursor", "Cursor plan", used: 0.42, daysLeft: 12, pace: 0.6),
             monthly("copilot", "Copilot", used: 0.58, daysLeft: 9, pace: 0.7),
-            monthly("grok", "Grok", used: 0.24, daysLeft: 18, pace: 0.4),
+            monthly("grok", "Grok Build", used: 0.24, daysLeft: 18, pace: 0.4),
         ]
     }
 

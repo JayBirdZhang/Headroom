@@ -11,68 +11,30 @@ enum GrokUsageAPI {
 
     // MARK: Wire types
 
-    struct Report: Decodable {
+    struct Report {
         var config: Config?
     }
 
     /// Only what the bar stands on has to be readable: proto3 leaves zeros out, and the money is
     /// beside the point if it changes shape.
-    struct Config: Decodable {
+    struct Config {
         var creditUsagePercent: Double?
         var currentPeriod: Period?
         var billingPeriodStart: String?
         var billingPeriodEnd: String?
         var onDemandCap: Cent?
         var onDemandUsed: Cent?
-
-        enum CodingKeys: String, CodingKey {
-            case creditUsagePercent, currentPeriod, billingPeriodStart, billingPeriodEnd, onDemandCap, onDemandUsed
-        }
-
-        init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            // Left out means zero. Present but unreadable must not read as zero too.
-            creditUsagePercent = c.contains(.creditUsagePercent) ? try c.decode(Double.self, forKey: .creditUsagePercent) : nil
-            currentPeriod = try? c.decode(Period.self, forKey: .currentPeriod)
-            billingPeriodStart = try? c.decode(String.self, forKey: .billingPeriodStart)
-            billingPeriodEnd = try? c.decode(String.self, forKey: .billingPeriodEnd)
-            // Left out means zero too. nil is an amount nobody can read.
-            onDemandCap = c.contains(.onDemandCap) ? try? c.decode(Cent.self, forKey: .onDemandCap) : Cent()
-            onDemandUsed = c.contains(.onDemandUsed) ? try? c.decode(Cent.self, forKey: .onDemandUsed) : Cent()
-        }
     }
 
-    struct Period: Decodable {
+    struct Period {
         var type: String?
         var start: String?
         var end: String?
-
-        enum CodingKeys: String, CodingKey { case type, start, end }
-
-        init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            type = try? c.decode(String.self, forKey: .type)
-            start = try? c.decode(String.self, forKey: .start)
-            end = try? c.decode(String.self, forKey: .end)
-        }
     }
 
     /// US cents. `{}` is zero.
-    struct Cent: Decodable {
+    struct Cent {
         var val: Double = 0
-
-        enum CodingKeys: String, CodingKey { case val }
-
-        init() {}
-
-        init(from decoder: any Decoder) throws {
-            val = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Double.self, forKey: .val) ?? 0
-        }
-    }
-
-    private struct Settings: Decodable {
-        var tier: String?
-        enum CodingKeys: String, CodingKey { case tier = "subscription_tier_display" }
     }
 
     // MARK: Fetch
@@ -84,7 +46,7 @@ enum GrokUsageAPI {
         do {
             data = try await HTTP.send(
                 request(base: base, path: "billing", query: "format=credits", login: login, timeout: 15),
-                session: session, providerName: "Grok", passing: login.isTeam ? [400, 403, 404] : [])
+                session: session, providerName: "Grok Build", passing: login.isTeam ? [400, 403, 404] : [])
         } catch is HTTP.Status {
             throw noTeamUsage
         }
@@ -93,17 +55,40 @@ enum GrokUsageAPI {
     }
 
     static func decode(_ data: Data) throws -> Report {
-        guard let report = try? JSONDecoder().decode(Report.self, from: data) else { throw invalid }
-        return report
+        guard let root = JSON.object(data) else { throw invalid }
+        guard let rawConfig = root["config"], !(rawConfig is NSNull) else { return Report(config: nil) }
+        guard let c = JSON.dict(rawConfig) else { throw invalid }
+        // Left out means zero. Present but unreadable must not read as zero too.
+        var percent: Double?
+        if let rawPercent = c["creditUsagePercent"] {
+            guard let v = JSON.double(rawPercent) else { throw invalid }
+            percent = v
+        }
+        let period = JSON.dict(c["currentPeriod"]).map {
+            Period(type: JSON.string($0["type"]), start: JSON.string($0["start"]), end: JSON.string($0["end"]))
+        }
+        func cent(_ key: String) -> Cent? {
+            guard let raw = c[key] else { return Cent() }
+            guard let d = JSON.dict(raw) else { return nil }
+            guard let val = d["val"], !(val is NSNull) else { return Cent() }
+            return JSON.double(val).map(Cent.init)
+        }
+        return Report(config: Config(
+            creditUsagePercent: percent,
+            currentPeriod: period,
+            billingPeriodStart: JSON.string(c["billingPeriodStart"]),
+            billingPeriodEnd: JSON.string(c["billingPeriodEnd"]),
+            onDemandCap: cent("onDemandCap"),
+            onDemandUsed: cent("onDemandUsed")))
     }
 
     /// The name of the plan isn't in the billing report. Without it, the limits still count.
     private static func plan(base: URL, login: GrokLogins.Login, session: URLSession) async -> String? {
         let request = request(base: base, path: "settings", login: login, timeout: 5)
-        guard let data = try? await HTTP.send(request, session: session, providerName: "Grok"),
-              let settings = try? JSONDecoder().decode(Settings.self, from: data)
+        guard let data = try? await HTTP.send(request, session: session, providerName: "Grok Build"),
+              let root = JSON.object(data)
         else { return nil }
-        return GrokLogins.text(settings.tier)
+        return GrokLogins.text(root["subscription_tier_display"])
     }
 
     private static func request(
@@ -111,12 +96,9 @@ enum GrokUsageAPI {
     ) -> URLRequest {
         var c = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         c.percentEncodedQuery = query
-        var request = URLRequest(url: c.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Headroom", forHTTPHeaderField: "User-Agent")
-        request.setValue("Bearer \(login.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("xai-grok-cli", forHTTPHeaderField: "X-XAI-Token-Auth")
-        return request
+        return HTTP.jsonRequest(
+            c.url!, timeout: timeout,
+            headers: [("Authorization", "Bearer \(login.token)"), ("X-XAI-Token-Auth", "xai-grok-cli")])
     }
 
     // MARK: Mapping

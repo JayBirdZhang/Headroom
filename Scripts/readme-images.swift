@@ -90,9 +90,10 @@ struct Window: View {
 /// One glance on a piece of wallpaper. They all get the same height, so they line up in a table.
 struct Tile: View {
     var name: String
+    var height: CGFloat = 330
     var body: some View {
         Image(nsImage: shot(name))
-            .frame(width: 580, height: 330)
+            .frame(width: 580, height: height, alignment: .top)
             .background(Wallpaper())
             .clipShape(.rect(cornerRadius: 14))
     }
@@ -100,8 +101,8 @@ struct Tile: View {
 
 /// The same days in every palette: the chart alone, since it has all five models in it.
 struct Palettes: View {
-    static let rows = [[("makers", "Makers"), ("catppuccin", "Catppuccin"), ("tokyoNight", "Tokyo Night")],
-                       [("lagoon", "Lagoon"), ("orchid", "Orchid"), ("apple", "Apple")]]
+    static let rows = [[("makers", "Makers"), ("tokyoNight", "Tokyo Night")],
+                       [("lagoon", "Lagoon"), ("orchid", "Orchid")]]
     /// Where the bars are in the dashboard.
     static let chart = CGRect(x: 32, y: 126, width: 492, height: 212)
 
@@ -140,8 +141,8 @@ MainActor.assumeIsolated {
     save(Tile(name: "glance-full-rings-makers"), "glance-warning")
     save(Tile(name: "week-antigravity-rings"), "glance-week")
     save(Tile(name: "one-claude-rings"), "glance-one")
-    save(Tile(name: "accounts-separate-rings"), "glance-accounts")
-    save(Tile(name: "accounts-grouped-rings"), "glance-grouped")
-    save(Tile(name: "providers-accounts-rings"), "glance-providers")
+    save(Tile(name: "accounts-separate-rings", height: 400), "glance-accounts")
+    save(Tile(name: "accounts-grouped-rings", height: 400), "glance-grouped")
+    save(Tile(name: "providers-accounts-rings", height: 400), "glance-providers")
     save(Palettes(), "palettes")
 }

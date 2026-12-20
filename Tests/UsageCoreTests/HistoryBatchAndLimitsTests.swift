@@ -199,7 +199,7 @@ private func assistantJSON(
         let memFiltered = allStats.filter {
             $0.day >= "2026-10-14" && $0.provider == .claude && (prefix.isEmpty || $0.key.hasPrefix(prefix))
         }
-        #expect(Set(sqlFiltered) == Set(memFiltered))
+        #expect(sqlFiltered == memFiltered)
     }
     #expect(try await store.stats(since: "0000", provider: .antigravity).isEmpty)
     #expect(try await store.stats(since: "0000", keyPrefix: "zzz.none").isEmpty)
@@ -298,22 +298,19 @@ private func assistantJSON(
         MessageStats(t: ["a": "Read"], s: Int64.min, e: Int64.max, r: 0, p: nil, h: 0),
     ]
 
-    let encoder = JSONEncoder()
-    let decoder = JSONDecoder()
-
     for sample in samples {
-        // Fast encode -> Foundation decode
+        // Fast encode -> valid JSON object -> Fast decode
         let fastEncoded = sample.encoded
-        let fromFoundation = try decoder.decode(MessageStats.self, from: Data(fastEncoded.utf8))
-        #expect(fromFoundation == sample)
+        let fastData = Data(fastEncoded.utf8)
+        let jsonObj = try #require(try JSONSerialization.jsonObject(with: fastData) as? [String: Any])
+        #expect(jsonObj["t"] as? [String: String] == sample.t)
+        #expect((jsonObj["s"] as? NSNumber)?.int64Value == sample.s)
+        #expect((jsonObj["e"] as? NSNumber)?.int64Value == sample.e)
+        #expect((jsonObj["r"] as? NSNumber)?.int64Value == sample.r)
+        #expect((jsonObj["p"] as? NSNumber)?.int64Value == sample.p)
+        #expect((jsonObj["h"] as? NSNumber)?.intValue == sample.h)
 
-        // Foundation encode -> Fast decode
-        let foundationData = try encoder.encode(sample)
-        let fromFast = foundationData.withUnsafeBytes { MessageStats.decode(from: $0) }
-        #expect(fromFast == sample)
-
-        // Fast encode -> Fast decode
-        let roundTrip = Data(fastEncoded.utf8).withUnsafeBytes { MessageStats.decode(from: $0) }
+        let roundTrip = fastData.withUnsafeBytes { MessageStats.decode(from: $0) }
         #expect(roundTrip == sample)
     }
 
@@ -358,19 +355,17 @@ private func assistantJSON(
         populated,
     ]
 
-    let encoder = JSONEncoder()
-    let decoder = JSONDecoder()
-
     for sample in samples {
         let fastJSON = sample.encodeJSON()
-        let viaFoundation = try decoder.decode(ClaudeLogParser.Session.self, from: Data(fastJSON.utf8))
-        #expect(viaFoundation == sample)
+        let fastData = Data(fastJSON.utf8)
+        let jsonObj = try #require(try JSONSerialization.jsonObject(with: fastData) as? [String: Any])
+        #expect(jsonObj["subagentFile"] as? Bool == sample.subagentFile)
+        #expect(jsonObj["lastUserWasPrompt"] as? Bool == sample.lastUserWasPrompt)
+        #expect(jsonObj["current"] as? String == sample.current)
+        #expect(jsonObj["model"] as? String == sample.model)
+        #expect(jsonObj["pendingEdits"] as? [String: String] == sample.pendingEdits)
 
-        let foundationData = try encoder.encode(sample)
-        let viaFast = foundationData.withUnsafeBytes { ClaudeLogParser.Session.decodeJSON($0) }
-        #expect(viaFast == sample)
-
-        let fastRoundTrip = Data(fastJSON.utf8).withUnsafeBytes { ClaudeLogParser.Session.decodeJSON($0) }
+        let fastRoundTrip = fastData.withUnsafeBytes { ClaudeLogParser.Session.decodeJSON($0) }
         #expect(fastRoundTrip == sample)
     }
 
@@ -458,38 +453,48 @@ private func assistantJSON(
 
 // MARK: - 5. Limits API streaming parsers parity
 
-@Test func claudeDecodeUsageMatchesJSONDecoderAcrossLossyAndValidPayloads() throws {
-    let payloads = [
-        #"""
-        {"five_hour":{"utilization":12.5,"resets_at":"2025-12-25T12:00:00.000Z"},
-         "seven_day":{"utilization":30,"resets_at":"2025-12-31T00:00:00.000Z"},
-         "seven_day_sonnet":{"utilization":5},
-         "extra_usage":{"is_enabled":true,"monthly_limit":2050,"used_credits":325,"currency":"EUR"}}
-        """#,
-        #"""
-        {"five_hour":{"utilization":"wrong-type"},
-         "seven_day":null,
-         "seven_day_opus":{"utilization":42.25,"resets_at":"2026-11-04T20:59:00Z"},
-         "extra_usage":{"is_enabled":"yes","used_credits":100},
-         "limits":[
-           {"kind":"weekly_scoped","percent":33,"resets_at":"2026-11-04T20:59:00Z","scope":{"model":{"id":null,"display_name":"Fable"}}},
-           {"kind":"weekly_scoped","percent":"not-a-number","scope":{"model":{"display_name":"Broken"}}},
-           42,
-           {"kind":"weekly_scoped","percent":10,"scope":{"model":{"id":"all-models","display_name":"All models"}}},
-           {"kind":"weekly_scoped","percent":77.5,"scope":{"model":{"id":"sonnet-4","display_name":"  "}}}
-         ],
-         "unknown_extra":{"nested":[1,true,null]}}
-        """#,
-        #"{"limits":"not-an-array","five_hour":123}"#,
-    ]
-
+@Test func claudeDecodeUsageHandlesLossyAndValidPayloads() throws {
     let now = Date(timeIntervalSince1970: 1_790_000_000)
-    for json in payloads {
-        let data = Data(json.utf8)
-        let ref = try JSONDecoder().decode(ClaudeUsageAPI.UsageResponse.self, from: data)
-        let fast = try ClaudeUsageAPI.decodeUsage(data)
-        #expect(ClaudeUsageAPI.snapshot(from: fast, plan: "Max", now: now) == ClaudeUsageAPI.snapshot(from: ref, plan: "Max", now: now))
-    }
+
+    let valid = try ClaudeUsageAPI.decodeUsage(Data(#"""
+    {"five_hour":{"utilization":12.5,"resets_at":"2025-12-25T12:00:00.000Z"},
+     "seven_day":{"utilization":30,"resets_at":"2025-12-31T00:00:00.000Z"},
+     "seven_day_sonnet":{"utilization":5},
+     "extra_usage":{"is_enabled":true,"monthly_limit":2050,"used_credits":325,"currency":"EUR"}}
+    """#.utf8))
+    let validSnap = ClaudeUsageAPI.snapshot(from: valid, plan: "Max", now: now)
+    #expect(valid.hasKnownField)
+    #expect(validSnap.windows.map(\.id) == ["session", "weekly", "sonnet-weekly"])
+    #expect(validSnap.windows.map(\.usedPercent) == [12.5, 30, 5])
+    #expect(validSnap.extraUsage == ExtraUsageSpend(used: 3.25, limit: 20.5, currency: "EUR"))
+
+    let lossy = try ClaudeUsageAPI.decodeUsage(Data(#"""
+    {"five_hour":{"utilization":"wrong-type"},
+     "seven_day":null,
+     "seven_day_opus":{"utilization":42.25,"resets_at":"2026-11-04T20:59:00Z"},
+     "extra_usage":{"is_enabled":"yes","used_credits":100},
+     "limits":[
+       {"kind":"weekly_scoped","percent":33,"resets_at":"2026-11-04T20:59:00Z","scope":{"model":{"id":null,"display_name":"Fable"}}},
+       {"kind":"weekly_scoped","percent":"not-a-number","scope":{"model":{"display_name":"Broken"}}},
+       42,
+       {"kind":"weekly_scoped","percent":10,"scope":{"model":{"id":"all-models","display_name":"All models"}}},
+       {"kind":"weekly_scoped","percent":77.5,"scope":{"model":{"id":"sonnet-4","display_name":"  "}}}
+     ],
+     "unknown_extra":{"nested":[1,true,null]}}
+    """#.utf8))
+    let lossySnap = ClaudeUsageAPI.snapshot(from: lossy, plan: "Max", now: now)
+    #expect(lossy.hasKnownField)
+    #expect(lossy.fiveHour == nil)
+    #expect(lossy.extraUsage == nil)
+    #expect(lossySnap.windows.map(\.id) == ["fable-weekly", "sonnet-4-weekly"])
+    #expect(lossySnap.windows.map(\.usedPercent) == [33, 77.5])
+    #expect(lossySnap.extraUsage == nil)
+
+    let badTypes = try ClaudeUsageAPI.decodeUsage(Data(#"{"limits":"not-an-array","five_hour":123}"#.utf8))
+    #expect(badTypes.hasKnownField)
+    #expect(badTypes.fiveHour == nil)
+    #expect(badTypes.limits == nil)
+    #expect(ClaudeUsageAPI.snapshot(from: badTypes, plan: "Max", now: now).windows.isEmpty)
 
     for malformed in ["", "[]", #"{"five_hour":}"#, #"{"five_hour":{}} extra"#] {
         #expect(throws: ProviderError.self) { try ClaudeUsageAPI.decodeUsage(Data(malformed.utf8)) }

@@ -205,3 +205,21 @@ private func aes128CBCEncryptV10(_ plaintext: Data, key: Data) -> Data {
     ])
     #expect(keychainReads == ["First Safe Storage"])
 }
+
+@Test func jsonHelpersRejectBooleansAsNumbersAndPreserveInt64() throws {
+    let raw = Data(#"{"b":true,"f":false,"i":42,"d":12.5,"big":1796074881672695,"s":"3.5","nan":"NaN"}"#.utf8)
+    let obj = try #require(JSON.object(raw))
+    #expect(JSON.bool(obj["b"]) == true)
+    #expect(JSON.bool(obj["f"]) == false)
+    #expect(JSON.bool(obj["i"]) == nil)
+    #expect(JSON.double(obj["b"]) == nil)
+    #expect(JSON.int(obj["b"]) == nil)
+    #expect(JSON.int64(obj["b"]) == nil)
+    #expect(JSON.lossyDouble(obj["b"]) == nil)
+    #expect(JSON.int(obj["i"]) == 42)
+    #expect(JSON.int(obj["d"]) == nil)
+    #expect(JSON.double(obj["d"]) == 12.5)
+    #expect(JSON.int64(obj["big"]) == 1_796_074_881_672_695)
+    #expect(JSON.lossyDouble(obj["s"]) == 3.5)
+    #expect(JSON.lossyDouble(obj["nan"]) == nil)
+}

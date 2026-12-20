@@ -37,7 +37,7 @@ extension UsageStore {
         }
 
         var changed: [(path: String, inode: Int64, stamp: String, next: Int64)] = []
-        for path in Set(candidates.compactMap { AntigravityHistory.database(of: $0, under: roots) }).sorted() {
+        for path in Set(candidates.compactMap { AntigravityHistory.database(of: $0, under: roots) }).inOrder(<) {
             guard let stamp = Self.stamp(path) else { continue }
             let signature = "\(stamp.size):\(stamp.mtime)" + (Self.stamp(path + "-wal").map { "/\($0.size):\($0.mtime)" } ?? "")
             let cursor: AntigravityCursor?

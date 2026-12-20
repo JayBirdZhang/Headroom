@@ -62,7 +62,7 @@ struct ClaudeMessage {
 /// What has been counted for a Claude message, kept in `claude_message.stats`. Stats are derived
 /// from it, so when a later read of the message adds a tool call or a later line, the old
 /// contribution is replaced rather than added to (like the token counts).
-struct MessageStats: Codable, Equatable {
+struct MessageStats: Equatable {
     /// Tool call id → normalized tool name.
     var t: [String: String]
     /// First and last line, request sent, step start (epoch milliseconds).

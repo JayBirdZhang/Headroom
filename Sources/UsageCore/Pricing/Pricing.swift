@@ -412,14 +412,18 @@ public actor PricingService {
         return loaded
     }
 
+    /// Whether `refreshIfNeeded` would ask for new prices now.
+    public func isDue(maxAge: TimeInterval = 24 * 3600) -> Bool {
+        let cached = current(), now = Date()
+        return ![cached.fetchedAt, lastAttempt].contains { $0.map { now.timeIntervalSince($0) < maxAge } ?? false }
+    }
+
     /// Refreshes if the cache is older than `maxAge`. Failures keep the cached table.
     @discardableResult
     public func refreshIfNeeded(maxAge: TimeInterval = 24 * 3600) async -> PriceTable {
         let cached = current()
-        let now = Date()
-        if let at = cached.fetchedAt, now.timeIntervalSince(at) < maxAge { return cached }
-        if let at = lastAttempt, now.timeIntervalSince(at) < maxAge { return cached }
-        lastAttempt = now
+        guard isDue(maxAge: maxAge) else { return cached }
+        lastAttempt = Date()
         saveCache(cached)
         do {
             var request = URLRequest(url: Self.sourceURL, timeoutInterval: 30)

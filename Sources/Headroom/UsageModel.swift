@@ -68,6 +68,10 @@ final class UsageModel {
     @ObservationIgnored private let runInTerminal: @MainActor ([String], @escaping @MainActor () -> Void) -> Void
     @ObservationIgnored private let loadParts: @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]]
     @ObservationIgnored private let forgetGemini: () -> Void
+    /// The first Gemini login's session, as something that puts it back.
+    @ObservationIgnored private let holdGemini: () -> (() -> Void)?
+    /// What ⌘Z in Settings brings back, the latest last.
+    private var removals: [Removal] = []
     @ObservationIgnored private let forgetHistory: (String) -> Void
     @ObservationIgnored private let makeAccountProvider: (Account) -> (any UsageProvider)?
 
@@ -82,6 +86,7 @@ final class UsageModel {
         self.runInTerminal = { TerminalSignIn.run($0, onEnd: $1) }
         self.loadParts = { await DashboardLoader.parts(of: $0, source: $1) }
         self.forgetGemini = GeminiSession.forget
+        self.holdGemini = { GeminiSession.saved().map { session in { try? session.save() } } }
         self.forgetHistory = isDemo ? { _ in } : { UsageStore.removeFiles(at: UsageStore.accountPath($0, beside: HistoryImport.mainStoreURL)) }
         self.makeAccountProvider = { $0.makeProvider() }
         if isDemo {
@@ -92,6 +97,8 @@ final class UsageModel {
             limits = LimitCache.load()
             syncSignIns()
             setGauges(currentGauges())
+            // Left over if the app ended before Settings closed.
+            forgetRemoved()
         }
     }
 
@@ -112,6 +119,7 @@ final class UsageModel {
         runInTerminal = { _, _ in }
         loadParts = { _, _ in [:] }
         forgetGemini = {}
+        holdGemini = { nil }
         forgetHistory = { _ in }
         makeAccountProvider = { _ in nil }
         setGauges(gauges)
@@ -130,6 +138,7 @@ final class UsageModel {
         runInTerminal: @escaping @MainActor ([String], @escaping @MainActor () -> Void) -> Void = { _, _ in },
         loadParts: @escaping @Sendable (ProviderSnapshot, LimitCache.Source) async -> [String: [Gauge.Part]] = { _, _ in [:] },
         forgetGemini: @escaping () -> Void = {},
+        holdGemini: @escaping () -> (() -> Void)? = { nil },
         makeAccountProvider: @escaping (Account) -> (any UsageProvider)? = { _ in nil },
         forgetHistory: @escaping (String) -> Void = { _ in }
     ) {
@@ -147,6 +156,7 @@ final class UsageModel {
         self.runInTerminal = runInTerminal
         self.loadParts = loadParts
         self.forgetGemini = forgetGemini
+        self.holdGemini = holdGemini
         self.forgetHistory = forgetHistory
         syncSignIns()
         setGauges(currentGauges())
@@ -218,6 +228,21 @@ final class UsageModel {
         orderedSources.filter { !isSourceInPrimaryList($0) }
     }
 
+    /// What "Add an account" offers besides another login. Grok Build once, and not when an older Cursor plan is
+    /// here already: it's the same app, and its own login is found without asking (ADR 0021).
+    var sourcesToAdd: [LimitCache.Source] {
+        let others = otherSources, knowsCursor = knownProviders.contains(.cursor), knowsGrok = knownProviders.contains(.grok)
+        let offersGrok = others.contains { $0.provider == .grok } && (knowsGrok || !knowsCursor)
+        return others.filter {
+            switch $0.provider {
+            case .grok: offersGrok
+            // Only one that was removed, and after Grok Build when both were.
+            case .cursor: knowsCursor && !offersGrok
+            default: true
+            }
+        }
+    }
+
     /// Apps, not accounts: the glance shows the first 3.
     /// Dials the glance would hold with room for all of them.
     var enabledSourceCount: Int {
@@ -228,11 +253,14 @@ final class UsageModel {
     func isSourceInPrimaryList(_ source: LimitCache.Source) -> Bool {
         // An added login was chosen by hand.
         if source.account != nil { return true }
+        if Preferences.shared.removedGauges.contains(source.id) { return false }
         if isDemo {
             return gauges.contains { $0.id == source.id } || (source.provider == .gemini && gemini != .off)
         }
         if source.provider == .gemini { return gemini != .off }
+        // Switched off keeps its row, even one that was added by hand and never found.
         return knownProviders.contains(source.provider) || Preferences.shared.shownGauges.contains(source.id)
+            || Preferences.shared.hiddenGauges.contains(source.id)
     }
 
     func isProviderEnabled(_ source: LimitCache.Source) -> Bool {
@@ -249,14 +277,11 @@ final class UsageModel {
 
     func setProviderEnabled(_ source: LimitCache.Source, _ on: Bool) {
         let prefs = Preferences.shared
-        if source.provider == .gemini {
-            if on {
-                prefs.hiddenGauges.remove(source.id)
-                signInGemini()
-            } else {
-                turnOffGemini()
-            }
-            return
+        if on { prefs.removedGauges.remove(source.id) }
+        // Off only hides it, and keeps the sign-in until it's removed.
+        if on, source.provider == .gemini, source.account == nil, gemini == .off {
+            prefs.hiddenGauges.remove(source.id)
+            return signInGemini()
         }
         if on {
             prefs.hiddenGauges.remove(source.id)
@@ -269,6 +294,101 @@ final class UsageModel {
         setGauges(currentGauges())
         if on { refreshLimits(only: [source.provider], gauges: [source.id], force: true) }
     }
+
+    /// Takes a login out of the list. An added one is forgotten, and so is Gemini's sign-in, which is Headroom's own.
+    /// Another app's login stays where it is, and the provider goes back under "Add", even while it's still found.
+    func remove(_ source: LimitCache.Source) {
+        let prefs = Preferences.shared
+        var removal = Removal(
+            id: source.id, account: source.account, name: prefs.gaugeNames[source.id], place: prefs.gaugeOrder.firstIndex(of: source.id),
+            isHidden: prefs.hiddenGauges.contains(source.id), isShown: prefs.shownGauges.contains(source.id), limits: limits)
+        if !isDemo, source.provider == .gemini {
+            if let account = source.account {
+                removal.restoreGemini = GeminiSession.saved(for: account).map { session in { try? session.save(for: account) } }
+            } else if gemini != .off {
+                removal.restoreGemini = holdGemini()
+            }
+        }
+        removals.append(removal)
+        guard source.account == nil else { return removeAccount(source.id) }
+        prefs.removedGauges.insert(source.id)
+        prefs.gaugeNames[source.id] = nil
+        setProviderEnabled(source, false)
+        if source.provider == .gemini { turnOffGemini() }
+    }
+
+    /// A login that was taken out, with what it takes to put it back as it was.
+    private struct Removal {
+        var id: String
+        var account: Account?
+        var name: String?
+        var place: Int?
+        var isHidden: Bool
+        var isShown: Bool
+        /// The readings from before.
+        var limits: LimitCache
+        /// Kept in memory only, as the file is deleted at once.
+        var restoreGemini: (() -> Void)?
+    }
+
+    var canUndoRemove: Bool { !removals.isEmpty }
+
+    /// Puts back the login that was removed last. False when there was nothing to put back.
+    @discardableResult
+    func undoRemove() -> Bool {
+        guard let removal = removals.popLast() else { return false }
+        let prefs = Preferences.shared, id = removal.id, old = removal.limits
+        if let account = removal.account {
+            // Added again by hand meanwhile, which made it another login.
+            let email = old.accounts[id]?.email
+            let emails = [limits.usesGemini ? limits.geminiEmail : nil] + limits.accounts.values.map(\.email)
+            if prefs.accounts.contains(where: { $0.provider == account.provider && Account.sameFolder($0.folderURL, account.folderURL) })
+                || (account.provider == .gemini && email != nil && emails.contains(email)) { return false }
+            prefs.accounts.append(account)
+            prefs.accounts = prefs.accounts.inOrder { $0.number < $1.number }
+            prefs.removedHistory.remove(id)
+            limits.accounts[id] = old.accounts[id]
+        } else {
+            prefs.removedGauges.remove(id)
+        }
+        if let name = removal.name { prefs.gaugeNames[id] = name }
+        if let place = removal.place, !prefs.gaugeOrder.contains(id) { prefs.gaugeOrder.insert(id, at: min(place, prefs.gaugeOrder.count)) }
+        if removal.isHidden { prefs.hiddenGauges.insert(id) } else { prefs.hiddenGauges.remove(id) }
+        if removal.isShown { prefs.shownGauges.insert(id) }
+        guard !isDemo else { return true }
+        // Unless it was signed in to again meanwhile.
+        if id == ProviderID.gemini.rawValue, !limits.usesGemini {
+            removal.restoreGemini?()
+            limits.usesGemini = old.usesGemini
+            limits.geminiUsesBrowser = old.geminiUsesBrowser
+            limits.geminiEmail = old.geminiEmail
+            limits.geminiAccount = old.geminiAccount
+            limits.snapshots[.gemini] = old.snapshots[.gemini]
+            limits.problems[.gemini] = old.problems[.gemini]
+        } else if removal.account != nil {
+            removal.restoreGemini?()
+        }
+        rounds[id, default: 0] += 1
+        notBefore[id] = nil
+        syncSignIns()
+        saveLimits(limits)
+        setGauges(currentGauges())
+        if !removal.isHidden { refreshLimits(gauges: [id], force: true) }
+        if isDashboardOpen { Task { await loadDashboard() } }
+        return true
+    }
+
+    /// Settings closed, so nothing can be undone any more: the removed logins' history goes now.
+    func forgetRemoved() {
+        removals = []
+        let ids = Preferences.shared.removedHistory
+        guard !isDemo, !ids.isEmpty else { return }
+        ids.forEach(forgetHistory)
+        Preferences.shared.removedHistory = []
+    }
+
+    /// Ids in use, and those a removed login may come back to.
+    private var takenAccounts: [Account] { Preferences.shared.accounts + removals.compactMap(\.account) }
 
     /// Gives a provider the place of another in the primary Settings list. Those in between close up.
     /// `grouped` moves every login of the app together, for a grouped dial dragged in the glance.
@@ -497,11 +617,11 @@ final class UsageModel {
     /// Adds another login's folder. Returns why not, for a folder that's already read.
     @discardableResult
     func addAccount(_ provider: ProviderID, folder: URL) -> String? {
-        guard Account.supports(provider) else { return "\(provider.displayName) can't have a second login." }
+        guard Account.folderVariables[provider] != nil else { return "\(provider.displayName) can't have a second login." }
         let prefs = Preferences.shared
         let taken = Account.defaultFolders(for: provider) + prefs.accounts.filter { $0.provider == provider }.map(\.folderURL)
         if taken.contains(where: { Account.sameFolder($0, folder) }) { return "Headroom already reads that folder." }
-        let account = Account(id: Account.nextID(for: provider, after: prefs.accounts), provider: provider, folder: folder.standardizedFileURL.path)
+        let account = Account(id: Account.nextID(for: provider, after: takenAccounts), provider: provider, folder: folder.standardizedFileURL.path)
         if !isDemo { forgetHistory(account.id) }
         prefs.accounts.append(account)
         prefs.hiddenGauges.remove(account.id)
@@ -511,15 +631,51 @@ final class UsageModel {
         return nil
     }
 
+    /// Signs in to another Gemini account, or to this one again. `refused` says why a login wasn't added.
+    func signInGemini(_ account: Account?, refused: @escaping @MainActor (String) -> Void = { _ in }) {
+        guard !isDemo, !isSigningInGemini else { return }
+        isSigningInGemini = true
+        Task {
+            defer { isSigningInGemini = false }
+            guard case let .signedIn(session, snapshot) = await GeminiSignIn.run(offersBrowser: false) else { return }
+            if let why = saveGemini(session, snapshot, for: account) { refused(why) }
+        }
+    }
+
+    /// Returns why not, for a login that's already read.
+    func saveGemini(_ session: GeminiSession, _ snapshot: ProviderSnapshot, for existing: Account?, in support: URL = Paths.appSupport) -> String? {
+        let prefs = Preferences.shared
+        let account = existing ?? .gemini(after: takenAccounts, in: support)
+        // Removed while Google's window was open.
+        if existing != nil, !prefs.accounts.contains(account) { return nil }
+        let others = [limits.usesGemini ? limits.geminiEmail : nil] + limits.accounts.filter { $0.key != account.id }.map(\.value.email)
+        if let email = session.email, others.contains(email) { return "Headroom already reads \(email)." }
+        do { try session.save(for: account) } catch { return "That login couldn't be saved." }
+        rounds[account.id, default: 0] += 1
+        limits.record(account.id, snapshot: snapshot)
+        limits.accounts[account.id]?.email = session.email
+        notBefore[account.id] = nil
+        if existing == nil { prefs.accounts.append(account) }
+        prefs.hiddenGauges.remove(account.id)
+        syncSignIns()
+        saveLimits(limits)
+        setGauges(currentGauges())
+        return nil
+    }
+
+    /// Whose added Gemini login this is.
+    func email(_ source: LimitCache.Source) -> String? { limits.accounts[source.id]?.email }
+
     func removeAccount(_ id: String) {
         let prefs = Preferences.shared
+        if !isDemo, let account = prefs.accounts.first(where: { $0.id == id }) { GeminiSession.forget(account) }
         prefs.accounts.removeAll { $0.id == id }
         prefs.gaugeNames[id] = nil
         prefs.gaugeOrder.removeAll { $0 == id }
         prefs.hiddenGauges.remove(id)
         prefs.shownGauges.remove(id)
         guard !isDemo else { return }
-        forgetHistory(id)
+        prefs.removedHistory.insert(id)
         limits.keepAccounts(Set(prefs.accounts.map(\.id)))
         notBefore[id] = nil
         Alerts.forget(gauge: id)
@@ -528,6 +684,9 @@ final class UsageModel {
         setGauges(currentGauges())
         if isDashboardOpen { Task { await loadDashboard() } }
     }
+
+    /// What a login is called until it's renamed.
+    func defaultName(_ source: LimitCache.Source) -> String { limits.named(LimitCache.orderedSources(order: [], accounts: Preferences.shared.accounts).first { $0.id == source.id } ?? source, names: [:]).name }
 
     /// An empty name goes back to the default one.
     func rename(_ id: String, to name: String) {
@@ -667,6 +826,7 @@ final class UsageModel {
     /// Reading runs in a child process, so its memory goes back to the system when it ends.
     private func readHistory() {
         isReadingHistory = true
+        refreshPrices()
         importing = Task {
             let arguments = HistoryImport.arguments(for: Preferences.shared.accounts)
             let succeeded = await HistoryImport.run(arguments: arguments) { done in self.importProgress = done }
@@ -677,6 +837,14 @@ final class UsageModel {
             guard succeeded else { return }
             await estimateParts()
             if isDashboardOpen { await loadDashboard() }
+        }
+    }
+
+    /// At most once a day, and usually when the glance opens, so the dashboard rarely sees old ones.
+    private func refreshPrices() {
+        Task {
+            guard await Task.detached(priority: .utility, operation: { await DashboardLoader.refreshPrices() }).value, isDashboardOpen else { return }
+            await loadDashboard()
         }
     }
 
@@ -713,6 +881,8 @@ struct LimitCache: Codable {
     struct AccountReading: Codable, Equatable {
         var snapshot: ProviderSnapshot?
         var problem: ReadingProblem?
+        /// Gemini's only, to tell its logins apart.
+        var email: String?
     }
 
     static let sources = [
@@ -720,9 +890,9 @@ struct LimitCache: Codable {
         Source(id: "codex", provider: .codex, name: "Codex"),
         Source(id: "gemini", provider: .gemini, name: "Gemini"),
         Source(id: "antigravity", provider: .antigravity, name: "Antigravity"),
-        Source(id: "cursor", provider: .cursor, name: "Cursor", isBeta: true),
+        Source(id: "cursor", provider: .cursor, name: "Cursor plan", isBeta: true),
         Source(id: "copilot", provider: .copilot, name: "Copilot", isBeta: true),
-        Source(id: "grok", provider: .grok, name: "Grok", isBeta: true),
+        Source(id: "grok", provider: .grok, name: "Grok Build", isBeta: true),
     ]
 
     var snapshots: [ProviderID: ProviderSnapshot] = [:]
@@ -775,7 +945,7 @@ struct LimitCache: Codable {
             everFound.insert(provider)
             problems[provider] = nil
         } else {
-            accounts[id] = AccountReading(snapshot: snapshot)
+            accounts[id] = AccountReading(snapshot: snapshot, email: accounts[id]?.email)
         }
     }
 
@@ -793,6 +963,9 @@ struct LimitCache: Codable {
             source.name = given
         } else if let account = source.account {
             source.name = account.defaultName
+        } else if source.provider == .cursor, !knownProviders.contains(.grok) {
+            // Cursor is Grok Build now. Only someone with both logins needs to tell them apart (ADR 0021).
+            source.name = source.provider.displayName
         }
         return source
     }

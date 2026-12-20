@@ -4,7 +4,7 @@ import Foundation
 /// They are separate from Antigravity's.
 public struct GeminiAppProvider: UsageProvider {
     /// Which browser profile and signed-in account the limits come from.
-    public struct Account: Codable, Sendable, Hashable {
+    public struct Account: Codable, Sendable, Equatable {
         var profile: String
         var index: Int
     }

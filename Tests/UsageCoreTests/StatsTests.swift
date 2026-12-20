@@ -165,7 +165,8 @@ private func totals(_ store: UsageStore) async throws -> [String: Int64] {
         Data(line.utf8).withUnsafeBytes { session.consume(line: $0) }
     }
     #expect(feed(turn[0]).isEmpty)
-    session = try! JSONDecoder().decode(ClaudeLogParser.Session.self, from: JSONEncoder().encode(session))
+    let encoded = session.encodeJSON()
+    session = Data(encoded.utf8).withUnsafeBytes { ClaudeLogParser.Session.decodeJSON($0) }!
     let events = feed(turn[1])
     #expect(events.first == .prompt(id: "p1", at: parseISODate(ts(0))!, model: "claude-opus-5-5"))
     #expect(events.count == 2)

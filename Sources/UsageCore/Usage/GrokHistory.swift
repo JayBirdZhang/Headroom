@@ -16,51 +16,9 @@ enum GrokHistory {
     }
 
     /// Tokens and the reported cost of one model's share of a turn.
-    struct Spend: Codable, Equatable {
+    struct Spend: Equatable {
         var tokens: TokenCounts
         var ticks: Int64?
-
-        private struct Usage: Decodable {
-            let inputTokens: UInt32?
-            let outputTokens: UInt32?
-            let cachedReadTokens: UInt32?
-            let cacheCreationTokens: UInt32?
-            let costUsdTicks: Int64?
-
-            /// Grok's input includes its cached tokens, and its output its reasoning.
-            var spend: Spend {
-                let read = Int64(cachedReadTokens ?? 0), write = Int64(cacheCreationTokens ?? 0)
-                return Spend(
-                    tokens: TokenCounts(
-                        input: max(0, Int64(inputTokens ?? 0) - read - write),
-                        output: Int64(outputTokens ?? 0), cacheWrite: write, cacheRead: read),
-                    ticks: costUsdTicks.flatMap { $0 > 0 ? $0 : nil })
-            }
-        }
-
-        fileprivate struct Models: Decodable {
-            private let total: Usage
-            private let modelUsage: [String: Usage]?
-
-            private enum CodingKeys: String, CodingKey { case modelUsage }
-
-            init(from decoder: any Decoder) throws {
-                total = try Usage(from: decoder)
-                modelUsage = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String: Usage].self, forKey: .modelUsage)
-            }
-
-            /// By normalized model name. Two spellings of one model are one share.
-            var spends: [String: Spend] {
-                let models = modelUsage?.filter { !$0.key.isEmpty } ?? [:]
-                let named = models.isEmpty ? [("grok", total)] : models.map { ($0.key, $0.value) }
-                let spends = named.map { (ModelName.normalize($0.0), $0.1.spend) }.filter { !$0.1.tokens.isZero }
-                return Dictionary(spends) { a, b in
-                    var sum = a
-                    sum.add(b)
-                    return sum
-                }
-            }
-        }
 
         mutating func add(_ other: Spend) {
             tokens += other.tokens
@@ -104,75 +62,116 @@ enum GrokHistory {
     private static let watchedUpdates = ["turn_completed", "subagent_spawned", "subagent_finished"]
         .map { Data("\"\($0)\"".utf8) }
 
-    private struct Envelope: Decodable {
-        let timestamp: Double?
-        let timestamp_us: Int64?
-        let params: Params
+    /// Grok's input includes its cached tokens, and its output its reasoning.
+    private static func spend(from dict: [String: Any]) -> Spend? {
+        func count(_ key: String) -> Int64? {
+            guard let raw = dict[key], !(raw is NSNull) else { return 0 }
+            guard let v = JSON.int64(raw), v >= 0, v <= Int64(UInt32.max) else { return nil }
+            return v
+        }
+        guard let input = count("inputTokens"), let output = count("outputTokens"),
+              let read = count("cachedReadTokens"), let write = count("cacheCreationTokens")
+        else { return nil }
+        var ticks: Int64?
+        if let rawTicks = dict["costUsdTicks"], !(rawTicks is NSNull) {
+            guard let v = JSON.int64(rawTicks) else { return nil }
+            ticks = v > 0 ? v : nil
+        }
+        return Spend(
+            tokens: TokenCounts(input: max(0, input - read - write), output: output, cacheWrite: write, cacheRead: read),
+            ticks: ticks)
+    }
 
-        struct Params: Decodable {
-            let update: Update
-            let _meta: Meta?
-
-            struct Meta: Decodable {
-                let agentTimestampMs: Int64?
-                let eventId: String?
-
-                // A fork preserves metadata from the original session. Its event ID ends in
-                // "-<sequence>", which finds a child's usage even if only its fork survived.
-                var origin: String? {
-                    guard let eventId, let end = eventId.lastIndex(of: "-"),
-                          Int(eventId[eventId.index(after: end)...]) != nil else { return nil }
-                    let prefix = String(eventId[..<end])
-                    return UUID(uuidString: prefix) == nil ? nil : prefix
-                }
-            }
-
-            struct Update: Decodable {
-                let sessionUpdate: String
-                let child_session_id: String?
-                let parent_prompt_id: String?
-                let prompt_id: String?
-                let usage: Spend.Models?
+    /// By normalized model name. Two spellings of one model are one share.
+    private static func spends(from usage: [String: Any]) -> [String: Spend]? {
+        guard let total = spend(from: usage) else { return nil }
+        var named: [(String, Spend)] = []
+        if let rawModels = usage["modelUsage"], !(rawModels is NSNull) {
+            guard let models = JSON.dict(rawModels) else { return nil }
+            for (key, value) in models where !key.isEmpty {
+                guard let dict = JSON.dict(value), let s = spend(from: dict) else { return nil }
+                named.append((key, s))
             }
         }
-
-        func millis(endOfSecond: Bool = false) -> Int64? {
-            let upperBound: Int64 = 253_402_300_800_000
-            let precise = [params._meta?.agentTimestampMs, timestamp_us.map { $0 / 1000 }]
-                .compactMap { $0 }.first { $0 > 0 && $0 < upperBound }
-            if let precise { return precise }
-
-            // The CLI logs seconds, but older copies may carry milliseconds in this field.
-            guard let timestamp, timestamp > 0, timestamp < Double(upperBound) else { return nil }
-            let inSeconds = timestamp < 1e12
-            var value = Int64(inSeconds ? timestamp * 1000 : timestamp)
-            if inSeconds, endOfSecond, timestamp == timestamp.rounded(.down) {
-                // A whole-second finish can follow a child turn any time within that second.
-                value += 999
+        if named.isEmpty { named = [("grok", total)] }
+        var out: [String: Spend] = [:]
+        for (rawName, s) in named where !s.tokens.isZero {
+            let name = ModelName.normalize(rawName)
+            if var existing = out[name] {
+                existing.add(s)
+                out[name] = existing
+            } else {
+                out[name] = s
             }
-            return value > 0 && value < upperBound ? value : nil
         }
+        return out
+    }
+
+    // A fork preserves metadata from the original session. Its event ID ends in
+    // "-<sequence>", which finds a child's usage even if only its fork survived.
+    private static func origin(from eventId: String?) -> String? {
+        guard let eventId, let end = eventId.lastIndex(of: "-"),
+              Int(eventId[eventId.index(after: end)...]) != nil else { return nil }
+        let prefix = String(eventId[..<end])
+        return UUID(uuidString: prefix) == nil ? nil : prefix
+    }
+
+    private static func millis(
+        agentTimestampMs: Int64?, timestampUs: Int64?, timestamp: Double?, endOfSecond: Bool = false
+    ) -> Int64? {
+        let upperBound: Int64 = 253_402_300_800_000
+        if let v = agentTimestampMs, v > 0, v < upperBound { return v }
+        if let v = timestampUs.map({ $0 / 1000 }), v > 0, v < upperBound { return v }
+
+        // The CLI logs seconds, but older copies may carry milliseconds in this field.
+        guard let timestamp, timestamp > 0, timestamp < Double(upperBound) else { return nil }
+        let inSeconds = timestamp < 1e12
+        var value = Int64(inSeconds ? timestamp * 1000 : timestamp)
+        if inSeconds, endOfSecond, timestamp == timestamp.rounded(.down) {
+            // A whole-second finish can follow a child turn any time within that second.
+            value += 999
+        }
+        return value > 0 && value < upperBound ? value : nil
     }
 
     static func event(_ line: UnsafeRawBufferPointer) -> Event? {
         let data = Data(line)
-        // Skip streamed text and tool output before decoding the envelope.
+        // Skip streamed text and tool output before parsing the envelope.
         guard watchedUpdates.contains(where: { data.range(of: $0) != nil }),
-              let envelope = try? JSONDecoder().decode(Envelope.self, from: data)
+              let root = JSON.object(data),
+              let params = JSON.dict(root["params"]),
+              let update = JSON.dict(params["update"]),
+              let sessionUpdate = JSON.string(update["sessionUpdate"])
         else { return nil }
-        let update = envelope.params.update
-        switch update.sessionUpdate {
+        let meta = JSON.dict(params["_meta"])
+        let agentMs = JSON.int64(meta?["agentTimestampMs"])
+        let timestampUs = JSON.int64(root["timestamp_us"])
+        let timestamp = JSON.double(root["timestamp"])
+        switch sessionUpdate {
         case "turn_completed":
-            guard let prompt = update.prompt_id, !prompt.isEmpty else { return nil }
+            guard let prompt = JSON.string(update["prompt_id"]), !prompt.isEmpty else { return nil }
+            let models: [String: Spend]
+            if let rawUsage = update["usage"], !(rawUsage is NSNull) {
+                guard let usageDict = JSON.dict(rawUsage), let parsed = spends(from: usageDict) else { return nil }
+                models = parsed
+            } else {
+                models = [:]
+            }
             return .turn(Turn(
-                prompt: prompt, millis: envelope.millis(), origin: envelope.params._meta?.origin,
-                models: update.usage?.spends ?? [:]))
+                prompt: prompt,
+                millis: millis(agentTimestampMs: agentMs, timestampUs: timestampUs, timestamp: timestamp),
+                origin: origin(from: JSON.string(meta?["eventId"])),
+                models: models))
         case "subagent_spawned":
-            guard let child = update.child_session_id, let prompt = update.parent_prompt_id else { return nil }
+            guard let child = JSON.string(update["child_session_id"]),
+                  let prompt = JSON.string(update["parent_prompt_id"])
+            else { return nil }
             return .spawned(child: child, prompt: prompt)
         case "subagent_finished":
-            guard let child = update.child_session_id else { return nil }
-            return .finished(child: child, millis: envelope.millis(endOfSecond: true))
+            guard let child = JSON.string(update["child_session_id"]) else { return nil }
+            return .finished(
+                child: child,
+                millis: millis(agentTimestampMs: agentMs, timestampUs: timestampUs, timestamp: timestamp, endOfSecond: true))
         default:
             return nil
         }

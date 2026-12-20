@@ -7,12 +7,7 @@ enum ClaudeUsageAPI {
 
     // MARK: Wire types
 
-    private struct Lossy<T: Decodable>: Decodable {
-        var value: T?
-        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
-    }
-
-    struct UsageResponse: Decodable {
+    struct UsageResponse {
         var fiveHour: Window?
         var sevenDay: Window?
         var sevenDayOpus: Window?
@@ -20,58 +15,16 @@ enum ClaudeUsageAPI {
         var extraUsage: ExtraUsage?
         var limits: [LimitEntry]?
         var hasKnownField = false
-
-        enum CodingKeys: String, CodingKey {
-            case fiveHour = "five_hour"
-            case sevenDay = "seven_day"
-            case sevenDayOpus = "seven_day_opus"
-            case sevenDaySonnet = "seven_day_sonnet"
-            case extraUsage = "extra_usage"
-            case limits
-        }
-
-        init(
-            fiveHour: Window? = nil,
-            sevenDay: Window? = nil,
-            sevenDayOpus: Window? = nil,
-            sevenDaySonnet: Window? = nil,
-            extraUsage: ExtraUsage? = nil,
-            limits: [LimitEntry]? = nil
-        ) {
-            self.fiveHour = fiveHour
-            self.sevenDay = sevenDay
-            self.sevenDayOpus = sevenDayOpus
-            self.sevenDaySonnet = sevenDaySonnet
-            self.extraUsage = extraUsage
-            self.limits = limits
-        }
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            fiveHour = try? c.decodeIfPresent(Window.self, forKey: .fiveHour)
-            sevenDay = try? c.decodeIfPresent(Window.self, forKey: .sevenDay)
-            sevenDayOpus = try? c.decodeIfPresent(Window.self, forKey: .sevenDayOpus)
-            sevenDaySonnet = try? c.decodeIfPresent(Window.self, forKey: .sevenDaySonnet)
-            extraUsage = try? c.decodeIfPresent(ExtraUsage.self, forKey: .extraUsage)
-            limits = (try? c.decodeIfPresent([Lossy<LimitEntry>].self, forKey: .limits))?.compactMap(\.value)
-            hasKnownField = c.contains(.fiveHour) || c.contains(.sevenDay) || c.contains(.sevenDayOpus)
-                || c.contains(.sevenDaySonnet) || c.contains(.extraUsage) || c.contains(.limits)
-        }
     }
 
-    struct Window: Decodable {
+    struct Window {
         /// Already a percentage, 0–100.
         var utilization: Double?
         var resetsAt: String?
-
-        enum CodingKeys: String, CodingKey {
-            case utilization
-            case resetsAt = "resets_at"
-        }
     }
 
     /// Newer shape for model-scoped weekly limits.
-    struct LimitEntry: Decodable {
+    struct LimitEntry {
         var kind: String?
         var group: String?
         var percent: Double?
@@ -91,37 +44,21 @@ enum ClaudeUsageAPI {
                 .first { !$0.isEmpty }
         }
 
-        struct Scope: Decodable {
+        struct Scope {
             var model: Model?
         }
 
-        struct Model: Decodable {
+        struct Model {
             var id: String?
             var displayName: String?
-            enum CodingKeys: String, CodingKey {
-                case id
-                case displayName = "display_name"
-            }
-        }
-
-        enum CodingKeys: String, CodingKey {
-            case kind, group, percent, scope
-            case resetsAt = "resets_at"
         }
     }
 
-    struct ExtraUsage: Decodable {
+    struct ExtraUsage {
         var isEnabled: Bool?
         var monthlyLimit: Double?
         var usedCredits: Double?
         var currency: String?
-
-        enum CodingKeys: String, CodingKey {
-            case isEnabled = "is_enabled"
-            case monthlyLimit = "monthly_limit"
-            case usedCredits = "used_credits"
-            case currency
-        }
     }
 
     // MARK: Streaming decode

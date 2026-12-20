@@ -95,6 +95,14 @@ enum HTTP {
         .httpStatus(status)
     }
 
+    static func jsonRequest(_ url: URL, timeout: TimeInterval = 15, headers: [(String, String)] = []) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Headroom", forHTTPHeaderField: "User-Agent")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        return request
+    }
+
     /// Short, locale-independent tag safe to include in a bug report (never URLs, paths or hosts).
     static func safeNetworkTag(_ error: any Error) -> String {
         guard let url = error as? URLError else { return "network error" }
@@ -111,6 +119,53 @@ enum HTTP {
         case .cancelled: return "cancelled"
         default: return "URLError(\(url.code.rawValue))"
         }
+    }
+}
+
+/// Lightweight JSON dictionary extraction without synthesized `Decodable` metadata.
+enum JSON {
+    static func object(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    static func dict(_ value: Any?) -> [String: Any]? { value as? [String: Any] }
+    static func string(_ value: Any?) -> String? { value as? String }
+
+    static func bool(_ value: Any?) -> Bool? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        return n.boolValue
+    }
+
+    static func double(_ value: Any?) -> Double? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let d = n.doubleValue
+        return d.isFinite ? d : nil
+    }
+
+    static func int(_ value: Any?) -> Int? {
+        double(value).flatMap(Int.init(exactly:))
+    }
+
+    static func int64(_ value: Any?) -> Int64? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        switch CFNumberGetType(n) {
+        case .float32Type, .float64Type, .floatType, .doubleType, .cgFloatType:
+            return Int64(exactly: n.doubleValue)
+        default:
+            return n.int64Value
+        }
+    }
+
+    /// A value that may be left out or null. One of the wrong type fails the report: read as absent, it could
+    /// show the wrong limit.
+    static func optional<T>(_ value: Any?, _ read: (Any?) -> T?) throws -> T? {
+        guard let value, !(value is NSNull) else { return nil }
+        guard let result = read(value) else { throw ProviderError.unexpectedFormat("invalid JSON") }
+        return result
+    }
+
+    static func lossyDouble(_ value: Any?) -> Double? {
+        double(value) ?? (value as? String).flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
     }
 }
 

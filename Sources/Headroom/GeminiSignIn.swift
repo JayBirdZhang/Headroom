@@ -17,6 +17,9 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
     @ObservationIgnored private var finish: ((Outcome) -> Void)?
     @ObservationIgnored private var reading: Task<Void, Never>?
 
+    /// Not for a second login, as the browser's is the first one's.
+    @ObservationIgnored private(set) var offersBrowser = true
+
     private static let start = URL(string: "https://accounts.google.com/ServiceLogin?continue=https://gemini.google.com/app")!
 
     private override init() {
@@ -24,8 +27,9 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
         super.init()
     }
 
-    static func run() async -> Outcome {
+    static func run(offersBrowser: Bool = true) async -> Outcome {
         let signIn = GeminiSignIn()
+        signIn.offersBrowser = offersBrowser
         let outcome = await withCheckedContinuation { done in
             signIn.finish = { done.resume(returning: $0) }
             signIn.open()
@@ -55,6 +59,7 @@ final class GeminiSignIn: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
         window.center()
         self.window = window
         load()
+        (NSApp.delegate as? AppDelegate)?.ensureMainMenu()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
@@ -174,10 +179,12 @@ private struct GeminiSignInView: View {
                     .foregroundStyle(Surface.secondary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                Button("Use my browser's login") { signIn.useBrowser() }
-                    .buttonStyle(.plain)
-                    .fontWeight(.medium)
-                    .fixedSize()
+                if signIn.offersBrowser {
+                    Button("Use my browser's login") { signIn.useBrowser() }
+                        .buttonStyle(.plain)
+                        .fontWeight(.medium)
+                        .fixedSize()
+                }
             }
             .font(.system(size: 12))
             .padding(.horizontal, 16)

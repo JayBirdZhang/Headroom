@@ -484,8 +484,22 @@ private extension CursorTests {
             cache: SafeStorage.Cache(), isOptedIn: { optedIn })
     }
 
+    @Test func anUnreadableAmountFailsTheReportRatherThanReadingAsZero() throws {
+        for json in [
+            #"{"individualUsage":{"plan":{"used":"12","limit":2000}}}"#,
+            #"{"individualUsage":{"plan":{"used":12.5,"limit":2000}}}"#,
+            #"{"individualUsage":{"plan":{"totalPercentUsed":10},"onDemand":{"enabled":true,"used":"300"}}}"#,
+            #"{"individualUsage":[],"teamUsage":{"pooled":{"used":1,"limit":2}}}"#,
+            #"{"isUnlimited":"no","individualUsage":{"plan":{"totalPercentUsed":10}}}"#,
+        ] {
+            #expect(throws: ProviderError.unexpectedFormat("invalid JSON"), "\(json)") { try summary(json) }
+        }
+        let blank = try summary(#"{"isUnlimited":null,"individualUsage":{"plan":{"used":null,"totalPercentUsed":10}},"teamUsage":null}"#)
+        #expect(blank.individualUsage?.plan?.totalPercentUsed == 10)
+    }
+
     func summary(_ json: String) throws -> CursorUsageAPI.Summary {
-        try JSONDecoder().decode(CursorUsageAPI.Summary.self, from: Data(json.utf8))
+        try CursorUsageAPI.decode(Data(json.utf8))
     }
 
     func snapshot(_ json: String) throws -> ProviderSnapshot {

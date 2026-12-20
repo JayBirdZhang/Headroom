@@ -730,9 +730,9 @@ public enum ClaudeLogParser {
         public var stepStart: Date?
     }
 
-    /// Per-file reading state, Codable so ingestion can resume at a byte offset. Timing needs the
+    /// Per-file reading state, persisted so ingestion can resume at a byte offset. Timing needs the
     /// lines before a response, which may have been read in an earlier ingest.
-    public struct Session: Sendable, Codable, Equatable {
+    public struct Session: Sendable, Equatable {
         var lastUser: Date?
         var lastUserWasPrompt = false
         var lastAssistant: Date?
@@ -751,7 +751,7 @@ public enum ClaudeLogParser {
         /// Edit tool calls whose results haven't arrived, by call id → model.
         var pendingEdits: [String: String]?
 
-        struct Prompt: Sendable, Codable, Equatable {
+        struct Prompt: Sendable, Equatable {
             var id: String
             var at: Date
         }

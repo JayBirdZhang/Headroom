@@ -24,4 +24,4 @@ Codex rollout JSONL logs in `~/.codex/sessions` and `archived_sessions` are inge
 
 - Cumulative `total_token_usage` snapshots are deduplicated against `lastTotal`; forked sessions suppress replayed lines at or before the outer `session_meta` timestamp while still advancing `lastTotal` so post-fork repeats are skipped; rewritten files replay from byte 0 while suppressing any total up to the previously seen maximum.
 - When neither Codex session folder exists, `ingestAll` skips Codex entirely with zero SQLite queries or allocations.
-- OpenAI models map to `ModelFamily.gpt` (`Maker.openai`) with a sixth color in all six palettes; Lagoon (`#4C905C`) and Orchid (`#E6C255`) were chosen by CIE ΔE2000 calculation across normal, protanopia, deuteranopia, and tritanopia so every pair stays above the existing color-blind separation floors.
+- OpenAI models map to `ModelFamily.gpt` (`Maker.openai`) with a sixth color in every palette; Lagoon (`#558F61` since 1.2.0) and Orchid (`#E6C255`) were chosen by CIE ΔE2000 calculation across normal, protanopia, deuteranopia, and tritanopia so every pair stays above the existing color-blind separation floors.

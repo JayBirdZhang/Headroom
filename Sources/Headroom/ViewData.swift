@@ -132,7 +132,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
             }
             if provider == .antigravity { return "Signed out" }
             if provider == .codex { return "No login in Codex's auth.json. Run codex to sign in." }
-            if provider == .cursor { return "Signed out. Open Cursor or sign in at cursor.com." }
+            if provider == .cursor { return "Signed out. Open Grok Build or sign in at cursor.com." }
             if provider == .copilot { return "Signed out. Run copilot login or gh auth login." }
             if provider == .grok { return "Signed out. Run grok login to sign in." }
             if let cli = provider.cliCommand { return "Signed out. Run \(cli) to sign in." }
@@ -162,7 +162,7 @@ struct ReadingProblem: Codable, Equatable, Sendable {
             case "no copilot plan": return "This GitHub account has no Copilot plan."
             case "subscription ended": return "This GitHub account's Copilot subscription has ended."
             case "unsupported host": return "Unsupported enterprise host."
-            case "team account": return "Grok doesn't report usage for team accounts."
+            case "team account": return "Grok Build doesn't report usage for team accounts."
             case "no usage limit": return "No usage limit reported for this account."
             case "period ended": return "Usage period has ended."
             case "unlimited": return "Unlimited plan."
@@ -612,7 +612,7 @@ struct DashboardData: Equatable {
 
     /// The same models, most used first by this measure. Models without a price go last when ranking by cost.
     func ranked(by measure: Measure) -> [(family: ModelFamily, cost: Double, tokens: Double)] {
-        familyTotals().sorted { a, b in
+        familyTotals().inOrder { a, b in
             if measure == .cost, a.cost != b.cost { return a.cost > b.cost }
             if a.tokens != b.tokens { return a.tokens > b.tokens }
             return a.family.rawValue < b.family.rawValue

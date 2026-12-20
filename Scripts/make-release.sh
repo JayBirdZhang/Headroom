@@ -76,8 +76,12 @@ for binary in "$APP/Contents/MacOS/Headroom" "$SPARKLE/Sparkle" "$SPARKLE/Autoup
   [ "$(lipo -archs "$binary" | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64" ] || stop "$binary isn't for both kinds of Mac."
 done
 
-# No extended attributes: they'd come out as stray files and break the signature.
-pack() { rm -f "$2"; ditto -c -k --norsrc --noextattr --keepParent "$1" "$2"; }
+# No extended attributes: they'd come out as stray files and break the signature. Level 9 shrinks the update archive.
+pack() {
+  rm -f "$2"
+  local dest; dest="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+  (cd "$(dirname "$1")" && zip -9 -y -q -r -X "$dest" "$(basename "$1")")
+}
 notarize() { xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait; }
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   step "Notarizing"

@@ -280,7 +280,7 @@ private func near(_ a: Double?, _ b: Double) -> Bool {
             $0.replacingOccurrences(of: #""sessionId":"parent""#, with: #""sessionId":"fork""#)
         }, session: "fork")
         #expect(try await f.ingest(only: [fork.path]).recordsAdded == 0)
-        #expect(Set(try await f.rows()) == Set(rows))
+        #expect(try await f.rows() == rows)
         #expect(try await f.hourlyTotal() == 3330)
     }
 
@@ -437,5 +437,18 @@ private func near(_ a: Double?, _ b: Double) -> Bool {
         // Child reported $0.30 across two turns (one unpriced) and parent reported $1.00 gross; net total must be $1.00, not $1.30.
         let known = try await f.costs().values.compactMap(\.known).reduce(0, +)
         #expect(near(known, 1.0))
+    }
+
+    @Test func grokGrossRoundTripsAndReadsLegacyCodableJSON() {
+        let spend = GrokHistory.Spend(
+            tokens: TokenCounts(input: 100, output: 20, cacheWrite: 5, cacheWrite1h: 2, cacheRead: 30),
+            ticks: 1_500_000_000)
+        let encoded = UsageStore.grokGrossValue(spend)
+        #expect(UsageStore.grokGross(encoded) == spend)
+        let legacy = SQLiteDB.Value.text(#"{"tokens":{"input":100,"output":20,"cacheWrite":5,"cacheWrite1h":2,"cacheRead":30},"ticks":1500000000}"#)
+        #expect(UsageStore.grokGross(legacy) == spend)
+        let noTicks = GrokHistory.Spend(tokens: TokenCounts(input: 10, output: 2), ticks: nil)
+        #expect(UsageStore.grokGross(UsageStore.grokGrossValue(noTicks)) == noTicks)
+        #expect(UsageStore.grokGross(.null) == nil)
     }
 }

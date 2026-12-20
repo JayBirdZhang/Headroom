@@ -10,7 +10,7 @@ import SQLite3
 /// Storage"); reading it shows a one-time macOS prompt, which is why this is opt-in. Firefox
 /// stores cookies in plaintext. Safari needs Full Disk Access and is not supported.
 public enum BrowserCookies {
-    public struct Browser: Sendable, Hashable, Identifiable {
+    public struct Browser: Sendable, Equatable, Identifiable {
         public var id: String { name }
         public var name: String
         /// Under ~/Library/Application Support.
@@ -113,10 +113,10 @@ public enum BrowserCookies {
             .appendingPathComponent(browser.root)
         guard let entries = try? fm.contentsOfDirectory(atPath: root.path) else { return [] }
         if browser.isFirefox {
-            return entries.sorted().map { root.appendingPathComponent($0).appendingPathComponent("cookies.sqlite") }
+            return entries.inOrder(<).map { root.appendingPathComponent($0).appendingPathComponent("cookies.sqlite") }
                 .filter { fm.fileExists(atPath: $0.path) }
         }
-        let profiles = entries.filter { $0 == "Default" || $0.hasPrefix("Profile ") }.sorted()
+        let profiles = entries.filter { $0 == "Default" || $0.hasPrefix("Profile ") }.inOrder(<)
         return profiles.compactMap { profile in
             let dir = root.appendingPathComponent(profile)
             return [dir.appendingPathComponent("Network/Cookies"), dir.appendingPathComponent("Cookies")]

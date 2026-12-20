@@ -3,7 +3,7 @@ import os
 import SQLite3
 
 /// A row of the daily aggregate (ADR 0003).
-public struct DailyUsage: Sendable, Hashable {
+public struct DailyUsage: Sendable, Equatable {
     public var day: String  // yyyy-MM-dd, local calendar day
     public var provider: ProviderID
     public var model: String
@@ -42,7 +42,7 @@ public enum ContextBand {
 }
 
 /// A row of the activity counters (ADR 0006).
-public struct DailyStat: Sendable, Hashable {
+public struct DailyStat: Sendable, Equatable {
     public var day: String
     public var provider: ProviderID
     public var model: String
@@ -869,7 +869,7 @@ public actor UsageStore {
 
     func write(_ batch: StatBatch) throws {
         // Numbered in name order, most rows are read back in the order `stats` returns them.
-        for key in Set(batch.sums.keys.map(\.key)).union(batch.maxima.keys.map(\.key)).sorted() { _ = try names.intern(key, .statKey) }
+        for key in Set(batch.sums.keys.map(\.key)).union(batch.maxima.keys.map(\.key)).inOrder(<) { _ = try names.intern(key, .statKey) }
         func save(_ values: [StatBatch.Slot: Int64], where isKept: (Int64) -> Bool, update: String) throws {
             let rows = try values.filter { isKept($0.value) }.map { slot, value in
                 (key: try rowKey(day: slot.day, provider: slot.provider, model: slot.model, last: names.intern(slot.key, .statKey)), value: value)
