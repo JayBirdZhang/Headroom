@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.1.0"></a>
+  <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.2.0"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
   <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
   <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.5 MB">
