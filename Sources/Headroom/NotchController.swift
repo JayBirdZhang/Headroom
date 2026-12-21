@@ -101,7 +101,7 @@ final class NotchController {
             guard let self, activeScreenID == id else { return false }
             return grab(at: point)
         }
-        panel.sensor.onDrag = { [weak self] in self?.state.drag?.follow($0) }
+        panel.sensor.onDrag = { [weak self] in self?.state.drag?.move(by: $0) }
         panel.sensor.onDrop = { [weak self] in self?.drop() }
         panel.sensor.makeMenu = menu
         return panel

@@ -19,13 +19,6 @@ struct Reorder: Equatable {
         offset = min(max(distance, -lengths[..<from].reduce(0, +)), lengths[(from + 1)...].reduce(0, +))
     }
 
-    /// Follows the pointer, with a tap on the trackpad at each place it passes.
-    @MainActor mutating func follow(_ distance: CGFloat) {
-        let before = target
-        move(by: distance)
-        if target != before { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
-    }
-
     /// The place it would take now. It passes a neighbour halfway.
     var target: Int {
         var passed: CGFloat = 0, place = from

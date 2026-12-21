@@ -346,7 +346,7 @@ struct SettingsView: View {
                 // Below each row: a space, a line and another space.
                 drag = Reorder(found.map(\.id), lengths: found.map { sourceRow($0, in: found).height + 5 }, from: from)
             }
-            drag?.follow(distance)
+            drag?.move(by: distance)
         } else if let dropped = drag {
             func settle() {
                 drag = nil
