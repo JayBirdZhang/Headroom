@@ -209,7 +209,7 @@ and logos are their trademarks. The logos are drawn from [Lobe Icons](https://gi
 
 ## License
 
-Copyright (C) 2026 JayBirdZhang. Headroom is free software under the [GNU General Public License](LICENSE), version 3
+Copyright (C) 2026 Jay Zhang. Headroom is free software under the [GNU General Public License](LICENSE), version 3
 or later, without any warranty.
 
 You may use, change and share it, even for money, but anything you distribute that is based on it must also be
