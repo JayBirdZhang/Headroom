@@ -55,7 +55,6 @@ By tokens at API prices the split was about 64% Google ($49) and 36% Anthropic (
 | **Google** | `gemini-4-carbon` | Release size flags, `SafeStorage` 62 KB fix, `CryptoKit` removal, single-open `BrowserCookies`, lossless `AppIcon.icns` (`a86ec83`); `DashboardLoader.parts` / `UsageModel` / `HistoryImport` (`5c7b2c2`) |
 
 ## Morning review (Claude Opus 5.5, before merging)
-Charts: `docs/efficiency/review.html`.
 
 **Checked again and confirmed:** 157 tests; the A/B benchmark rerun; 60 of 60 snapshots byte-identical. On a copy of the real history, every daily total and counter matched the old build after the v1 to v2 move, after further importing, and after a fresh import of 823 MB of logs. Prices parsed from the live models.dev file matched too. The shipped, stripped app was used for the move and the import after it.
 
@@ -94,7 +93,7 @@ Against `night-base` (e9cbf94), the app before Codex, bug reports, the first-run
 **The dashboard hadn't become slower.** Line is now the default chart, and pointing at days with it took about 5% more than with bars in both builds. The line chart's key is now one drawing, and pointing at a day draws neither the key nor the lines again, so the chart alone went from 32% dearer than the bars to 8%. The whole dashboard still takes 2% more to draw with lines, and up to 5% more while pointing at days. The peak of 5.5 or 9.6 MB while drawing is noise: the same build gives either. The benchmark now measures both charts.
 
 **What grew, and why it stays:**
-- **Size.** Codex, bug reports, the first-run window and updates. Sparkle is another 0.9 MB on one kind of Mac (see [Releasing](RELEASING.md)). The sample data still ships, because the first-run window draws it.
+- **Size.** Codex, bug reports, the first-run window and updates. Sparkle is another 0.9 MB on one kind of Mac. The sample data still ships, because the first-run window draws it.
 - **The glance.** 3 to 5% more work to draw, or up to 0.2 ms a draw. No one thing causes it: how the models animate, what VoiceOver says and the line that names them each take a little.
 - **`limits.json`.** 5 µs more, probably because it now remembers which providers were found on this Mac.
 

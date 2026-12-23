@@ -8,3 +8,12 @@ __pycache__/
 
 # Personal usage data and drafts. Never commit.
 .local/
+
+# Working notes, kept on the maintainer's Mac.
+AGENTS.md
+docs/DESIGN.md
+docs/PLAN.md
+docs/RELEASING.md
+docs/ROADMAP.md
+docs/adr/
+docs/efficiency/

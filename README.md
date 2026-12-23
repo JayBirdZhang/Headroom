@@ -193,10 +193,6 @@ swift test                    # run the tests, which use only made-up data
 |---|---|
 | [`Sources/UsageCore`](Sources/UsageCore) | Limits, history and prices. No UI. |
 | [`Sources/Headroom`](Sources/Headroom) | The app: the notch, the dashboard and Settings |
-| [`docs/PLAN.md`](docs/PLAN.md) | What it shows and where the numbers come from |
-| [`docs/DESIGN.md`](docs/DESIGN.md) | How it looks, and why |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | What's next |
-| [`docs/adr`](docs/adr) | Decisions worth remembering |
 
 ## Credits
 
