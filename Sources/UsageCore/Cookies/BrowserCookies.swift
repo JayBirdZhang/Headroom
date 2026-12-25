@@ -79,7 +79,8 @@ public enum BrowserCookies {
                     ? plaintext(snapshot.rows)
                     : decrypt(snapshot.rows, browser: browser, metaVersion: snapshot.metaVersion, readPassword: readPassword, cache: cache)
                 guard let cookies, cookies[required] != nil else { continue }
-                found.append((db.deletingLastPathComponent().lastPathComponent, cookies))
+                // <Profile>/Cookies or <Profile>/Network/Cookies.
+                found.append((db.pathComponents.dropLast().last { $0 != "Network" } ?? "", cookies))
             }
             if sawLogin { return found }
         }

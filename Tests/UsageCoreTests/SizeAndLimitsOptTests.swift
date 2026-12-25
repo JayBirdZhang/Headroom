@@ -204,6 +204,18 @@ private func aes128CBCEncryptV10(_ plaintext: Data, key: Data) -> Data {
         "NID": "nid-p2",
     ])
     #expect(keychainReads == ["First Safe Storage"])
+
+    // Some keep the cookies a folder deeper, which mustn't make every profile "Network".
+    let nested = try ["Default", "Profile 2"].map { profile in
+        try makeChromiumDB(
+            at: root.appendingPathComponent("Nested/\(profile)/Network"),
+            metaVersion: 24,
+            cookies: [(".google.com", "__Secure-1PSID", "psid-\(profile)", chromiumFuture)])
+    }
+    let deeper = BrowserCookies.sessions(
+        domains: domains, required: "__Secure-1PSID", browsers: [firstBrowser],
+        databases: { _ in nested }, readPassword: { _, _ in password }, cache: SafeStorage.Cache(), now: now)
+    #expect(deeper.map(\.profile) == ["Default", "Profile 2"])
 }
 
 @Test func jsonHelpersRejectBooleansAsNumbersAndPreserveInt64() throws {
