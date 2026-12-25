@@ -17,7 +17,7 @@ enum HistoryImport {
             do {
                 let main = mainStoreURL
                 let accounts = accounts(in: CommandLine.arguments)
-                UsageStore.removeAccountFiles(beside: main, keeping: Set(accounts.map(\.id)))
+                removeStale(beside: main, arguments: CommandLine.arguments)
                 let totalStores = 1 + accounts.count
                 let scale = 1000
                 let denom = totalStores * scale
@@ -44,15 +44,29 @@ enum HistoryImport {
         dispatchMain()
     }
 
-    /// The child's arguments, with the added logins whose history it reads too (ADR 0020).
-    static func arguments(for accounts: [Account]) -> [String] {
-        guard !accounts.isEmpty, let json = try? JSONEncoder().encode(accounts) else { return [flag] }
-        return [flag, "--accounts", String(decoding: json, as: UTF8.self)]
+    /// The child's arguments, with the added logins whose history it reads too (ADR 0020), and the
+    /// removed ones whose history it only leaves alone, as they can still come back.
+    static func arguments(for accounts: [Account], keeping removed: Set<String> = []) -> [String] {
+        var arguments = [flag]
+        if !accounts.isEmpty, let json = try? JSONEncoder().encode(accounts) {
+            arguments += ["--accounts", String(decoding: json, as: UTF8.self)]
+        }
+        if !removed.isEmpty { arguments += ["--keep", removed.inOrder(<).joined(separator: ",")] }
+        return arguments
     }
 
     static func accounts(in arguments: [String]) -> [Account] {
         guard let i = arguments.firstIndex(of: "--accounts"), arguments.indices.contains(i + 1) else { return [] }
         return (try? JSONDecoder().decode([Account].self, from: Data(arguments[i + 1].utf8))) ?? []
+    }
+
+    /// Deletes the history of logins that are gone for good.
+    static func removeStale(beside main: URL, arguments: [String]) {
+        var kept = Set(accounts(in: arguments).map(\.id))
+        if let i = arguments.firstIndex(of: "--keep"), arguments.indices.contains(i + 1) {
+            kept.formUnion(arguments[i + 1].split(separator: ",").map(String.init))
+        }
+        UsageStore.removeAccountFiles(beside: main, keeping: kept)
     }
 
     static func run(

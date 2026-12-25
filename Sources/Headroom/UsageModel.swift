@@ -823,13 +823,14 @@ final class UsageModel {
         }
     }
 
+    var historyArguments: [String] { HistoryImport.arguments(for: Preferences.shared.accounts, keeping: Preferences.shared.removedHistory) }
+
     /// Reading runs in a child process, so its memory goes back to the system when it ends.
     private func readHistory() {
         isReadingHistory = true
         refreshPrices()
         importing = Task {
-            let arguments = HistoryImport.arguments(for: Preferences.shared.accounts)
-            let succeeded = await HistoryImport.run(arguments: arguments) { done in self.importProgress = done }
+            let succeeded = await HistoryImport.run(arguments: historyArguments) { done in self.importProgress = done }
             if succeeded { UserDefaults.standard.set(Date(), forKey: "historyReadAt") }
             importProgress = nil
             isReadingHistory = false

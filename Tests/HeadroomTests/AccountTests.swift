@@ -571,3 +571,49 @@ private func gauge(_ id: String, _ name: String, fiveHour: Double?, week: Double
         #expect(!model.foundSources.contains { $0.id == "claude-2" })
     }
 }
+
+/// A history refresh while Settings is open leaves alone what ⌘Z can bring back, and never reads it.
+@MainActor @Test func aHistoryRefreshKeepsWhatUndoCanBringBack() async throws {
+    try await withSettings {
+        let prefs = Preferences.shared
+        prefs.isTemporary = true
+        let saved = (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.removedHistory)
+        defer { (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.removedHistory) = saved }
+        let work = Account(id: "claude-2", provider: .claude, folder: "/nowhere/.claude-work")
+        let other = Account(id: "codex-2", provider: .codex, folder: "/nowhere/.codex-b")
+
+        // The only added login, and one of two.
+        for accounts in [[work], [work, other]] {
+            (prefs.accounts, prefs.gaugeNames, prefs.hiddenGauges, prefs.shownGauges, prefs.gaugeOrder, prefs.removedGauges, prefs.removedHistory) = (accounts, [:], [], [], [], [], [])
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-keep-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let main = folder.appendingPathComponent("usage.sqlite")
+            let history = UsageStore.accountPath("claude-2", beside: main)
+            func write() throws { try Data("x".utf8).write(to: history) }
+            var isKept: Bool { FileManager.default.fileExists(atPath: history.path) }
+            try write()
+
+            let model = UsageModel(
+                limits: LimitCache(), makeProviders: { _, _ in [] },
+                forgetHistory: { UsageStore.removeFiles(at: UsageStore.accountPath($0, beside: main)) })
+            @MainActor func refresh() { HistoryImport.removeStale(beside: main, arguments: model.historyArguments) }
+
+            model.remove(try #require(model.foundSources.first { $0.id == "claude-2" }))
+            #expect(HistoryImport.accounts(in: model.historyArguments) == accounts.filter { $0 != work })
+            refresh()
+            #expect(isKept)
+            model.undoRemove()
+            refresh()
+            #expect(isKept && Set(HistoryImport.accounts(in: model.historyArguments).map(\.id)) == Set(accounts.map(\.id)))
+
+            model.remove(try #require(model.foundSources.first { $0.id == "claude-2" }))
+            model.forgetRemoved()
+            #expect(!isKept)
+            // Written again by a refresh that began before the login was removed.
+            try write()
+            refresh()
+            #expect(!isKept)
+        }
+    }
+}
