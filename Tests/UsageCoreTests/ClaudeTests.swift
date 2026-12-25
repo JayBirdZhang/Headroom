@@ -181,6 +181,42 @@ private func tempRoot() throws -> (URL, URL) {
     #expect(s.windows[1].isModelSpecific)
 }
 
+@Test func aChangedClaudeFormatIsNotABlankReading() throws {
+    func windows(_ json: String) throws -> [String] {
+        let usage = try ClaudeUsageAPI.decodeUsage(Data(json.utf8))
+        try ClaudeUsageAPI.checkFormat(usage)
+        return ClaudeUsageAPI.snapshot(from: usage, plan: nil).windows.map(\.id)
+    }
+    let changed = [
+        #"{"five_hour":{"utilization":"42%"},"seven_day":null}"#,
+        #"{"five_hour":null,"seven_day":{"utilization":30,"resets_at":5}}"#,
+        #"{"five_hour":42,"seven_day":[1]}"#,
+        #"{"five_hour":{"used":42},"seven_day":{"used":10}}"#,
+        // The main dials would be blank.
+        #"{"five_hour":{"utilization":"42%"},"seven_day":null,"seven_day_opus":{"utilization":5}}"#,
+        #"{"limits":"none"}"#,
+        #"{"limits":[{"kind":"weekly_scoped","percent":"5%"}]}"#,
+        #"{"seven_day_opus":{"utilization":"5%"},"extra_usage":7}"#,
+        #"{"something_else":1}"#,
+        // Both main limits renamed, or moved to a list that isn't read for them.
+        #"{"fiveHour":{"utilization":42},"sevenDay":{"utilization":10},"extra_usage":null}"#,
+        #"{"seven_day_opus":null,"limits":[{"kind":"session","percent":39}]}"#,
+    ]
+    for json in changed {
+        #expect(throws: ProviderError.unexpectedFormat("missing usage fields"), "\(json)") { try windows(json) }
+    }
+
+    // Nothing used yet.
+    #expect(try windows(#"{"five_hour":null,"seven_day":null,"seven_day_opus":null,"extra_usage":null,"limits":null}"#).isEmpty)
+    #expect(try windows(#"{"five_hour":{"utilization":null,"resets_at":null},"seven_day":null,"limits":[]}"#).isEmpty)
+    #expect(try windows(#"{"five_hour":null,"seven_day":null,"seven_day_opus":{"utilization":"5%"}}"#).isEmpty)
+    // What was read still shows.
+    #expect(try windows(#"{"extra_usage":{"is_enabled":true,"used_credits":325}}"#).isEmpty)
+    #expect(try windows(#"{"seven_day_opus":{"utilization":5}}"#) == ["opus-weekly"])
+    #expect(try windows(#"{"five_hour":{"utilization":1},"seven_day":{"utilization":2},"seven_day_opus":{"utilization":"5%"},"limits":"none","extra_usage":7}"#) == ["session", "weekly"])
+    #expect(try windows(#"{"five_hour":{"utilization":"42%"},"seven_day":{"utilization":2}}"#) == ["weekly"])
+}
+
 @Test func parsesClaudeCredentials() throws {
     let json = Data(#"{"claudeAiOauth":{"accessToken":"tok","expiresAt":4102444800000,"subscriptionType":"max","rateLimitTier":"default_claude_max_5x"}}"#.utf8)
     let c = try ClaudeCredentials.parse(json)

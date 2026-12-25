@@ -14,7 +14,10 @@ enum ClaudeUsageAPI {
         var sevenDaySonnet: Window?
         var extraUsage: ExtraUsage?
         var limits: [LimitEntry]?
+        /// The 5-hour or weekly limit was there, if only as null.
         var hasKnownField = false
+        /// The 5-hour or weekly limit was there, but not in a form this reads.
+        var hasUnreadableMain = false
     }
 
     struct Window {
@@ -69,8 +72,11 @@ enum ClaudeUsageAPI {
         var utilization: Double?
         var resetsAt: String?
         var valid = true
+        // Null is a limit that hasn't been used. No utilization at all is another format.
+        var hasUtilization = false
         let ok = scanner.scanObject(depth: depth) { key, s in
             if s.equals(key, ascii: "utilization") {
+                hasUtilization = true
                 if s.peek() == 0x6E { utilization = nil; return s.scanNull() }
                 if let p = s.peek(), p == 0x2D || (p >= 0x30 && p <= 0x39) {
                     var v: Double = 0
@@ -93,7 +99,7 @@ enum ClaudeUsageAPI {
             }
             return s.skipValue(depth: depth + 1)
         }
-        return (ok, valid ? Window(utilization: utilization, resetsAt: resetsAt) : nil)
+        return (ok, valid && hasUtilization ? Window(utilization: utilization, resetsAt: resetsAt) : nil)
     }
 
     private static func scanExtraUsage(_ scanner: inout JSONScanner, depth: Int) -> (ok: Bool, value: ExtraUsage?) {
@@ -241,36 +247,36 @@ enum ClaudeUsageAPI {
             let ok = scanner.scanObject(depth: 0) { key, s in
                 if s.equals(key, ascii: "five_hour") {
                     response.hasKnownField = true
+                    let isNull = s.peek() == 0x6E
                     let (wOk, w) = scanWindow(&s, depth: 1)
+                    if w == nil, !isNull { response.hasUnreadableMain = true }
                     response.fiveHour = w
                     return wOk
                 }
                 if s.equals(key, ascii: "seven_day") {
                     response.hasKnownField = true
+                    let isNull = s.peek() == 0x6E
                     let (wOk, w) = scanWindow(&s, depth: 1)
+                    if w == nil, !isNull { response.hasUnreadableMain = true }
                     response.sevenDay = w
                     return wOk
                 }
                 if s.equals(key, ascii: "seven_day_opus") {
-                    response.hasKnownField = true
                     let (wOk, w) = scanWindow(&s, depth: 1)
                     response.sevenDayOpus = w
                     return wOk
                 }
                 if s.equals(key, ascii: "seven_day_sonnet") {
-                    response.hasKnownField = true
                     let (wOk, w) = scanWindow(&s, depth: 1)
                     response.sevenDaySonnet = w
                     return wOk
                 }
                 if s.equals(key, ascii: "extra_usage") {
-                    response.hasKnownField = true
                     let (eOk, e) = scanExtraUsage(&s, depth: 1)
                     response.extraUsage = e
                     return eOk
                 }
                 if s.equals(key, ascii: "limits") {
-                    response.hasKnownField = true
                     if s.peek() == 0x6E { response.limits = nil; return s.scanNull() }
                     guard s.peek() == 0x5B else {
                         response.limits = nil
@@ -318,6 +324,18 @@ enum ClaudeUsageAPI {
     }
 
     // MARK: Mapping
+
+    /// Throws for an answer in another format, which would otherwise show as nothing used. Nulls are
+    /// normal for a login that hasn't been used, and an extra limit never hides the main ones.
+    static func checkFormat(_ usage: UsageResponse) throws {
+        let hasMain = usage.fiveHour?.utilization != nil || usage.sevenDay?.utilization != nil
+        let shown = snapshot(from: usage, plan: nil)
+        guard usage.hasKnownField || !shown.windows.isEmpty || shown.extraUsage != nil,
+              hasMain || !usage.hasUnreadableMain
+        else {
+            throw ProviderError.unexpectedFormat("missing usage fields")
+        }
+    }
 
     static func snapshot(from usage: UsageResponse, plan: String?, now: Date = Date()) -> ProviderSnapshot {
         var windows: [LimitWindow] = []

@@ -33,6 +33,29 @@ private let agyReport = #"""
     #expect(throws: ProviderError.self) { try AntigravityCLI.snapshot(fromUsageReport: Data("not json".utf8)) }
 }
 
+@Test func aChangedAntigravityFormatIsNotABlankReading() throws {
+    func windows(_ groups: String) throws -> [String] {
+        let json = #"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":["# + groups + "]}}}"
+        return try AntigravityCLI.snapshot(fromUsageReport: Data(json.utf8)).windows.map(\.id)
+    }
+    let good = #"{"window":"5h","remaining_fraction":0.8}"#
+    let changed = [
+        #"{"name":"Gemini Models","buckets":[{"window":"5h","remaining":0.8},{"window":"weekly","remaining_fraction":null}]}"#,
+        #"{"name":"Gemini Models","buckets":[]},{"name":"Claude and GPT models"}"#,
+        #"{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":"80%"}]}"#,
+        #"{"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_fraction":"80%"}]}"#,
+        // A main limit is missing.
+        #"{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":"80%"},"# + good + "]}",
+    ]
+    for groups in changed {
+        #expect(throws: ProviderError.unexpectedFormat("missing usage limits"), "\(groups)") { try windows(groups) }
+    }
+
+    // One that can't be read doesn't hide the rest.
+    #expect(try windows(#"{"name":"Gemini Models","buckets":[{"window":"weekly"},"# + good + "]}") == ["session"])
+    #expect(try windows(#"{"buckets":[{"window":"5h","remaining_fraction":"80%"},{"window":7}],"name":"Claude and GPT models"},{"name":"Gemini Models","buckets":["# + good + "]}") == ["session"])
+}
+
 @Test func safeStorageSeparatesKeysByServiceAndAccount() {
     let cache = SafeStorage.Cache()
     let password = Data("password".utf8)

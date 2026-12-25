@@ -30,7 +30,7 @@ public struct ClaudeProvider: UsageProvider {
         // An expired token would just 401. Claude Code refreshes it on its next run.
         guard !creds.isExpired else { throw ProviderError.loginExpired }
         let usage = try await ClaudeUsageAPI.fetchUsage(accessToken: creds.accessToken, session: session)
-        guard usage.hasKnownField else { throw ProviderError.unexpectedFormat("missing usage fields") }
+        try ClaudeUsageAPI.checkFormat(usage)
         return ClaudeUsageAPI.snapshot(from: usage, plan: creds.planName)
     }
 }

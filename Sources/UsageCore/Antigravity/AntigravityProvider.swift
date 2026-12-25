@@ -66,6 +66,8 @@ enum AntigravityCLI {
             var window: String?
             var remainingFraction: Double?
             var resetTime: String?
+            /// False when a field had the wrong type.
+            var isReadable = true
         }
     }
 
@@ -173,6 +175,9 @@ enum AntigravityCLI {
                                                     var window: String?
                                                     var remainingFraction: Double?
                                                     var resetTime: String?
+                                                    // A bad bucket is judged by its group, whose name may come later.
+                                                    let wasValid = valid
+                                                    valid = true
                                                     let bOk = bs.scanObject(depth: 6) { bk, bsc in
                                                         if bsc.equals(bk, ascii: "id") {
                                                             return readStrictOptionalString(&bsc, into: &id, depth: 7)
@@ -202,7 +207,8 @@ enum AntigravityCLI {
                                                     guard bOk else { return false }
                                                     parsedBuckets.append(Report.Bucket(
                                                         id: id, name: name, window: window,
-                                                        remainingFraction: remainingFraction, resetTime: resetTime))
+                                                        remainingFraction: remainingFraction, resetTime: resetTime, isReadable: valid))
+                                                    valid = wasValid
                                                     return true
                                                 }
                                                 guard bArrOk else { return false }
@@ -274,7 +280,9 @@ enum AntigravityCLI {
             let prefix = isGemini ? nil : "third-party"
             let label = isGemini ? nil : "Claude & GPT"
             for bucket in group.buckets ?? [] {
-                guard let fraction = bucket.remainingFraction else { continue }
+                // Only an extra limit can go missing without a word.
+                if isGemini, !bucket.isReadable { throw ProviderError.unexpectedFormat("missing usage limits") }
+                guard bucket.isReadable, let fraction = bucket.remainingFraction else { continue }
                 let seconds: Int? = switch bucket.window {
                 case "5h": 5 * 3600
                 case "weekly": 7 * 86400
@@ -292,6 +300,7 @@ enum AntigravityCLI {
                     isModelSpecific: !isGemini))
             }
         }
+        guard !windows.isEmpty else { throw ProviderError.unexpectedFormat("missing usage limits") }
         // Gemini first, 5-hour before weekly, like the other cards.
         windows = windows.inOrder { a, b in
             if a.isModelSpecific != b.isModelSpecific { return !a.isModelSpecific }
