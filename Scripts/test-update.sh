@@ -1,7 +1,9 @@
 #!/bin/bash
 # Has an old version update itself to a new one, for real, and checks the result.
 #
-#   ./Scripts/test-update.sh
+#   ./Scripts/test-update.sh [--new-certificate]
+#
+# --new-certificate signs the new version with another certificate, as when moving to an Apple Developer ID.
 #
 # Sparkle's installer can't run in a sandbox, so it isn't Headroom that updates here. It's a stand-in with the same
 # Updates.swift, the same Sparkle and the same signing and feed scripts, and nothing that could read a login. Its ID,
@@ -11,6 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+case "${1:-}" in "") MOVES="" ;; --new-certificate) MOVES=1 ;; *) echo "usage: test-update.sh [--new-certificate]" >&2; exit 1 ;; esac
 # Not in the checkout: if that's in Documents, macOS asks whether Sparkle's installer may go there, and it waits.
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 ID=io.github.jaybirdzhang.Headroom.test
@@ -42,6 +45,11 @@ security create-keychain -p test "$KEYCHAIN"
 security unlock-keychain -p test "$KEYCHAIN"
 KEYCHAIN_PASSWORD=test ./Scripts/make-certificate.sh "Headroom Test Signing" "$KEYCHAIN"
 export SIGN_IDENTITY="Headroom Test Signing" SIGN_KEYCHAIN="$KEYCHAIN"
+NEW_IDENTITY=$SIGN_IDENTITY
+if [ -n "$MOVES" ]; then
+  NEW_IDENTITY="Headroom Other Signing"
+  KEYCHAIN_PASSWORD=test ./Scripts/make-certificate.sh "$NEW_IDENTITY" "$KEYCHAIN"
+fi
 cat > "$WORK/key.swift" <<'SWIFT'
 import CryptoKit
 import Foundation
@@ -111,7 +119,8 @@ version() {
 }
 ditto "$WORK/new/Headroom.app" "$APP"
 version "$APP" 1
-version "$WORK/new/Headroom.app" 2
+SIGN_IDENTITY=$NEW_IDENTITY version "$WORK/new/Headroom.app" 2
+NEW_CERTIFICATE=$(codesign -dr- "$WORK/new/Headroom.app" 2>/dev/null)
 (cd "$WORK/new" && ditto -c -k --norsrc --noextattr --keepParent Headroom.app "$WORK/feed/Headroom.zip")
 offer() { SPARKLE_KEY_FILE="$1" ./Scripts/make-appcast.sh "$WORK/new/Headroom.app" "$WORK/feed/Headroom.zip" "http://127.0.0.1:$PORT/Headroom.zip" > "$WORK/feed/appcast.xml"; }
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/feed" 2> "$WORK/server.log" &
@@ -153,8 +162,14 @@ done
 said closed || stop "it didn't wait for the glance to close."
 echo "  Version 2 is in place, and waited until nothing was open."
 codesign --verify --deep --strict "$APP" || stop "the new version's signature is broken."
-[ "$(codesign -dr- "$APP" 2>/dev/null)" = "$OLD_CERTIFICATE" ] || stop "the new version is signed by someone else."
-echo "  It has the same certificate, and its signature is whole."
+[ "$(codesign -dr- "$APP" 2>/dev/null)" = "$NEW_CERTIFICATE" ] || stop "the new version is signed by someone else."
+if [ -n "$MOVES" ]; then
+  [ "$NEW_CERTIFICATE" != "$OLD_CERTIFICATE" ] || stop "both versions have the same certificate."
+  echo "  It moved to the new certificate, and its signature is whole."
+else
+  [ "$NEW_CERTIFICATE" = "$OLD_CERTIFICATE" ] || stop "the certificate changed."
+  echo "  It has the same certificate, and its signature is whole."
+fi
 [ -n "$NOW" ] && [ "$NOW" != "$STARTED" ] || stop "the new version didn't start."
 sleep 4
 [ "$(running)" = "$NOW" ] || stop "the new version started, but didn't last."
