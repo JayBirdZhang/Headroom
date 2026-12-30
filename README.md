@@ -26,7 +26,7 @@ where steady use would be by now, and dragging your cursor onto each ring shows 
 
 ## Features
 
-- **Every limit at a glance.** Five hours first, and the week when you hover over it. Monthly plans (Copilot, older Cursor plans) show their month directly. With one provider you see both limits, and pointing shows which models used them.
+- **Every limit at a glance.** Five hours first, and the week when you hover over it, with how much of it you can still use before it resets. Monthly plans (Copilot, older Cursor plans) show their month directly. With one provider you see both limits, and pointing shows which models used them.
 - **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
 - **More than one login.** Work and personal Claude, Codex, Gemini, Copilot or Grok Build logins: a dial each, or one per provider.
 - **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
@@ -104,8 +104,7 @@ You need macOS 14 (Sonoma) or later, on Apple Silicon or Intel.
 
 1. Download [Headroom.dmg](https://github.com/JayBirdZhang/Headroom/releases/latest/download/Headroom.dmg), open it and
    drag Headroom into Applications.
-2. Open Headroom. macOS stops it, because it isn't signed with a paid Apple developer account.
-3. In System Settings, Privacy & Security, scroll down and click **Open Anyway**. You only do this once.
+2. Open Headroom. macOS asks once whether to open an app from the internet: click **Open**.
 
 It keeps itself up to date after that. You can turn that off in Settings.
 
