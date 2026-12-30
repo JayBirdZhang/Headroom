@@ -135,8 +135,9 @@ struct GlanceView: View {
     static func pointed(at point: CGPoint, gauges: [Gauge], width: CGFloat? = nil) -> Dial.ID? {
         guard let hit = dial(at: point, gauges: gauges, width: width),
               isOnGraphic(point, gauges: gauges, width: width ?? Self.width(for: gauges)) else { return nil }
-        if hit.showsModelsOnHover { return hit.canShowModels ? hit.id : nil }
-        return hit.inView ? nil : hit.id
+        if hit.showsModelsOnHover { return hit.reactsToPointing ? hit.id : nil }
+        // One that always shows its week still says what can be used of it.
+        return hit.inView && hit.usable == nil ? nil : hit.id
     }
 
     var body: some View {
@@ -241,6 +242,9 @@ extension Gauge {
         return !isWeek || inView ? limit.needsAttention : limit.isUsedUp
     }
 
+    /// "~10%".
+    static func about(_ share: Double) -> String { "~\(Int((share * 100).rounded()))%" }
+
     /// Claude inside Antigravity has a weekly limit of its own. It shows as one lit segment in
     /// Antigravity's graphic, like the peak on an audio meter.
     var claudeWeek: Limit? { others.first { $0.window == .week && $0.used != nil } }
@@ -306,6 +310,12 @@ struct Dial: Identifiable, Equatable {
     var parts: [Gauge.Part] { window == .week ? gauge.weekParts : gauge.parts }
     var canShowModels: Bool { showsModelsOnHover && gauge.problem == nil && (limit.used ?? 0) > 0 && !Gauge.Part.ordered(parts).isEmpty }
 
+    /// Whether pointing at one of a single app's dials shows anything more.
+    var reactsToPointing: Bool { canShowModels || (window == .week && usable != nil) }
+    var usable: Double? { gauge.problem == nil ? gauge.usable : nil }
+    /// What can still be used of the week, only while the week is pointed at.
+    func usable(pointed: Dial.ID?) -> Double? { pointed == id && isWeek(pointed: pointed) ? usable : nil }
+
     static func make(_ gauges: [Gauge]) -> [Dial] {
         guard gauges.count == 1, let gauge = gauges[first: 0] else {
             return gauges.map { Dial(gauge: $0, window: $0.windows.count == 1 ? $0.windows.first : nil) }
@@ -358,7 +368,7 @@ struct GaugeRow: View {
                                 .contentShape(.rect)
                                 .onHover { hovering in
                                     if !hovering { point(nil); return }
-                                    if dial.showsModelsOnHover { point(dial.canShowModels ? dial.id : nil) }
+                                    if dial.showsModelsOnHover { point(dial.reactsToPointing ? dial.id : nil) }
                                     else { point(dial.inView ? nil : dial.id) }
                                 }
                                 .reorders(dial.gauge.id, .horizontal, isOneRow ? drag : { nil })
@@ -379,17 +389,17 @@ struct GaugeRow: View {
             HStack(spacing: 0) {
                 ForEach(dials) { dial in
                     let parts = dial.showsModels(pointed: pointed) ? dial.parts : []
-                    GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.window == .week, modelParts: parts)
+                    GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.window == .week, modelParts: parts, usable: dial.usable(pointed: pointed))
                         .frame(width: colWidth)
                         .contentShape(.rect)
-                        .onHover { point($0 && dial.canShowModels ? dial.id : nil) }
+                        .onHover { point($0 && dial.reactsToPointing ? dial.id : nil) }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(gauge.spokenName), \(dial.window == .week ? gauge.week.windowLabel.lowercased() : gauge.fiveHour.windowLabel.lowercased())")
                         .accessibilityValue(GaugeColumn.spoken(dial))
                 }
             }
             VStack(spacing: 1) {
-                GaugeName(name: gauge.name, count: gauge.count)
+                GaugeName(name: gauge.name, count: gauge.count, note: dials.lazy.compactMap { $0.usable(pointed: pointed) }.first.map { "\(Gauge.about($0)) of the week usable" })
                 if let active {
                     PartsSummary(parts: active.parts)
                         .frame(height: 14)
@@ -426,9 +436,9 @@ struct GaugeColumn: View {
         let gauge = dial.gauge
         let showingModels = dial.showsModels(pointed: pointed)
         VStack(spacing: 0) {
-            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [])
+            GaugeGraphic(gauge: gauge, layout: layout, isFilled: isFilled, isWeek: dial.isWeek(pointed: pointed), modelParts: showingModels ? dial.parts : [], usable: dial.usable(pointed: pointed))
             VStack(spacing: 1) {
-                GaugeName(name: gauge.name, count: gauge.count)
+                GaugeName(name: gauge.name, count: gauge.count, note: dial.usable(pointed: pointed).map { "\(Gauge.about($0)) usable" })
                 if showingModels {
                     PartsSummary(parts: dial.parts).frame(height: 14).switchesAtOnce()
                 } else {
@@ -455,6 +465,7 @@ struct GaugeColumn: View {
         if let problem = gauge.problem { return problem.glanceLabel() }
         let fiveHours = "\(gauge.fiveHour.percent) of \(gauge.fiveHour.windowLabel.lowercased()) used, \(gauge.status(week: false, now: now))" + early(gauge.fiveHour)
         let week = "\(gauge.week.percent) of \(gauge.week.windowLabel.lowercased()) used, \(gauge.status(week: true, now: now))" + early(gauge.week)
+            + (dial.usable.map { ", about \(Int(($0 * 100).rounded()))% more usable before then" } ?? "")
             + (gauge.claudeWeek.map { ". Claude \($0.percent) of its week" } ?? "")
         let models = dial.canShowModels ? ". \(Gauge.Part.summary(dial.parts))" : ""
         switch dial.window {
@@ -469,13 +480,28 @@ struct GaugeColumn: View {
 struct GaugeName: View {
     var name: String
     var count = 0
+    /// What can still be used, while the week is pointed at: "~10% usable".
+    var note: String?
 
     var body: some View {
-        HStack(spacing: 3) {
+        if let note {
+            // The name matters more, so beside a long one only the amount is left.
+            ViewThatFits(in: .horizontal) {
+                line(note).fixedSize()
+                line(String(note.prefix { $0 != " " }))
+            }
+        } else {
+            line(nil)
+        }
+    }
+
+    private func line(_ note: String?) -> some View {
+        HStack(spacing: note == nil ? 3 : 4) {
             Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).truncationMode(.middle)
             if count > 0 {
                 Text("×\(count)").font(.system(size: 11, weight: .medium)).foregroundStyle(Surface.secondary).fixedSize()
             }
+            if let note { Text(note).font(.system(size: 11)).foregroundStyle(Surface.secondary).fixedSize() }
         }
     }
 }
@@ -515,6 +541,8 @@ struct GaugeGraphic: View {
     var isFilled: Bool
     var isWeek = false
     var modelParts: [Gauge.Part] = []
+    /// What can still be used of the week. Those segments are half lit, and the unlit ones after them will be lost.
+    var usable: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let size: CGFloat = 104, width: CGFloat = 110
@@ -542,6 +570,11 @@ struct GaugeGraphic: View {
         return Peak(segment: claude.lit(of: count) - 1, color: Color(hex: Preferences.shared.palette.hex(.opus)))
     }
 
+    private func reach(of count: Int) -> Int {
+        guard let usable, let used = limit.used else { return 0 }
+        return min(max(Int(((used + usable) * Double(count)).rounded()), limit.lit(of: count) + 1), count)
+    }
+
     private var window: some View {
         Text(limit.windowLabel)
             .font(.system(size: 11, weight: isWeek ? .semibold : .regular))
@@ -557,7 +590,7 @@ struct GaugeGraphic: View {
         let lit = limit.lit(of: count)
         return RingTicks(
             level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0,
-            accent: gauge.accent, bands: bands, peak: peak(of: count))
+            accent: gauge.accent, bands: bands, reach: reach(of: count), peak: peak(of: count))
             .modifier(Filling(isFilled: isFilled, lit: lit))
             .frame(width: Self.size)
             .overlay { VStack(spacing: 1) { percent(16); window }.frame(maxWidth: 66) }
@@ -576,7 +609,7 @@ struct GaugeGraphic: View {
                 .padding(.leading, MeterBlocks.margin)
             MeterBlocks(
                 level: isFilled ? Double(lit) : 0, lit: lit, pace: limit.pace, week: isWeek ? 1 : 0,
-                accent: gauge.accent, bands: bands, peak: peak(of: count))
+                accent: gauge.accent, bands: bands, reach: reach(of: count), peak: peak(of: count))
                 .modifier(Filling(isFilled: isFilled, lit: lit))
         }
         .padding(.trailing, MeterBlocks.margin)
@@ -623,6 +656,8 @@ private struct RingTicks: View, Animatable {
     var week: Double
     var accent: UInt32
     var bands: [(Color, Double)] = []
+    /// Segments up to this one can still be lit before the reset.
+    var reach = 0
     var peak: Peak?
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
@@ -644,7 +679,7 @@ private struct RingTicks: View, Animatable {
         let inset: CGFloat = 7
         let spoke: CGFloat = 10
         let stroke: CGFloat = 3
-        let level = level, peakSegment = peak?.segment, shares = bands.map(\.1)
+        let level = level, lit = lit, reach = reach, peakSegment = peak?.segment, shares = bands.map(\.1)
         ZStack {
             DrawnShape { rect in
                 var path = Path()
@@ -653,6 +688,15 @@ private struct RingTicks: View, Animatable {
                 }
                 return path
             }.stroke(unlit, lineWidth: stroke)
+            if reach > lit {
+                DrawnShape { rect in
+                    var path = Path()
+                    for i in lit..<reach where i != peakSegment {
+                        Self.addTick(to: &path, index: i, count: count, in: rect, inset: inset, spoke: spoke)
+                    }
+                    return path
+                }.stroke(base.opacity(0.45), lineWidth: stroke)
+            }
             if bands.isEmpty {
                 DrawnShape { rect in
                     var path = Path()
@@ -716,6 +760,8 @@ private struct MeterBlocks: View, Animatable {
     var week: Double
     var accent: UInt32
     var bands: [(Color, Double)] = []
+    /// Segments up to this one can still be lit before the reset.
+    var reach = 0
     var peak: Peak?
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
         get { .init(.init(level, pace ?? 0), week) }
@@ -731,7 +777,7 @@ private struct MeterBlocks: View, Animatable {
         let count = Self.count
         let base = Surface.lit(week: week, accent: accent), unlit = Surface.unlit
         let span = max(Double(lit), level, 1)
-        let level = level, peakSegment = peak?.segment, shares = bands.map(\.1)
+        let level = level, lit = lit, reach = reach, peakSegment = peak?.segment, shares = bands.map(\.1)
         ZStack {
             DrawnShape { rect in
                 var path = Path()
@@ -740,6 +786,13 @@ private struct MeterBlocks: View, Animatable {
                 }
                 return path
             }.fill(unlit)
+            if reach > lit {
+                DrawnShape { rect in
+                    var path = Path()
+                    for i in lit..<reach where i != peakSegment { path.addTile(Self.tileRect(i, of: count, in: rect)) }
+                    return path
+                }.fill(base.opacity(0.45))
+            }
             if bands.isEmpty {
                 DrawnShape { rect in
                     var path = Path()

@@ -222,6 +222,9 @@ struct Gauge: Identifiable, Equatable {
     var windows: Set<Limit.Window>
     /// Grouped, every account of its app, this one among them (ADR 0020). Empty otherwise.
     var members: [Gauge] = []
+    /// How much more of the week can be used before it resets, 0...1 of the week. Only once it's known what five
+    /// hours are worth.
+    var usable: Double?
 
     init(
         id: String, name: String, fiveHour: Limit, week: Limit, others: [Limit] = [], parts: [Part] = [], weekParts: [Part] = [],

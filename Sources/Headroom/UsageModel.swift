@@ -348,6 +348,7 @@ final class UsageModel {
             prefs.accounts = prefs.accounts.inOrder { $0.number < $1.number }
             prefs.removedHistory.remove(id)
             limits.accounts[id] = old.accounts[id]
+            limits.windowHistory[id] = old.windowHistory[id]
         } else {
             prefs.removedGauges.remove(id)
         }
@@ -365,6 +366,7 @@ final class UsageModel {
             limits.geminiAccount = old.geminiAccount
             limits.snapshots[.gemini] = old.snapshots[.gemini]
             limits.problems[.gemini] = old.problems[.gemini]
+            limits.windowHistory["gemini"] = old.windowHistory["gemini"]
         } else if removal.account != nil {
             removal.restoreGemini?()
         }
@@ -755,6 +757,8 @@ final class UsageModel {
         rounds["gemini", default: 0] += 1
         if snapshot == nil { forgetGemini() }
         limits.usesGemini = on
+        // The next sign-in may be someone else's.
+        if !on { limits.windowHistory["gemini"] = nil }
         limits.geminiUsesBrowser = usesBrowser
         limits.geminiEmail = email
         limits.snapshots[.gemini] = snapshot
@@ -911,11 +915,13 @@ struct LimitCache: Codable {
     var parts: [String: [Gauge.Part]]?
     /// Added logins, by gauge id (ADR 0020). The first login of each provider stays in `snapshots` and `problems`.
     var accounts: [String: AccountReading] = [:]
+    /// What each login's five-hour windows took off its week, by gauge id.
+    var windowHistory: [String: WindowHistory] = [:]
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case snapshots, problems, detected, everFound, usesGemini, geminiAccount, geminiUsesBrowser, geminiEmail, accounts
+        case snapshots, problems, detected, everFound, usesGemini, geminiAccount, geminiUsesBrowser, geminiEmail, accounts, windowHistory
     }
 
     init(from decoder: Decoder) throws {
@@ -929,6 +935,8 @@ struct LimitCache: Codable {
         geminiUsesBrowser = try c.decodeIfPresent(Bool.self, forKey: .geminiUsesBrowser)
         geminiEmail = try c.decodeIfPresent(String.self, forKey: .geminiEmail)
         accounts = try c.decodeIfPresent([String: AccountReading].self, forKey: .accounts) ?? [:]
+        // Only an estimate's data, so a damaged one never costs the readings.
+        windowHistory = (try? c.decodeIfPresent([String: WindowHistory].self, forKey: .windowHistory)) ?? [:]
     }
 
     /// The last reading of a gauge: a provider's first login by its own id, an added one by its account id.
@@ -941,6 +949,9 @@ struct LimitCache: Codable {
     }
 
     mutating func record(_ id: String, snapshot: ProviderSnapshot) {
+        var history = windowHistory[id] ?? WindowHistory()
+        history.add(snapshot)
+        if !history.samples.isEmpty { windowHistory[id] = history }
         if let provider = ProviderID(rawValue: id) {
             snapshots[provider] = snapshot
             everFound.insert(provider)
@@ -955,7 +966,16 @@ struct LimitCache: Codable {
     }
 
     /// Forgets what was read for logins no longer added.
-    mutating func keepAccounts(_ ids: Set<String>) { accounts = accounts.filter { ids.contains($0.key) } }
+    mutating func keepAccounts(_ ids: Set<String>) {
+        accounts = accounts.filter { ids.contains($0.key) }
+        windowHistory = windowHistory.filter { ids.contains($0.key) || ProviderID(rawValue: $0.key) != nil }
+    }
+
+    /// What a login can still use of its week. Each login has its own, even when they share a dial.
+    func resetPlan(_ id: String, now: Date = Date()) -> ResetPlan? {
+        guard let snapshot = snapshot(id), let history = windowHistory[id] else { return nil }
+        return ResetPlan(snapshot, history: history, now: now)
+    }
 
     /// The name it shows: the one the user gave it, else an added login's own (ADR 0020).
     func named(_ source: Source, names: [String: String]) -> Source {
@@ -1070,6 +1090,7 @@ struct LimitCache: Codable {
             parts: primary.resetsAt != nil ? (modelParts?[primary.id] ?? []) : [],
             weekParts: secondary.resetsAt != nil ? (modelParts?[secondary.id] ?? []) : [],
             problem: problem(source.id), fetchedAt: snapshot?.fetchedAt, windows: present)
+        if let plan = resetPlan(source.id, now: now), plan.usable >= 1 { gauge.usable = plan.usable / 100 }
         if source.provider == .antigravity {
             // Antigravity gives Claude an allowance of its own.
             func named(_ windowID: String, _ kind: Limit.Window) -> Limit {

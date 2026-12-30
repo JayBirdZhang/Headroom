@@ -48,6 +48,8 @@ extension LimitCache {
             total.week = Self.total(read, .week, name: total.name)
             total.parts = []
             total.weekParts = []
+            // Weeks that reset at different times have no one answer.
+            total.usable = nil
             total.fetchedAt = read.compactMap(\.fetchedAt).min()
             return total
         }
