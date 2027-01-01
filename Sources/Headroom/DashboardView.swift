@@ -8,6 +8,8 @@ struct DashboardView: View {
     var isReading = false
     @Binding var range: DashboardRange
     var openSettings: () -> Void = {}
+    /// A new version, which Settings says more about.
+    var hasNews = false
     /// Accounts a grouped dial stands for, so each one's limits are somewhere (ADR 0020).
     var accounts: [Gauge] = []
 
@@ -29,7 +31,7 @@ struct DashboardView: View {
     /// For snapshots, which have no pointer.
     init(
         data: DashboardData?, progress: Double? = nil, isReading: Bool = false, range: Binding<DashboardRange>, openSettings: @escaping () -> Void = {},
-        accounts: [Gauge] = [], only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil, heatOpen: HeatGrid.Cell? = nil
+        hasNews: Bool = false, accounts: [Gauge] = [], only: ModelFamily? = nil, pointedDay: Int? = nil, openDay: Int? = nil, pointedHour: Int? = nil, heatOpen: HeatGrid.Cell? = nil
     ) {
         self.heatOpen = heatOpen
         self.data = data
@@ -37,6 +39,7 @@ struct DashboardView: View {
         self.isReading = isReading
         _range = range
         self.openSettings = openSettings
+        self.hasNews = hasNews
         self.accounts = accounts
         _only = State(initialValue: only)
         _pointedDay = State(initialValue: pointedDay)
@@ -107,9 +110,10 @@ struct DashboardView: View {
                 Segments(options: DashboardRange.allCases, chosen: $range, name: \.label)
                 Button(action: openSettings) {
                     Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 32, height: 32).contentShape(.rect)
+                        .overlay(alignment: .topTrailing) { if hasNews { NewsDot().padding(5) } }
                 }
                 .buttonStyle(HoverButton())
-                .accessibilityLabel("Settings")
+                .accessibilityLabel(hasNews ? "Settings, new version" : "Settings")
             }
             // The whole width and never a second line, which would resize the window while pointing at days.
             Text(caption(data, day: day, hour: hour)).lineLimit(1).foregroundStyle(Surface.secondary).switchesAtOnce()
@@ -294,6 +298,10 @@ struct Stat: View {
 extension View {
     /// Two sentences in one place are unreadable halfway through a crossfade, so this one just switches.
     func switchesAtOnce() -> some View { transaction { $0.animation = nil } }
+}
+
+struct NewsDot: View {
+    var body: some View { Circle().fill(Surface.primary).frame(width: 5, height: 5) }
 }
 
 struct HoverButton: ButtonStyle {

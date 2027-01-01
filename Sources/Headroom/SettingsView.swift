@@ -45,6 +45,11 @@ struct SettingsView: View {
 
     private var title: some View {
         Text("Settings").font(.figure(22)).foregroundStyle(Surface.primary).accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Where the dot on the Settings button leads. The link by the version number is below the fold.
+            .overlay(alignment: .trailing) {
+                if let updates, updates.hasNews { RowActionButton(title: "What's new", isEnabled: true, hasDot: true) { showNews(updates) } }
+            }
     }
 
     private var page: some View {
@@ -376,10 +381,18 @@ struct SettingsView: View {
         case let .downloading(version): detail = "Downloading version \(version)…"
         case let .ready(version): detail = "Version \(version) installs when you close this"
         }
+        // Left out while the line says something longer.
+        let hasRoom = switch updates.state { case .idle, .checking, .current: true; default: false }
         return SwitchRow(
             title: "Update automatically", detail: detail, actionTitle: action, actionEnabled: !updates.isBusy,
             action: { if let next { updates.install(next) } else { updates.checkNow() } },
+            secondaryTitle: hasRoom ? "What's new" : nil, secondaryAction: { showNews(updates) },
             isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
+    }
+
+    private func showNews(_ updates: Updates) {
+        updates.sawNews()
+        if let page = URL(string: "\(BugReport.repository)/releases/tag/v\(updates.version)") { NSWorkspace.shared.open(page) }
     }
 
     private func copyAntigravityLink() {
@@ -650,12 +663,17 @@ struct RowActionButton: View {
     var isEnabled: Bool
     /// For what takes something away.
     var isWarning = false
+    /// For something not seen yet.
+    var hasDot = false
     var action: () -> Void
     @State private var isPointed = false
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            HStack(spacing: 6) {
+                if hasDot { NewsDot() }
+                Text(title)
+            }
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isWarning ? Surface.warning : isEnabled ? (isPointed ? Surface.primary : Surface.secondary) : Surface.secondary.opacity(0.5))
                 .padding(.horizontal, 10)

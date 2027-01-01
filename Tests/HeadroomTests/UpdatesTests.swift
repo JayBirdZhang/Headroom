@@ -64,3 +64,21 @@ private final class BundleMarker {}
     #expect(height(SettingsView(model: model)) > 600)
     #expect(height(SettingsView(model: model, height: 600)) == 600)
 }
+
+/// Only someone who used an older version has something new to see, and only once.
+@Test func aNewVersionIsNewsOnce() {
+    // 1.2.0 and older never saved which version was seen.
+    #expect(Updates.isNews("1.3.0", seen: nil, isNewcomer: false))
+    #expect(Updates.isNews("1.3.1", seen: "1.3.0", isNewcomer: false))
+    #expect(!Updates.isNews("1.3.0", seen: "1.3.0", isNewcomer: false))
+    #expect(!Updates.isNews("1.3.0", seen: nil, isNewcomer: true))
+}
+
+/// The dot and the link don't change the size of the window.
+@MainActor @Test func newsFitsWhereItShows() {
+    let model = UsageModel(showing: Snapshot.sampleGauges(Date()))
+    func size(_ hasNews: Bool) -> CGSize {
+        NSHostingController(rootView: SettingsView(model: model, updates: Updates(showing: "1.3.0", hasNews: hasNews))).view.fittingSize
+    }
+    #expect(size(true) == size(false))
+}

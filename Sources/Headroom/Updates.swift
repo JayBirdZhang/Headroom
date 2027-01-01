@@ -39,6 +39,9 @@ final class Updates {
         }
     }
 
+    /// Whether this version is new to someone who used an older one, until they've seen Settings.
+    private(set) var hasNews = false
+
     /// Whether the glance is open. Windows are found without help.
     @ObservationIgnored var isGlanceOpen: () -> Bool = { false }
     @ObservationIgnored private let feed: URL
@@ -68,12 +71,31 @@ final class Updates {
     }
 
     /// For snapshots.
-    init(showing version: String) {
+    init(showing version: String, hasNews: Bool = false) {
         self.version = version
+        self.hasNews = hasNews
         build = ""
         feed = URL(filePath: "/")
         isAutomatic = true
     }
+
+    // MARK: What's new
+
+    /// To someone who just got the app, all of it is new. Older versions never saved which one was seen.
+    nonisolated static func isNews(_ version: String, seen: String?, isNewcomer: Bool) -> Bool { !isNewcomer && seen != version }
+
+    /// Once at launch.
+    func lookForNews(isNewcomer: Bool) {
+        hasNews = Self.isNews(version, seen: UserDefaults.standard.string(forKey: Self.seenKey), isNewcomer: isNewcomer)
+        if isNewcomer { sawNews() }
+    }
+
+    func sawNews() {
+        hasNews = false
+        UserDefaults.standard.set(version, forKey: Self.seenKey)
+    }
+
+    private static let seenKey = "versionSeen"
 
     // MARK: Checking
 

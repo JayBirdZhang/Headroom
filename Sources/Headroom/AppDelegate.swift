@@ -38,7 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notch?.onClosed = { [weak self] in self?.updates?.installIfClosed() }
         let isUpdate = Updates.isFirstLaunchAfterUpdate()
         // The hello waits for that window to go into the notch, so it's clear that this is where the app went.
-        if FirstRun.isDue { openFirstRun() } else if !isUpdate { notch?.greet() }
+        let isNewcomer = FirstRun.isDue
+        updates?.lookForNews(isNewcomer: isNewcomer)
+        if isNewcomer { openFirstRun() } else if !isUpdate { notch?.greet() }
         if CommandLine.arguments.contains("--dashboard") { openDashboard() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
         if CommandLine.arguments.contains("--check-updates") { updates?.checkNow() }
@@ -59,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func openDashboard() {
         if dashboard == nil {
-            dashboard = makeWindow(DashboardRoot(model: model, openSettings: { [weak self] in self?.openSettings() }), title: "Headroom")
+            dashboard = makeWindow(DashboardRoot(model: model, updates: updates, openSettings: { [weak self] in self?.openSettings() }), title: "Headroom")
             dashboard?.styleMask.insert(.miniaturizable)
         }
         model.isDashboardOpen = true
@@ -145,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === settings {
             settings = nil
+            updates?.sawNews()
             model.forgetRemoved()
         } else if notification.object as? NSWindow === firstRun {
             firstRun = nil
@@ -188,11 +191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 struct DashboardRoot: View {
     @Bindable var model: UsageModel
+    var updates: Updates?
     var openSettings: () -> Void
 
     var body: some View {
         DashboardView(
             data: model.dashboard, progress: model.importProgress, isReading: model.isReadingHistory, range: $model.range, openSettings: openSettings,
+            hasNews: updates?.hasNews ?? false,
             accounts: model.visibleGauges.filter { $0.count > 0 }.flatMap(\.members))
     }
 }

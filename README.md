@@ -102,9 +102,8 @@ Lagoon and Orchid maintain clarity even if you're color blind.
 
 You need macOS 14 (Sonoma) or later, on Apple Silicon or Intel.
 
-1. Download [Headroom.dmg](https://github.com/JayBirdZhang/Headroom/releases/latest/download/Headroom.dmg), open it and
-   drag Headroom into Applications.
-2. Open Headroom. macOS asks once whether to open an app from the internet: click **Open**.
+Download [Headroom.dmg](https://github.com/JayBirdZhang/Headroom/releases/latest/download/Headroom.dmg), drag
+Headroom into Applications, then open it.
 
 It keeps itself up to date after that. You can turn that off in Settings.
 

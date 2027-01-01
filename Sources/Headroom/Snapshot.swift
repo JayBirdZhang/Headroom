@@ -123,6 +123,11 @@ enum Snapshot {
         for (name, height) in [("settings", 600), ("settings-all", nil)] as [(String, CGFloat?)] {
             writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com")), updates: Updates(showing: "1.0"), height: height), to: folder, name)
         }
+        do {
+            let news = Updates(showing: "1.0", hasNews: true)
+            writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now)), updates: news, height: 600), to: folder, "news-settings")
+            write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month), hasNews: news.hasNews), to: folder, "news-dashboard")
+        }
         for layout in GlanceLayout.allCases {
             preferences.layout = layout
             for gauge in sampleGauges(now) {
