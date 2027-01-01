@@ -13,11 +13,11 @@
   <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.3.0"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
   <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.5 MB">
-  <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
+  <a href="https://github.com/JayBirdZhang/Headroom/blob/main/LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a ring each for Claude, Gemini and Antigravity">
+  <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a ring each for Claude, Codex and Antigravity">
 </p>
 
 Move your cursor to the notch and your limits open under it. Each ring is a five-hour limit, and the small pointer

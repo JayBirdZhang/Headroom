@@ -51,7 +51,7 @@ struct Hero: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 20)
             .frame(height: 32)
-            Image(nsImage: shot("glance-rings-makers"))
+            Image(nsImage: shot("readme-glance"))
         }
         .frame(width: 896, height: 340, alignment: .top)
         .clipShape(.rect(topLeadingRadius: 14, topTrailingRadius: 14))
@@ -133,13 +133,13 @@ struct Palettes: View {
 
 MainActor.assumeIsolated {
     save(Hero(), "hero")
-    save(Window(name: "line-30-makers"), "dashboard")
+    save(Window(name: "readme-dashboard"), "dashboard")
     save(Window(name: "dashboard-30-makers"), "dashboard-bars")
     save(Window(name: "line-busiest-day"), "dashboard-day")
-    save(Window(name: "settings", buttons: [0xFF5F57, 0x4B4B4D, 0x4B4B4D]), "settings")
+    save(Window(name: "readme-settings", buttons: [0xFF5F57, 0x4B4B4D, 0x4B4B4D]), "settings")
     save(Tile(name: "glance-meters-makers"), "glance-meters")
-    save(Tile(name: "glance-full-rings-makers"), "glance-warning")
-    save(Tile(name: "week-usable-rings"), "glance-week")
+    save(Tile(name: "readme-warning"), "glance-warning")
+    save(Tile(name: "readme-week"), "glance-week")
     save(Tile(name: "one-claude-rings"), "glance-one")
     save(Tile(name: "accounts-separate-rings", height: 400), "glance-accounts")
     save(Tile(name: "accounts-grouped-rings", height: 400), "glance-grouped")

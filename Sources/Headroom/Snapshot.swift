@@ -48,13 +48,6 @@ enum Snapshot {
         }
         preferences.palette = .makers
         write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
-        do {
-            var gauges = sampleGauges(now)
-            gauges[0].usable = 0.45
-            preferences.layout = .rings
-            write(glance(gauges, layout: .rings, pointed: "claude"), to: folder, "week-usable-rings")
-            preferences.layout = .meters
-        }
         write(glance([sampleGauges(now)[0]], layout: .meters, isGreeting: true), to: folder, "one-greeting")
         for range in DashboardRange.allCases {
             let data = live ? liveData[range] : sampleDashboard(now, range: range)
@@ -127,6 +120,7 @@ enum Snapshot {
         preferences.palette = .makers
         preferences.chart = .line
         preferences.layout = .rings
+        writeReadme(now, to: folder)
         for (name, height) in [("settings", 600), ("settings-all", nil)] as [(String, CGFloat?)] {
             writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now), gemini: .signedIn("you@example.com")), updates: Updates(showing: "1.0"), height: height), to: folder, name)
         }
@@ -221,6 +215,37 @@ enum Snapshot {
                 redactor: BugReport.Redactor(home: "/Users/example", userNames: []))
             writeWindow(BugReportSheet(report: sampleReport, openURL: { _ in }), to: folder, "bug-report")
         }
+    }
+
+    /// The README's pictures, with the apps most people have. Drawn in rings, lines and the makers palette.
+    private static func writeReadme(_ now: Date, to folder: URL) {
+        func codex(_ gauges: [Gauge]) -> [Gauge] {
+            var gauges = gauges
+            (gauges[1].id, gauges[1].name) = ("codex", "Codex")
+            return gauges
+        }
+        var week = codex(sampleGauges(now))
+        week[0].usable = 0.45
+        write(glance(codex(sampleGauges(now)), layout: .rings), to: folder, "readme-glance")
+        write(glance(week, layout: .rings, pointed: "claude"), to: folder, "readme-week")
+        write(glance(codex(fullGauges(now)), layout: .rings), to: folder, "readme-warning")
+        writeWindow(SettingsView(model: UsageModel(showing: codex(sampleGauges(now))), updates: Updates(showing: "1.0"), height: 600), to: folder, "readme-settings")
+        // Some of Opus's share, given to Codex's models.
+        let sample = sampleDashboard(now, range: .month)
+        let days = sample.days.map { day in
+            var day = day
+            guard let all = day.models[.opus] else { return day }
+            func part(_ share: Double) -> Activity {
+                var part = Activity(
+                    cost: all.cost * share, tokens: all.tokens * share, agentSeconds: all.agentSeconds * share, toolCalls: Int(Double(all.toolCalls) * share),
+                    linesAdded: Int(Double(all.linesAdded) * share), linesRemoved: Int(Double(all.linesRemoved) * share))
+                part.hours = all.hours.map { $0 * share }
+                return part
+            }
+            (day.models[.opus], day.models[.gpt]) = (part(0.6), part(0.4))
+            return day
+        }
+        write(DashboardView(data: DashboardData(range: .month, days: days), range: .constant(.month)), to: folder, "readme-dashboard")
     }
 
     private static func glance(
