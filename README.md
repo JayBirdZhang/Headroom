@@ -21,8 +21,7 @@
 </p>
 
 Move your cursor to the notch and your limits open under it. Each ring is a five-hour limit, and the small pointer
-is where steady use would be by now. Point at a ring for its week, and how much of it you can still use before it
-resets. Move away and it's gone.
+is where steady use would be by now. Move away and it's gone.
 
 ## Install
 
@@ -32,32 +31,30 @@ itself up to date.
 
 ## What you get
 
-- **Warnings only when they matter:** when a limit will run out early and, with notifications on, when a used-up one is back.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/glance-week.png" alt="Claude's week, with the part that can still be used before it resets half-lit and 45% usable beside its name"></td>
+    <td width="50%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
+  </tr>
+  <tr>
+    <td align="center">Point at a ring: its week, and what you can still use</td>
+    <td align="center">A warning when a limit runs out</td>
+  </tr>
+</table>
+
+- **Notifications, if you want them:** when a limit will run out early, and when a used-up one is back.
 - **More than one login:** work and personal Claude, Codex, Gemini, Copilot or Grok Build, as a dial each or one per app.
 - **A dashboard:** your tokens, or what they'd cost at API prices, by model, day and hour.
-- **Your look:** rings or meters, lines or bars, and four palettes.
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days as smooth lines, use by weekday and hour, agent time, tool calls and lines changed">
 </p>
 
-<details>
-<summary><b>More pictures</b></summary>
-<br>
+- **Your look:** rings or meters, lines or bars, and four palettes.
+
 <p align="center">
-  <img src="docs/images/glance-one.png" alt="Claude's five-hour and weekly limits side by side in the smaller panel when it's the only provider">
-  <img src="docs/images/glance-week.png" alt="Antigravity's ring showing its weekly limit">
-  <img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back">
-  <img src="docs/images/glance-meters.png" alt="The same limits drawn as meters">
-  <img src="docs/images/glance-accounts.png" alt="Five dials in two rows: two Claude logins, two Codex logins and Antigravity">
-  <img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each showing their total, with ×2 or ×3">
-  <img src="docs/images/glance-providers.png" width="580" alt="Seven dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for an older Cursor plan, Copilot and Grok Build">
-  <img src="docs/images/dashboard-day.png" alt="One day, hour by hour">
-  <img src="docs/images/dashboard-bars.png" alt="The same 30 days as stacked bars by model">
-  <img src="docs/images/palettes.png" width="586" alt="The same chart in the Makers, Tokyo Night, Lagoon and Orchid palettes">
   <img src="docs/images/settings.png" width="480" alt="Settings: rings or meters, line or bars, palette, which limits to show, alerts and opening at login">
 </p>
-</details>
 
 <sub>Every picture is drawn from the app's own views with made-up data.</sub>
 
@@ -74,6 +71,10 @@ itself up to date.
 | Undo a removal | Press ⌘Z before closing Settings |
 
 ## What it reads
+
+<p align="center">
+  <img src="docs/images/glance-providers.png" width="580" alt="Seven dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for an older Cursor plan, Copilot and Grok Build">
+</p>
 
 | | Limits | Tokens and cost |
 |---|---|---|

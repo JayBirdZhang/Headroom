@@ -48,6 +48,13 @@ enum Snapshot {
         }
         preferences.palette = .makers
         write(glance(sampleGauges(now), layout: .meters, isGreeting: true), to: folder, "greeting")
+        do {
+            var gauges = sampleGauges(now)
+            gauges[0].usable = 0.45
+            preferences.layout = .rings
+            write(glance(gauges, layout: .rings, pointed: "claude"), to: folder, "week-usable-rings")
+            preferences.layout = .meters
+        }
         write(glance([sampleGauges(now)[0]], layout: .meters, isGreeting: true), to: folder, "one-greeting")
         for range in DashboardRange.allCases {
             let data = live ? liveData[range] : sampleDashboard(now, range: range)

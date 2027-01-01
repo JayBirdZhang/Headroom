@@ -139,7 +139,7 @@ MainActor.assumeIsolated {
     save(Window(name: "settings", buttons: [0xFF5F57, 0x4B4B4D, 0x4B4B4D]), "settings")
     save(Tile(name: "glance-meters-makers"), "glance-meters")
     save(Tile(name: "glance-full-rings-makers"), "glance-warning")
-    save(Tile(name: "week-antigravity-rings"), "glance-week")
+    save(Tile(name: "week-usable-rings"), "glance-week")
     save(Tile(name: "one-claude-rings"), "glance-one")
     save(Tile(name: "accounts-separate-rings", height: 400), "glance-accounts")
     save(Tile(name: "accounts-grouped-rings", height: 400), "glance-grouped")
