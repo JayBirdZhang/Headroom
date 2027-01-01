@@ -381,12 +381,12 @@ struct SettingsView: View {
         case let .downloading(version): detail = "Downloading version \(version)…"
         case let .ready(version): detail = "Version \(version) installs when you close this"
         }
-        // Left out while the line says something longer.
-        let hasRoom = switch updates.state { case .idle, .checking, .current: true; default: false }
+        // Only beside the version you have. The other lines are about the next one.
+        let isAboutThisOne = switch updates.state { case .idle, .current: true; default: false }
         return SwitchRow(
-            title: "Update automatically", detail: detail, actionTitle: action, actionEnabled: !updates.isBusy,
+            title: "Update automatically", detail: detail, link: isAboutThisOne ? RowAction(name: "What's new") { showNews(updates) } : nil,
+            actionTitle: action, actionEnabled: !updates.isBusy,
             action: { if let next { updates.install(next) } else { updates.checkNow() } },
-            secondaryTitle: hasRoom ? "What's new" : nil, secondaryAction: { showNews(updates) },
             isOn: Binding { updates.isAutomatic } set: { updates.isAutomatic = $0 })
     }
 
@@ -443,6 +443,8 @@ private struct SwitchRow: View {
     var logo: ProviderID?
     var isBeta = false
     var detail: String?
+    /// A few words to click, after the detail.
+    var link: RowAction?
     var actionTitle: String?
     var actionEnabled = true
     var action: (() -> Void)?
@@ -472,6 +474,8 @@ private struct SwitchRow: View {
                 about.overlay { if renaming == nil { DragArea(doubleClick: rename, menu: menu, drag: reorder) } }
             } else {
                 Button { isOn.toggle() } label: { about }.buttonStyle(.plain)
+                    // On top, as a button can't hold another one.
+                    .overlay(alignment: .leading) { if let link { linkLine(link) } }
             }
             if secondaryTitle != nil || actionTitle != nil {
                 HStack(spacing: 6) {
@@ -488,6 +492,17 @@ private struct SwitchRow: View {
         .frame(height: height)
         .contentShape(.rect)
         .contextMenu { ForEach(menu) { Button($0.name, action: $0.run) } }
+    }
+
+    /// The same two lines as `about`, with only the link showing.
+    private func linkLine(_ link: RowAction) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).hidden()
+            HStack(spacing: 0) {
+                Text("\(detail ?? "") · ").font(.system(size: 11)).hidden()
+                TextLink(title: link.name, action: link.run)
+            }
+        }
     }
 
     private var about: some View {
@@ -511,7 +526,7 @@ private struct SwitchRow: View {
                             .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Surface.hairline) }
                     }
                 }
-                if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Surface.secondary) }
+                if let detail { Text(link == nil ? detail : "\(detail) · ").font(.system(size: 11)).foregroundStyle(Surface.secondary) }
             }
         }
         // The whole height of the row, or what's above and below the name would move the window.
@@ -654,6 +669,25 @@ private struct RemoveButton: View {
         .onHover { isPointed = $0 }
         .help("Remove \(title)")
         .accessibilityLabel("Remove \(title)")
+    }
+}
+
+/// Small text that opens something, underlined while it's pointed at.
+private struct TextLink: View {
+    var title: String
+    var action: () -> Void
+    @State private var isPointed = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11))
+                .underline(isPointed)
+                .foregroundStyle(isPointed ? Surface.primary : Surface.secondary)
+                .contentShape(.rect.inset(by: -4))
+        }
+        .buttonStyle(.plain)
+        .onHover { isPointed = $0 }
     }
 }
 

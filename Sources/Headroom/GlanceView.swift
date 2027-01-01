@@ -20,6 +20,8 @@ struct GlanceView: View {
     var width = GlanceView.width
     /// Below the notch. Tall enough for the sentence or not, whatever the gauges say by now: they hold still while the glance is open.
     var height = sentenceHeight
+    /// A new version, which Settings says more about.
+    var hasNews = false
 
     static let padding: CGFloat = 14
     static let width: CGFloat = 400
@@ -190,6 +192,7 @@ struct GlanceView: View {
             Spacer(minLength: 0)
             Group {
                 button("gearshape", .settings)
+                    .overlay(alignment: .topTrailing) { if hasNews { NewsDot().padding(3) } }
                 button("power", .quit)
             }
             .animation(.easeOut(duration: 0.12), value: hover)

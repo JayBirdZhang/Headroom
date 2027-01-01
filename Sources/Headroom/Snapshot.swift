@@ -126,6 +126,8 @@ enum Snapshot {
         do {
             let news = Updates(showing: "1.0", hasNews: true)
             writeWindow(SettingsView(model: UsageModel(showing: sampleGauges(now)), updates: news, height: 600), to: folder, "news-settings")
+            write(glance(sampleGauges(now), layout: .rings, updates: news), to: folder, "news-glance")
+            write(glance([sampleGauges(now)[0]], layout: .rings, updates: news), to: folder, "news-glance-one")
             write(DashboardView(data: sampleDashboard(now, range: .month), range: .constant(.month), hasNews: news.hasNews), to: folder, "news-dashboard")
         }
         for layout in GlanceLayout.allCases {
@@ -216,7 +218,7 @@ enum Snapshot {
 
     private static func glance(
         _ gauges: [Gauge], layout: GlanceLayout, pointed: Dial.ID? = nil, drag: Reorder? = nil,
-        isGreeting: Bool = false, notch: CGSize = CGSize(width: 185, height: 32)
+        isGreeting: Bool = false, updates: Updates? = nil, notch: CGSize = CGSize(width: 185, height: 32)
     ) -> some View {
         let state = GlanceState()
         state.notch = notch
@@ -225,6 +227,7 @@ enum Snapshot {
         state.isOpen = true
         state.pointed = pointed
         state.drag = drag
+        state.updates = updates
         return GlanceShell(model: UsageModel(showing: gauges), state: state)
             // Two rows of dials need more.
             .frame(width: 540, height: state.content.height > 250 ? 400 : 330)

@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             menu: { [weak self] in self?.makeMenu() ?? NSMenu() })
         updates?.isGlanceOpen = { [weak self] in self?.notch?.isShowingPanel ?? false }
+        notch?.updates = updates
         notch?.onClosed = { [weak self] in self?.updates?.installIfClosed() }
         let isUpdate = Updates.isFirstLaunchAfterUpdate()
         // The hello waits for that window to go into the notch, so it's clear that this is where the app went.

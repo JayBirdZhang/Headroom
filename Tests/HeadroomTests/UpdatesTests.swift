@@ -82,3 +82,14 @@ private final class BundleMarker {}
     }
     #expect(size(true) == size(false))
 }
+
+/// The glance follows the same version as Settings does, so reading it there takes the dot away here too.
+@MainActor @Test func theGlanceKnowsOfNews() {
+    let controller = NotchController(
+        model: UsageModel(showing: [Snapshot.sampleGauges(Date())[0]]), openDashboard: {}, openSettings: {}, quit: {}, menu: { NSMenu() }, present: false)
+    #expect(controller.updates == nil)
+    let updates = Updates(showing: "1.3.0", hasNews: true)
+    controller.updates = updates
+    #expect(controller.updates === updates)
+    #expect(controller.updates?.hasNews == true)
+}

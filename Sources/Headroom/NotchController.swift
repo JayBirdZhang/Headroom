@@ -32,6 +32,11 @@ final class NotchController {
     private var isClosing = false
     private var drops = 0
     nonisolated(unsafe) private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    /// For the dot on the Settings button.
+    var updates: Updates? {
+        get { state.updates }
+        set { state.updates = newValue }
+    }
     /// Called once the notch is back to its own size.
     var onClosed: () -> Void = {}
 
@@ -546,6 +551,7 @@ final class NotchController {
 
 @MainActor @Observable
 final class GlanceState {
+    var updates: Updates?
     var isOpen = false
     var notch = CGSize.zero
     /// The size of what's inside, below the notch.
@@ -596,7 +602,8 @@ struct GlanceShell: View {
             } else {
                 GlanceView(
                     gauges: model.visibleGauges, layout: Preferences.shared.layout, notchHeight: state.notch.height,
-                    isOpen: state.isOpen, travel: (open.width - Self.closed(state.notch).width) / 2, hover: state.hover, pointed: state.pointed, drag: { state.drag }, width: state.content.width, height: state.content.height)
+                    isOpen: state.isOpen, travel: (open.width - Self.closed(state.notch).width) / 2, hover: state.hover, pointed: state.pointed, drag: { state.drag }, width: state.content.width, height: state.content.height,
+                    hasNews: state.updates?.hasNews ?? false)
             }
         }
             .opacity(state.isOpen ? 1 : 0)
