@@ -230,7 +230,7 @@ enum Snapshot {
         write(glance(week, layout: .rings, pointed: "claude"), to: folder, "readme-week")
         write(glance(codex(fullGauges(now)), layout: .rings), to: folder, "readme-warning")
         writeWindow(SettingsView(model: UsageModel(showing: codex(sampleGauges(now))), updates: Updates(showing: "1.0"), height: 600), to: folder, "readme-settings")
-        // Some of Opus's share, given to Codex's models.
+        // Some of Opus's share, given to Codex's model.
         let sample = sampleDashboard(now, range: .month)
         let days = sample.days.map { day in
             var day = day
@@ -242,7 +242,7 @@ enum Snapshot {
                 part.hours = all.hours.map { $0 * share }
                 return part
             }
-            (day.models[.opus], day.models[.gpt]) = (part(0.6), part(0.4))
+            (day.models[.opus], day.models[.astra]) = (part(0.6), part(0.4))
             return day
         }
         write(DashboardView(data: DashboardData(range: .month, days: days), range: .constant(.month)), to: folder, "readme-dashboard")

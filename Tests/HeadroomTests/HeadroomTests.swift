@@ -159,6 +159,16 @@ private func makeGauge(
     #expect(ModelFamily(model: "gemini-4-carbon") == .carbon)
     #expect(ModelFamily(model: "gpt-5.3-codex") == .gpt)
     #expect(ModelFamily(model: "gpt-5.4") == .gpt)
+    #expect(ModelFamily(model: "gpt-6.2-astra") == .astra)
+    #expect(ModelFamily(model: "GPT-6.2-Sol") == .sol)
+    #expect(ModelFamily(model: "gpt-6.1-terra") == .terra)
+    #expect(ModelFamily(model: "gpt-6-luna") == .luna)
+    #expect(ModelFamily(model: "gpt-console") == .gpt)
+    #expect(ModelFamily(model: "claude-haiku-5-5") == .haiku)
+    #expect(ModelFamily(model: "gemini-helium") == .helium)
+    #expect(ModelFamily(model: "gemini-4-argon") == .argon)
+    #expect(ModelFamily(model: "gemini-4-hydrogen") == .hydrogen)
+    #expect(ModelFamily(model: "gemini-3.8-flash") == .flash)
     #expect(ModelFamily(model: "codex-mini-latest") == .gpt)
     #expect(ModelFamily(model: "o3") == .gpt)
     #expect(ModelFamily(model: "o4-mini") == .gpt)
@@ -1503,11 +1513,12 @@ struct StubUsageProvider: UsageProvider {
         ("tritan", [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]], 8.5),
     ]
 
-    let families = ModelFamily.allCases.filter { $0 != .other }
-    // Every palette maps all model families cleanly.
+    let all = ModelFamily.allCases.filter { $0 != .other }
+    // Every palette gives every model a color of its own.
     for palette in Palette.allCases {
-        #expect(Set(families.map { palette.hex($0) }).count == families.count)
+        #expect(Set(all.map { palette.hex($0) }).count == all.count)
     }
+    let families = ModelFamily.swatches
 
     for palette in [Palette.lagoon, Palette.orchid] {
         let lins = families.map { linRGB(palette.hex($0)) }

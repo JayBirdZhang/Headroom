@@ -937,7 +937,7 @@ private struct PaletteCard: View {
         Button { chosen = palette } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 1) {
-                    ForEach(ModelFamily.allCases.filter { $0 != .other }) { Tile().fill(palette.color($0)) }
+                    ForEach(ModelFamily.swatches) { Tile().fill(palette.color($0)) }
                 }
                 .frame(height: 14)
                 Text(palette.name).font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize().foregroundStyle(isChosen ? Surface.primary : Surface.secondary)

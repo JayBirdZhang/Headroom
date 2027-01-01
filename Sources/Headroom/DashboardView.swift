@@ -56,7 +56,12 @@ struct DashboardView: View {
                 if !accounts.isEmpty { AccountLimits(accounts: accounts) }
                 HStack(alignment: .top, spacing: 40) {
                     chart(data)
-                    ModelList(data: data, day: day, only: $only).frame(width: Self.side)
+                    // Scrolls once there are more models than fit beside the chart.
+                    ViewThatFits(in: .vertical) {
+                        ModelList(data: data, day: day, only: $only)
+                        ScrollView { ModelList(data: data, day: day, only: $only).padding(.top, 3) }.scrollIndicators(.never)
+                    }
+                    .frame(width: Self.side)
                 }
                 .frame(height: Self.top, alignment: .top)
                 HStack(alignment: .top, spacing: 40) {

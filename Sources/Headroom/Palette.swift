@@ -22,15 +22,32 @@ enum Palette: String, CaseIterable, Identifiable {
         }
     }
 
-    /// In `ModelFamily` order: Opus, Sonnet, Fable, Neon, Carbon, GPT, Grok.
+    /// In `ModelFamily` order, a maker to a line: Claude, Google, OpenAI, xAI.
     private var hues: [UInt32] {
         switch self {
-        case .tokyoNight: [0x7AA2F7, 0x73DACA, 0xF7768E, 0xBB9AF7, 0xE0AF68, 0x9ECE6A, 0xFF9E64]
-        // Lagoon & Orchid keep every pair of models separated across protanopia, deuteranopia and tritanopia.
-        case .lagoon: [0x44CBB4, 0x866BBE, 0xAD5582, 0x5DA5EA, 0xC4AF52, 0x558F61, 0xD38A94]
-        case .orchid: [0x8560E4, 0xD95198, 0x9AB3F7, 0x3694C2, 0x58D5C4, 0xE6C255, 0x6C8448]
+        case .tokyoNight: [
+            0x7AA2F7, 0x73DACA, 0xF7768E, 0xFCA7EA,
+            0xBB9AF7, 0xE0AF68, 0xC0CAF5, 0x3D59A1, 0x7DCFFF, 0x2AC3DE,
+            0x1ABC9C, 0xFFC777, 0x41A6B5, 0xC3E88D, 0x9ECE6A,
+            0xFF9E64]
+        // Lagoon & Orchid keep every pair of the main models (`swatches`) separated across protanopia, deuteranopia and
+        // tritanopia. There are too many models for all of them to be, so the dashboard always names them.
+        case .lagoon: [
+            0x44CBB4, 0x866BBE, 0xAD5582, 0xE7A6C4,
+            0x5DA5EA, 0xC4AF52, 0xB9D3F5, 0x3F6FB5, 0x8FD8F0, 0x7C8FA8,
+            0x2E9E86, 0xD6D98A, 0x8A7A3C, 0xA6E8D8, 0x558F61,
+            0xD38A94]
+        case .orchid: [
+            0x8560E4, 0xD95198, 0x9AB3F7, 0xF2A7D2,
+            0x3694C2, 0x58D5C4, 0xA9DCF5, 0x2B5F8C, 0x4FB8E8, 0x7F8BB8,
+            0x8FA65A, 0xF29E6D, 0x4F6B3A, 0xCBE08F, 0xE6C255,
+            0x6C8448]
         // Warm for Claude, blue for Google, green for OpenAI, violet for xAI.
-        case .makers: [0xD97757, 0xE8C07D, 0xB3536A, 0x5B8DEF, 0x86C5DA, 0x5CB88A, 0x9E86E8]
+        case .makers: [
+            0xD97757, 0xE8C07D, 0xB3536A, 0xE99BA6,
+            0x5B8DEF, 0x86C5DA, 0xB4C7F5, 0x3F63B8, 0x2FA6C9, 0x7C8AA8,
+            0x34C7A0, 0xB5D96A, 0x3F8F6B, 0xA8E0CE, 0x5CB88A,
+            0x9E86E8]
         }
     }
 
@@ -122,26 +139,33 @@ extension NSFont {
 
 /// The models the app tells apart, in the order they stack.
 enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
-    case opus, sonnet, fable, neon, carbon, gpt, grok, other
+    case opus, sonnet, fable, haiku, neon, carbon, helium, argon, hydrogen, flash, astra, sol, terra, luna, gpt, grok, other
 
     var id: Int { rawValue }
 
     init(model: String) {
-        if let asciiMatch = Self.matchASCII(model) {
-            self = asciiMatch
-            return
-        }
         let name = model.lowercased()
         self = switch true {
         case name.contains("opus"): .opus
         case name.contains("sonnet"): .sonnet
         case name.contains("fable"): .fable
+        case name.contains("haiku"): .haiku
         case name.contains("neon"): .neon
         case name.contains("carbon"): .carbon
-        case name.contains("gpt") || name.contains("codex") || Self.isOpenAIReasoning(name): .gpt
+        case name.contains("helium"): .helium
+        case name.contains("argon"): .argon
+        case name.contains("hydrogen"): .hydrogen
+        case name.contains("flash"): .flash
+        case name.contains("gpt") || name.contains("codex") || Self.isOpenAIReasoning(name): Self.openAI(name)
         case name.contains("grok"): .grok
         default: .other
         }
+    }
+
+    /// OpenAI's named models. The rest, older ones among them, are "GPT".
+    private static func openAI(_ lowered: String) -> ModelFamily {
+        let words = lowered.split { !$0.isLetter }
+        return [astra, sol, terra, luna].first { words.contains(Substring($0.name.lowercased())) } ?? .gpt
     }
 
     private static func isOpenAIReasoning(_ lowered: String) -> Bool {
@@ -153,85 +177,25 @@ enum ModelFamily: Int, CaseIterable, Identifiable, Codable {
         return false
     }
 
-    private static func matchASCII(_ model: String) -> ModelFamily? {
-        var str = model
-        return str.withUTF8 { buf -> ModelFamily? in
-            let n = buf.count
-            guard let base = buf.baseAddress else { return .other }
-            for i in 0..<n where base[i] >= 0x80 { return nil }
-            var found: UInt16 = 0
-            // Bit flags: 1=opus, 2=sonnet, 4=fable, 8=neon, 16=carbon, 32=gpt, 64=grok (precedence: lowest bit).
-            if n >= 2, (base[0] | 0x20) == 0x6F { // 'o' -> o1/o3/o4 reasoning models
-                let d = base[1]
-                if d == 0x31 || d == 0x33 || d == 0x34 {
-                    if n == 2 || base[2] == 0x2D || base[2] == 0x2E || base[2] == 0x5F {
-                        found |= 32
-                    }
-                }
-            }
-            var i = 0
-            while i + 3 <= n {
-                let c0 = base[i] | 0x20
-                if c0 == 0x6F && i + 4 <= n { // 'o' -> opus
-                    if (base[i + 1] | 0x20) == 0x70 && (base[i + 2] | 0x20) == 0x75 && (base[i + 3] | 0x20) == 0x73 {
-                        return .opus
-                    }
-                } else if c0 == 0x73 && (found & 2) == 0 && i + 6 <= n { // 's' -> sonnet
-                    if (base[i + 1] | 0x20) == 0x6F && (base[i + 2] | 0x20) == 0x6E &&
-                       (base[i + 3] | 0x20) == 0x6E && (base[i + 4] | 0x20) == 0x65 && (base[i + 5] | 0x20) == 0x74 {
-                        found |= 2
-                    }
-                } else if c0 == 0x66 && (found & 6) == 0 && i + 5 <= n { // 'f' -> fable
-                    if (base[i + 1] | 0x20) == 0x61 && (base[i + 2] | 0x20) == 0x62 &&
-                       (base[i + 3] | 0x20) == 0x6C && (base[i + 4] | 0x20) == 0x65 {
-                        found |= 4
-                    }
-                } else if c0 == 0x6E && (found & 14) == 0 && i + 4 <= n { // 'n' -> neon
-                    if (base[i + 1] | 0x20) == 0x65 && (base[i + 2] | 0x20) == 0x6F && (base[i + 3] | 0x20) == 0x6E {
-                        found |= 8
-                    }
-                } else if c0 == 0x63 && (found & 30) == 0 && i + 6 <= n { // 'c' -> carbon
-                    if (base[i + 1] | 0x20) == 0x61 && (base[i + 2] | 0x20) == 0x72 &&
-                       (base[i + 3] | 0x20) == 0x62 && (base[i + 4] | 0x20) == 0x6F && (base[i + 5] | 0x20) == 0x6E {
-                        found |= 16
-                    } else if (found & 62) == 0 && i + 5 <= n &&
-                              (base[i + 1] | 0x20) == 0x6F && (base[i + 2] | 0x20) == 0x64 &&
-                              (base[i + 3] | 0x20) == 0x65 && (base[i + 4] | 0x20) == 0x78 {
-                        found |= 32 // codex
-                    }
-                } else if c0 == 0x63 && (found & 62) == 0 && i + 5 <= n { // 'c' -> codex (at last 5 bytes)
-                    if (base[i + 1] | 0x20) == 0x6F && (base[i + 2] | 0x20) == 0x64 &&
-                       (base[i + 3] | 0x20) == 0x65 && (base[i + 4] | 0x20) == 0x78 {
-                        found |= 32
-                    }
-                } else if c0 == 0x67 { // 'g' -> gpt or grok
-                    if (found & 62) == 0 && (base[i + 1] | 0x20) == 0x70 && (base[i + 2] | 0x20) == 0x74 {
-                        found |= 32
-                    } else if (found & 126) == 0 && i + 4 <= n &&
-                              (base[i + 1] | 0x20) == 0x72 && (base[i + 2] | 0x20) == 0x6F &&
-                              (base[i + 3] | 0x20) == 0x6B {
-                        found |= 64
-                    }
-                }
-                i += 1
-            }
-            if (found & 2) != 0 { return .sonnet }
-            if (found & 4) != 0 { return .fable }
-            if (found & 8) != 0 { return .neon }
-            if (found & 16) != 0 { return .carbon }
-            if (found & 32) != 0 { return .gpt }
-            if (found & 64) != 0 { return .grok }
-            return .other
-        }
-    }
+    /// One for each maker's main models, for the palette previews in Settings, where they all wouldn't fit.
+    static let swatches: [ModelFamily] = [.opus, .sonnet, .fable, .neon, .carbon, .gpt, .grok]
 
     var name: String {
         switch self {
         case .opus: "Opus"
         case .sonnet: "Sonnet"
         case .fable: "Fable"
+        case .haiku: "Haiku"
         case .neon: "Neon"
         case .carbon: "Carbon"
+        case .helium: "Helium"
+        case .argon: "Argon"
+        case .hydrogen: "Hydrogen"
+        case .flash: "Flash"
+        case .astra: "Astra"
+        case .sol: "Sol"
+        case .terra: "Terra"
+        case .luna: "Luna"
         case .gpt: "GPT"
         case .grok: "Grok"
         case .other: "Other"

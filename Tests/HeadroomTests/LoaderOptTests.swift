@@ -220,7 +220,7 @@ private let optTestPrices = PriceTable(prices: [
         ("o4-mini", .gpt),
         ("o1-pro", .gpt),
         ("foo3", .other),
-        ("claude-haiku-5-5", .other),
+        ("claude-haiku-5-5", .haiku),
         ("carbon-neon-fable-sonnet-opus", .opus),
         ("carbon-neon-fable-sonnet", .sonnet),
         ("carbon-neon-fable", .fable),

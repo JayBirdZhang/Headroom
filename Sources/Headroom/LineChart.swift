@@ -18,9 +18,9 @@ enum Maker: Int, CaseIterable, Identifiable, Hashable {
 
     init(_ family: ModelFamily) {
         switch family {
-        case .opus, .sonnet, .fable: self = .claude
-        case .neon, .carbon: self = .google
-        case .gpt: self = .openai
+        case .opus, .sonnet, .fable, .haiku: self = .claude
+        case .neon, .carbon, .helium, .argon, .hydrogen, .flash: self = .google
+        case .astra, .sol, .terra, .luna, .gpt: self = .openai
         case .grok: self = .xai
         case .other: self = .other
         }
