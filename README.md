@@ -12,7 +12,6 @@
 <p align="center">
   <a href="https://github.com/JayBirdZhang/Headroom/releases/latest"><img src="docs/images/badge-release.svg" height="28" alt="Release: 1.3.0"></a>
   <img src="docs/images/badge-macos.svg" height="28" alt="macOS 14 or later">
-  <img src="docs/images/badge-swift.svg" height="28" alt="Swift 6">
   <img src="docs/images/badge-size.svg" height="28" alt="Download: 2.5 MB">
   <a href="LICENSE"><img src="docs/images/badge-license.svg" height="28" alt="License: GPL-3.0"></a>
 </p>
@@ -21,101 +20,101 @@
   <img src="docs/images/hero.png" width="896" alt="Headroom open under a MacBook's notch, with a ring each for Claude, Gemini and Antigravity">
 </p>
 
-Move your cursor to the notch and your limits open under it. Each ring is a five-hour limit. The small pointer is
-where steady use would be by now, and dragging your cursor onto each ring shows you your weekly usage. Move away from the notch and it's gone.
+Move your cursor to the notch and your limits open under it. Each ring is a five-hour limit, and the small pointer
+is where steady use would be by now. Point at a ring for its week, and how much of it you can still use before it
+resets. Move away and it's gone.
 
-## Features
+## Install
 
-- **Every limit at a glance.** Five hours first, and the week when you hover over it, with how much of it you can still use before it resets. Monthly plans (Copilot, older Cursor plans) show their month directly. With one provider you see both limits, and pointing shows which models used them.
-- **Only the important stuff.** Color and a short warning appear when a limit will run out early. Optional notifications tell you then, and when a used-up limit is back.
-- **More than one login.** Work and personal Claude, Codex, Gemini, Copilot or Grok Build logins: a dial each, or one per provider.
-- **What it would have cost.** A dashboard adds up your tokens at API prices, by model, day and hour. You can still see usage by tokens too.
-- **Yours to look at.** Rings or meters, lines or bars, and four palettes.
-- **Tiny.** 2.5 MB to download, and no CPU use while it waits.
+Download [Headroom.dmg](https://github.com/JayBirdZhang/Headroom/releases/latest/download/Headroom.dmg), drag
+Headroom into Applications and open it. It needs macOS 14 (Sonoma) or later, on Apple Silicon or Intel, and keeps
+itself up to date.
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/glance-one.png" alt="Claude's five-hour and weekly limits side by side in the smaller panel when it's the only provider"></td>
-    <td width="50%"><img src="docs/images/glance-week.png" alt="Antigravity's ring showing its weekly limit"></td>
-  </tr>
-  <tr>
-    <td align="center">One provider: five hours and week side by side</td>
-    <td align="center">Hover over a limit for its week</td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back"></td>
-    <td width="50%"><img src="docs/images/glance-meters.png" alt="The same limits drawn as meters"></td>
-  </tr>
-  <tr>
-    <td align="center">A warning when you need one</td>
-    <td align="center">Meters instead of rings</td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/glance-accounts.png" alt="Five dials in two rows: two Claude logins, two Codex logins and Antigravity"></td>
-    <td width="50%"><img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each showing their total, with ×2 or ×3"></td>
-  </tr>
-  <tr>
-    <td align="center">More than one login: a dial each</td>
-    <td align="center">Or grouped, one per app</td>
-  </tr>
-</table>
+## What you get
 
-## Dashboard
-
-Click the glance for the last 7, 30 or 90 days. Point at a day for its numbers, click it for its hours, or pick a
-model to see it alone. Click a square in the hours grid to see which models used that hour.
+- **Warnings only when they matter:** when a limit will run out early and, with notifications on, when a used-up one is back.
+- **More than one login:** work and personal Claude, Codex, Gemini, Copilot or Grok Build, as a dial each or one per app.
+- **A dashboard:** your tokens, or what they'd cost at API prices, by model, day and hour.
+- **Your look:** rings or meters, lines or bars, and four palettes.
 
 <p align="center">
   <img src="docs/images/dashboard.png" width="840" alt="The dashboard: cost over 30 days as smooth lines, use by weekday and hour, agent time, tool calls and lines changed">
 </p>
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/dashboard-day.png" alt="One day, hour by hour"></td>
-    <td width="50%"><img src="docs/images/dashboard-bars.png" alt="The same 30 days as stacked bars by model"></td>
-  </tr>
-  <tr>
-    <td align="center">One day, hour by hour</td>
-    <td align="center">Stacked bars instead of lines</td>
-  </tr>
-</table>
-
-## Palettes
-
-<p align="center">
-  <img src="docs/images/palettes.png" width="586" alt="The same chart in the Makers, Tokyo Night, Lagoon and Orchid palettes">
-</p>
-
-Lagoon and Orchid maintain clarity even if you're color blind.
-
 <details>
-<summary><b>See the Settings window</b></summary>
+<summary><b>More pictures</b></summary>
 <br>
 <p align="center">
+  <img src="docs/images/glance-one.png" alt="Claude's five-hour and weekly limits side by side in the smaller panel when it's the only provider">
+  <img src="docs/images/glance-week.png" alt="Antigravity's ring showing its weekly limit">
+  <img src="docs/images/glance-warning.png" alt="A sentence saying that Antigravity's week is used up and when it's back">
+  <img src="docs/images/glance-meters.png" alt="The same limits drawn as meters">
+  <img src="docs/images/glance-accounts.png" alt="Five dials in two rows: two Claude logins, two Codex logins and Antigravity">
+  <img src="docs/images/glance-grouped.png" alt="The same logins grouped into one dial per app, each showing their total, with ×2 or ×3">
+  <img src="docs/images/glance-providers.png" width="580" alt="Seven dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for an older Cursor plan, Copilot and Grok Build">
+  <img src="docs/images/dashboard-day.png" alt="One day, hour by hour">
+  <img src="docs/images/dashboard-bars.png" alt="The same 30 days as stacked bars by model">
+  <img src="docs/images/palettes.png" width="586" alt="The same chart in the Makers, Tokyo Night, Lagoon and Orchid palettes">
   <img src="docs/images/settings.png" width="480" alt="Settings: rings or meters, line or bars, palette, which limits to show, alerts and opening at login">
 </p>
 </details>
 
-<sub>Every picture here is drawn from the app's own views with made-up data.</sub>
+<sub>Every picture is drawn from the app's own views with made-up data.</sub>
 
-## Install
-
-You need macOS 14 (Sonoma) or later, on Apple Silicon or Intel.
-
-Download [Headroom.dmg](https://github.com/JayBirdZhang/Headroom/releases/latest/download/Headroom.dmg), drag
-Headroom into Applications, then open it.
-
-It keeps itself up to date after that. You can turn that off in Settings.
+## How to
 
 | To | Do this |
 |---|---|
 | See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
-| Change their order | Drag them in Settings, or hold ⌘ and drag in the glance |
-| Rename one | Double-click its name in Settings |
-| Bring back one you removed | Press ⌘Z before closing Settings |
-| Add another login | **Add an account** in Settings (Claude, Codex, Gemini, Copilot or Grok Build) |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
 | Open Settings or quit | Use the buttons in the glance, or right-click the notch |
+| Add another login | **Add an account** in Settings |
+| Reorder | Drag in Settings, or hold ⌘ and drag in the glance |
+| Rename | Double-click a name in Settings |
+| Undo a removal | Press ⌘Z before closing Settings |
+
+## What it reads
+
+| | Limits | Tokens and cost |
+|---|---|---|
+| **Claude** | Claude Code's login | Claude Code's history |
+| **Codex** | Codex's login | Codex's history |
+| **Gemini app** | A Google sign-in, if you turn it on | Not available |
+| **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
+| **Older Cursor plans** (Beta) | Cursor's stored login (Keychain or browser opt-in if encrypted) | Not available |
+| **Copilot** (Beta) | Copilot CLI, editor plugins, or `gh` (when turned on) | Not available |
+| **Grok Build** (Beta) | Its CLI's `~/.grok/auth.json` | Its CLI's `~/.grok/sessions` |
+
+Sign in to those apps as usual and Headroom finds them. A login kept in the Keychain waits until you allow it in
+Settings. For a second login, choose its folder (Gemini asks you to sign in to Google instead). Beta providers have
+only been tested with made-up data, so if you use one, [say how it goes](#faq).
+
+## Privacy
+
+- **No account, no server, no tracking.** Headroom talks only to the providers you use,
+  [models.dev](https://models.dev) for API prices, and GitHub for updates.
+- **Your history stays on your Mac,** as counts and totals, never your prompts or the replies.
+- **Your logins are only read,** never renewed, changed or shown. The one exception is Gemini: Headroom keeps its own
+  Google session, in an unencrypted file only your user account can read, and deletes it when you remove Gemini.
+
+[SECURITY.md](SECURITY.md) lists everything it reads and contacts.
+
+## FAQ
+
+**Is the cost what I pay?**
+No. It's what the same tokens would cost through the API.
+
+**How does it know which models used a limit?**
+It estimates from the history on this Mac. The limit itself is only one percentage.
+
+**Why did a limit stop updating?**
+The glance says why. Most often a login has expired: click it, then **Sign in**.
+
+**How light is it?**
+About 14 MB of memory while waiting, on an M4, and no CPU. See the [measurements](docs/EFFICIENCY.md).
+
+**Found a bug?**
+Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform), which needs no account.
 
 <details>
 <summary><b>Build it yourself</b></summary>
@@ -131,66 +130,10 @@ cp -R build/Headroom.app /Applications/
 open /Applications/Headroom.app
 ```
 
+`swift test` runs the tests, and `./Scripts/readme-images.sh` redraws the pictures. [`Sources/UsageCore`](Sources/UsageCore)
+reads limits, history and prices; [`Sources/Headroom`](Sources/Headroom) is the app.
+
 </details>
-
-## What it reads
-
-| | Limits | Tokens and cost |
-|---|---|---|
-| **Claude** | Claude Code's login | Claude Code's history |
-| **Codex** | Codex's login | Codex's history |
-| **Gemini app** | A Google sign-in, if you turn it on | Not available |
-| **Antigravity** | Google's `agy` command | Antigravity's conversations, including those from T3 Code |
-| **Older Cursor plans** (Beta) | Cursor's stored login (Keychain or browser opt-in if encrypted) | Not available |
-| **Copilot** (Beta) | Copilot CLI, editor plugins, or `gh` (when turned on) | Not available |
-| **Grok Build** (Beta) | Its CLI's `~/.grok/auth.json` | Its CLI's `~/.grok/sessions` |
-
-<p align="center">
-  <img src="docs/images/glance-providers.png" width="580" alt="Seven dials in two rows: two Claude logins, Codex, Antigravity, plus monthly dials for an older Cursor plan, Copilot and Grok Build">
-</p>
-
-Sign in to those apps as usual and Headroom finds them (Keychain-backed logins wait until you allow them in Settings). For a second login, use **Add an account** in Settings. Gemini asks you to sign in to Google; for Claude, Codex, Copilot or Grok Build, choose its folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` or `GROK_HOME`). Headroom reads that folder's login and history the same way, and forgets its history when you remove it. Cursor, Copilot and Grok are Beta because they have only been tested with made-up data. If you use one, [say how it goes](#faq).
-
-## Privacy
-
-- **No account, no server, no tracking.** Headroom talks only to the providers you use,
-  [models.dev](https://models.dev) for API prices, and GitHub for updates.
-- **Your history stays on your Mac.** Headroom keeps token counts and totals, never your prompts or the replies.
-- **Your logins are only read,** never renewed, changed or shown. For Gemini, Headroom keeps a Google
-  session of its own, in an unencrypted file only your user account can read. Removing Gemini in Settings deletes it.
-
-[SECURITY.md](SECURITY.md) lists what it reads and every address it contacts.
-
-## FAQ
-
-**Is the cost what I pay?**
-No. It's what the same tokens would cost through the API. On a subscription, you pay your plan's price.
-
-**How does it know which models used a limit?**
-It estimates, from the history on this Mac. The limits themselves are only one percentage.
-
-**Why did a limit stop updating?**
-The glance says why. Most often a login has expired: click it, then **Sign in**.
-
-**How light is it?**
-About 14 MB of memory while waiting, on an M4. Limits refresh when you open the glance, and about every 20 minutes
-if alerts are on. See the [measurements](docs/EFFICIENCY.md).
-
-**Found a bug?**
-Open Settings and choose **Report a bug**, or use a [GitHub issue](https://github.com/JayBirdZhang/Headroom/issues/new?template=bug.yml) or the [Google Form](https://docs.google.com/forms/d/e/1FAIpQLScvJkGlOBwQI3JvHHAyL8ovMlIYzxm2XAJmrmlGDR2SG6ohGQ/viewform), which needs no account.
-
-## Development
-
-```bash
-swift build                   # build
-swift test                    # run the tests, which use only made-up data
-./Scripts/readme-images.sh    # redraw the pictures above
-```
-
-| | |
-|---|---|
-| [`Sources/UsageCore`](Sources/UsageCore) | Limits, history and prices. No UI. |
-| [`Sources/Headroom`](Sources/Headroom) | The app: the notch, the dashboard and Settings |
 
 ## Credits
 
@@ -204,8 +147,6 @@ and logos are their trademarks. The logos are drawn from [Lobe Icons](https://gi
 ## License
 
 Copyright (C) 2026 Jay Zhang. Headroom is free software under the [GNU General Public License](LICENSE), version 3
-or later, without any warranty.
-
-You may use, change and share it, even for money, but anything you distribute that is based on it must also be
-released under the GPL with its full source code. Parts from other projects keep
-[their own licenses](THIRD_PARTY_NOTICES.md). The name "Headroom" and the app icon are not covered by the license.
+or later, without any warranty. Anything you distribute that is based on it must also be released under the GPL with
+its full source code. Parts from other projects keep [their own licenses](THIRD_PARTY_NOTICES.md). The name
+"Headroom" and the app icon are not covered by the license.
