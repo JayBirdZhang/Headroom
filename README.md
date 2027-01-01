@@ -60,7 +60,7 @@ itself up to date.
 
 ## How to
 
-| To | Do this |
+| To... | Do this |
 |---|---|
 | See your limits | Move the cursor to the notch, or the middle of the top edge on a Mac without one |
 | Open the dashboard | Click the glance, or open Headroom again from Spotlight |
@@ -142,7 +142,7 @@ Headroom started from [Tinybar](https://github.com/ThiloReintjes/tinybar) by Thi
 Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). One palette comes from
 [Tokyo Night](https://github.com/folke/tokyonight.nvim).
 
-Headroom is an independent project. It isn't made or endorsed by Anthropic, Cursor, GitHub, Google, OpenAI or xAI, and their product names
+Headroom is an independent project. It isn't made or endorsed by Anthropic, Cursor, GitHub, Google, OpenAI or SpaceXSI, and their product names
 and logos are their trademarks. The logos are drawn from [Lobe Icons](https://github.com/lobehub/lobe-icons).
 
 ## License
