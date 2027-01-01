@@ -34,11 +34,11 @@ import Testing
     func payload(_ product: String, _ component: String, _ status: String) -> Data {
         Data(#"{"products":[{"id":"\#(product)","components":[{"id":"\#(component)","status":"\#(status)"}]}]}"#.utf8)
     }
-    #expect(!ServiceStatus.isXAIIncident(payload("grok", "grok-com", "available")))
-    #expect(!ServiceStatus.isXAIIncident(payload("grok", "grok-com", "operational")))
-    #expect(!ServiceStatus.isXAIIncident(payload("grok", "grok-com", "maintenance")))
-    #expect(ServiceStatus.isXAIIncident(payload("grok", "grok-com", "degraded_performance")))
-    #expect(ServiceStatus.isXAIIncident(payload("grok", "grok-com", "major_outage")))
-    #expect(!ServiceStatus.isXAIIncident(payload("api", "grok-com", "major_outage")))
-    #expect(!ServiceStatus.isXAIIncident(Data("{}".utf8)))
+    #expect(!ServiceStatus.isSpaceXSIIncident(payload("grok", "grok-com", "available")))
+    #expect(!ServiceStatus.isSpaceXSIIncident(payload("grok", "grok-com", "operational")))
+    #expect(!ServiceStatus.isSpaceXSIIncident(payload("grok", "grok-com", "maintenance")))
+    #expect(ServiceStatus.isSpaceXSIIncident(payload("grok", "grok-com", "degraded_performance")))
+    #expect(ServiceStatus.isSpaceXSIIncident(payload("grok", "grok-com", "major_outage")))
+    #expect(!ServiceStatus.isSpaceXSIIncident(payload("api", "grok-com", "major_outage")))
+    #expect(!ServiceStatus.isSpaceXSIIncident(Data("{}".utf8)))
 }

@@ -127,7 +127,7 @@ private func queryItems(of url: URL) -> [(String, String)] {
         Grok (Beta): apiKeyOnly, never read
         Antigravity: offline (notConnectedToInternet), never read
         Gemini (browser): unavailable (HTTP 503), last read 15m ago
-        About ~50% through the week (xAI)
+        About ~50% through the week (SpaceXSI)
         Glance: meters, Chart: bars
         """
     #expect(redactor(safe) == safe)

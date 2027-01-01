@@ -142,7 +142,7 @@ Headroom started from [Tinybar](https://github.com/ThiloReintjes/tinybar) by Thi
 Reading the Gemini app's limits follows [CodexBar](https://github.com/steipete/CodexBar). One palette comes from
 [Tokyo Night](https://github.com/folke/tokyonight.nvim).
 
-Headroom is an independent project. It isn't made or endorsed by Anthropic, Cursor, GitHub, Google, OpenAI or SpaceXSI, and their product names
+Headroom is an independent project. It isn't made or endorsed by Anthropic, GitHub, Google, OpenAI or SpaceXSI, and their product names
 and logos are their trademarks. The logos are drawn from [Lobe Icons](https://github.com/lobehub/lobe-icons).
 
 ## License

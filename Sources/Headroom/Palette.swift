@@ -22,7 +22,7 @@ enum Palette: String, CaseIterable, Identifiable {
         }
     }
 
-    /// In `ModelFamily` order, a maker to a line: Claude, Google, OpenAI, xAI.
+    /// In `ModelFamily` order, a maker to a line: Claude, Google, OpenAI, SpaceXSI.
     private var hues: [UInt32] {
         switch self {
         case .tokyoNight: [
@@ -42,7 +42,7 @@ enum Palette: String, CaseIterable, Identifiable {
             0x3694C2, 0x58D5C4, 0xA9DCF5, 0x2B5F8C, 0x4FB8E8, 0x7F8BB8,
             0x8FA65A, 0xF29E6D, 0x4F6B3A, 0xCBE08F, 0xE6C255,
             0x6C8448]
-        // Warm for Claude, blue for Google, green for OpenAI, violet for xAI.
+        // Warm for Claude, blue for Google, green for OpenAI, violet for SpaceXSI.
         case .makers: [
             0xD97757, 0xE8C07D, 0xB3536A, 0xE99BA6,
             0x5B8DEF, 0x86C5DA, 0xB4C7F5, 0x3F63B8, 0x2FA6C9, 0x7C8AA8,

@@ -26,7 +26,7 @@ public enum ServiceStatus {
         guard let data = try? await HTTP.send(request, session: session, providerName: provider.rawValue) else { return false }
         switch provider {
         case .copilot: return isCopilotIncident(data)
-        case .grok: return isXAIIncident(data)
+        case .grok: return isSpaceXSIIncident(data)
         default: return isIncident(data)
         }
     }
@@ -58,7 +58,7 @@ public enum ServiceStatus {
         return false
     }
 
-    static func isXAIIncident(_ data: Data) -> Bool {
+    static func isSpaceXSIIncident(_ data: Data) -> Bool {
         guard let root = jsonObject(data),
               let products = root["products"] as? [[String: Any]],
               let grok = products.first(where: { $0["id"] as? String == "grok" }),

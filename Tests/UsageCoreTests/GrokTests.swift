@@ -334,7 +334,7 @@ private func entry(_ token: String = "tok", mode: String = "oidc", extra: [Strin
 
 // MARK: The request
 
-private final class XAIServer: URLProtocol, @unchecked Sendable {
+private final class SpaceXSIServer: URLProtocol, @unchecked Sendable {
     private nonisolated(unsafe) static var requests: [URLRequest] = []
     private static let lock = NSLock()
 
@@ -395,24 +395,24 @@ private func fetch(_ token: String, _ extra: [String: Any] = [:]) async throws -
     defer { f.remove() }
     try f.auth([scope: entry(token, extra: extra)])
     let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [XAIServer.self]
+    config.protocolClasses = [SpaceXSIServer.self]
     let session = URLSession(configuration: config)
     defer { session.invalidateAndCancel() }
     return try await GrokProvider(logins: f.logins(), session: session).fetch()
 }
 
-/// Serialized, so `XAIServer.seen()` holds one test's requests at a time.
+/// Serialized, so `SpaceXSIServer.seen()` holds one test's requests at a time.
 @Suite(.serialized)
 struct GrokRequestTests {
     @Test func fetchesLikeTheCLI() async throws {
         let s = try await fetch("good-token")
         #expect(s.plan == "SuperGrok Heavy" && s.windows.map(\.usedPercent) == [1])
-        let hosts = Set(XAIServer.seen().compactMap(\.url?.host))
+        let hosts = Set(SpaceXSIServer.seen().compactMap(\.url?.host))
         #expect(hosts == ["cli-chat-proxy.grok.com"])
-        #expect(XAIServer.seen().contains { $0.url?.absoluteString == "https://cli-chat-proxy.grok.com/v1/billing?format=credits" })
-        #expect(XAIServer.seen().contains { $0.url?.absoluteString == "https://cli-chat-proxy.grok.com/v1/settings" })
-        #expect(XAIServer.seen().allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer good-token" })
-        #expect(XAIServer.seen().allSatisfy { $0.httpBody == nil }, "nothing is ever posted, a refresh least of all")
+        #expect(SpaceXSIServer.seen().contains { $0.url?.absoluteString == "https://cli-chat-proxy.grok.com/v1/billing?format=credits" })
+        #expect(SpaceXSIServer.seen().contains { $0.url?.absoluteString == "https://cli-chat-proxy.grok.com/v1/settings" })
+        #expect(SpaceXSIServer.seen().allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer good-token" })
+        #expect(SpaceXSIServer.seen().allSatisfy { $0.httpBody == nil }, "nothing is ever posted, a refresh least of all")
     }
 
     @Test func thePlanIsOptional() async throws {
@@ -438,34 +438,34 @@ struct GrokRequestTests {
             await #expect(throws: ProviderError.noPlan("team account")) { try await fetch(token, team) }
         }
         await #expect(throws: ProviderError.unauthorized(status: 401)) { try await fetch("bad", team) }
-        #expect(try await fetch("good", team).windows.count == 1, "if xAI starts to answer, that shows")
+        #expect(try await fetch("good", team).windows.count == 1, "if SpaceXSI starts to answer, that shows")
     }
 
     /// Only the CLI renews it, so there's nothing to gain by asking.
     @Test func sendsNothingWithAnExpiredLogin() async throws {
-        let before = XAIServer.seen().count
+        let before = SpaceXSIServer.seen().count
         await #expect(throws: ProviderError.loginExpired) { try await fetch("old", ["expires_at": "2020-01-01T00:00:00Z"]) }
-        #expect(XAIServer.seen().count == before)
+        #expect(SpaceXSIServer.seen().count == before)
         #expect(try await fetch("fresh", ["expires_at": "2999-01-01T00:00:00Z"]).windows.count == 1)
         #expect(try await fetch("odd-date", ["expires_at": "soon"]).windows.count == 1, "the server decides what a bad date can't")
     }
 
     @Test func aTokenThatCantBeAHeaderIsntSent() async throws {
-        let before = XAIServer.seen().count
+        let before = SpaceXSIServer.seen().count
         await #expect(throws: ProviderError.loginExpired) { try await fetch("two words") }
-        #expect(XAIServer.seen().count == before)
+        #expect(SpaceXSIServer.seen().count == before)
     }
 
     @Test func anAPIKeySendsNothing() async throws {
-        let before = XAIServer.seen().count
+        let before = SpaceXSIServer.seen().count
         let f = try GrokFiles()
         defer { f.remove() }
         try f.auth([scope: entry("key", mode: "api_key")])
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [XAIServer.self]
+        config.protocolClasses = [SpaceXSIServer.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         await #expect(throws: ProviderError.apiKeyOnly) { try await GrokProvider(logins: f.logins(), session: session).fetch() }
-        #expect(XAIServer.seen().count == before)
+        #expect(SpaceXSIServer.seen().count == before)
     }
 }
